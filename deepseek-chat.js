@@ -484,6 +484,25 @@
     var SCROLL_TOP_THRESHOLD = 80;
     var NEAR_BOTTOM_THRESHOLD = 160;
 
+    // ★ KI-001：渲染后的强制追底要可取消。
+    //   用户自己开始读旧消息后，已排队的追底滚动必须作废。
+    var dscScrollGen = 0;
+    var dscBottomTimers = [];
+    function dscSetBottomTimer(fn, ms) {
+        var id = setTimeout(function () {
+            var k = dscBottomTimers.indexOf(id);
+            if (k >= 0) dscBottomTimers.splice(k, 1);
+            fn();
+        }, ms);
+        dscBottomTimers.push(id);
+        return id;
+    }
+    function dscCancelPendingScroll() {
+        dscScrollGen++;
+        for (var i = 0; i < dscBottomTimers.length; i++) clearTimeout(dscBottomTimers[i]);
+        dscBottomTimers.length = 0;
+    }
+
     var state = {
         sessions: [],
         currentSessionId: null,
@@ -1507,8 +1526,11 @@
         if (!wrap) return;
         if (!force && !isNearBottom(wrap, NEAR_BOTTOM_THRESHOLD)) return;
 
+        // ★ KI-001：用户操作已取消的追底不许再执行
+        var gen = dscScrollGen;
+
         function doScroll() {
-            if (!wrap) return;
+            if (!wrap || gen !== dscScrollGen) return;
             var last = wrap.lastElementChild;
             if (last && last.classList && last.classList.contains('dsc-msg')) {
                 var wr = wrap.getBoundingClientRect();
@@ -2719,13 +2741,64 @@
         return loadMessages();
     };
 
+    // ★ KI-001：位置还原用「可见首条消息节点 + 距容器上端的偏移」做反馈式校正。
+    //   .dsc-msg 有 content-visibility:auto，屏幕外节点的高度只是
+    //   contain-intrinsic-size(200px) 的估值，所以 scrollHeight 差值、offsetTop、
+    //   数组下标都不能作为基准；只有「已真实布局的节点自身的 rect」可信。
+    function dscScrollAnchor(wrap) {
+        if (!wrap) return null;
+        var wr = wrap.getBoundingClientRect();
+        var kids = wrap.children;
+        for (var i = 0; i < kids.length; i++) {
+            var el = kids[i];
+            if (!el.classList || !el.classList.contains('dsc-msg')) continue;
+            var r = el.getBoundingClientRect();
+            if (r.bottom > wr.top) return { el: el, top: r.top - wr.top };
+        }
+        return null;
+    }
+    function dscRestoreScrollAnchor(wrap, anchor) {
+        if (!wrap || !anchor || !anchor.el || !anchor.el.isConnected) return false;
+        var wr = wrap.getBoundingClientRect();
+        var r = anchor.el.getBoundingClientRect();
+        var diff = (r.top - wr.top) - anchor.top;
+        if (diff) wrap.scrollTop += diff;
+        return true;
+    }
+    // ★ KI-001：新插入的历史消息必须真实布局。否则它的高度只是 200px 估值，
+    //   补偿量会被算成「条数×200」，视口就漂到底部那几条最新消息上。
+    function dscForceLayout(el) {
+        if (!el || !el.style) return;
+        try { el.style.contentVisibility = 'visible'; } catch (e) {}
+    }
+    // ★ KI-001：数组前置 n 条之后，已渲染节点的 data-idx 必须同步后移，
+    //   否则复制 / 翻译 / 朗读 / 继续生成会指向错误的 message。
+    function dscShiftRenderedIdx(delta) {
+        if (!delta) return;
+        var wrap = $('dscMessages');
+        if (!wrap) return;
+        var nodes = wrap.querySelectorAll('.dsc-msg[data-idx]');
+        for (var i = 0; i < nodes.length; i++) {
+            var v = parseInt(nodes[i].dataset.idx, 10);
+            if (!isNaN(v)) nodes[i].dataset.idx = String(v + delta);
+            var inner = nodes[i].querySelectorAll('[data-idx]');
+            for (var j = 0; j < inner.length; j++) {
+                var w = parseInt(inner[j].dataset.idx, 10);
+                if (!isNaN(w)) inner[j].dataset.idx = String(w + delta);
+            }
+        }
+    }
+
     function renderMessages() {
         var wrap = $('dscMessages');
         if (!wrap) return;
+        // ★ KI-001：重建 DOM 之前先记住可见锚点
+        var scrollAnchor = state.keepScroll ? dscScrollAnchor(wrap) : null;
         wrap.innerHTML = '';
 
         if (state.messages.length === 0) {
             state.renderedStart = 0;
+            state.keepScroll = false;
             var welcomeTexts = [
                 "こんにちは、おしゃべりを始めましょう", "おかえりなさい、何かご用ですか？", "やあ、今日はどうでしたか？",
                 "お久しぶりです、何か話しますか？", "また会えましたね、今日は何か新しいことは？", "今日は何を話しましょう？",
@@ -2752,7 +2825,9 @@
 
         dscScheduleMsgsSnap();
         var total = state.messages.length;
-        var start = Math.max(0, total - MSG_RENDER_WINDOW);
+        // ★ KI-001：续接旧消息时保留已渲染窗口的起点。
+        //   这里重算 start 会把刚取回的旧页整页移出 DOM，视口直接跳向更晚的消息。
+        var start = state.keepScroll ? 0 : Math.max(0, total - MSG_RENDER_WINDOW);
         state.renderedStart = start;
 
         var frag = document.createDocumentFragment();
@@ -2762,16 +2837,29 @@
         }
 
         for (var i = start; i < total; i++) {
-            frag.appendChild(createMsgEl(state.messages[i], i));
+            var rEl = createMsgEl(state.messages[i], i);
+            // ★ KI-001：渲染窗口内的消息也走真实布局。否则 scrollHeight 只是
+            //   「条数×200px」的估值，回底那几次 scrollToBottom 会反复改位置，
+            //   就是打开会话时看到的那几下跳动。
+            dscForceLayout(rEl);
+            frag.appendChild(rEl);
         }
 
         wrap.appendChild(frag);
 
         if (state.keepScroll) {
-            var delta = wrap.scrollHeight - state.pendingScrollHeight;
-            wrap.scrollTop = state.pendingScrollTop + delta;
-            requestAnimationFrame(function () { renderMathEach(wrap); });
             state.keepScroll = false;
+            // ★ KI-001：按可见消息节点还原；拿不到锚点就停在顶部。
+            //   绝不能再用 pendingScrollTop + (新scrollHeight - 旧scrollHeight) 兜底：
+            //   重建后新高度是按 200px 估的，这个和会把视口直接送到最后几条消息。
+            if (!dscRestoreScrollAnchor(wrap, scrollAnchor)) {
+                wrap.scrollTop = 0;
+            }
+            requestAnimationFrame(function () {
+                renderMathEach(wrap);
+                // 公式与图片继续改高度，再吸收一次
+                dscRestoreScrollAnchor(wrap, scrollAnchor);
+            });
         } else {
             void wrap.scrollHeight;
             var lastMsg = wrap.lastElementChild;
@@ -2781,14 +2869,15 @@
                 wrap.scrollTop += (lr0.bottom - wr0.bottom);
             }
             wrap.scrollTop = wrap.scrollHeight;
+            var followGen = dscScrollGen;
             scrollToBottom(true);
             requestAnimationFrame(function () {
                 renderMathEach(wrap);
-                scrollToBottom(true);
+                if (followGen === dscScrollGen) scrollToBottom(true);
             });
-            setTimeout(function () { scrollToBottom(true); }, 120);
-            setTimeout(function () { scrollToBottom(true); }, 320);
-            setTimeout(function () { scrollToBottom(true); }, 650);
+            dscSetBottomTimer(function () { if (followGen === dscScrollGen) scrollToBottom(true); }, 120);
+            dscSetBottomTimer(function () { if (followGen === dscScrollGen) scrollToBottom(true); }, 320);
+            dscSetBottomTimer(function () { if (followGen === dscScrollGen) scrollToBottom(true); }, 650);
         }
 
         decorateContinueButton();
@@ -2799,34 +2888,55 @@
         sentinel.id = 'dscLoadMoreSentinel';
         sentinel.className = 'dsc-load-more-sentinel';
         sentinel.textContent = state.loadingOlder ? dscT('読み込み中…') : dscT('↑ 以前のメッセージを読み込む');
-        sentinel.addEventListener('click', loadOlderMessages);
+        // ★ KI-001：这个 click 会继续冒泡到 #dscMessages 上的委托监听，
+        //   那里也对 .dsc-load-more-sentinel 调 loadOlderMessages，一次点击会插两页。
+        sentinel.addEventListener('click', function (e) {
+            if (e && e.stopPropagation) e.stopPropagation();
+            loadOlderMessages();
+        });
         return sentinel;
     }
 
     function prependMsgs(fromIdx, toIdx) {
         var wrap = $('dscMessages');
         if (!wrap) return;
+        // ★ KI-001：插入之前先记下可见锚点（节点引用 + 相对容器偏移）
+        var anchor = dscScrollAnchor(wrap);
+        var gen = dscScrollGen;
         var frag = document.createDocumentFragment();
         for (var i = fromIdx; i < toIdx; i++) {
-            frag.appendChild(createMsgEl(state.messages[i], i));
+            var el = createMsgEl(state.messages[i], i);
+            // 必须是真实布局，补偿量才等于真正的插入高度
+            dscForceLayout(el);
+            frag.appendChild(el);
         }
         var sentinel = $('dscLoadMoreSentinel');
         if (sentinel) sentinel.remove();
-        var oldScrollHeight = wrap.scrollHeight;
-        var oldScrollTop = wrap.scrollTop;
         wrap.insertBefore(frag, wrap.firstChild);
         if (fromIdx > 0 || state.hasMore) {
             wrap.insertBefore(createLoadMoreSentinel(), wrap.firstChild);
         }
-        var newScrollHeight = wrap.scrollHeight;
-        wrap.scrollTop = oldScrollTop + (newScrollHeight - oldScrollHeight);
-        requestAnimationFrame(function () { renderMathEach(wrap); });
+        // ★ KI-001：反馈式补偿。测的是插入后的真实位置：浏览器原生滚动锚定
+        //   已经补偿过时 diff=0，不会二次叠加；没补偿时才补上。
+        dscRestoreScrollAnchor(wrap, anchor);
+        requestAnimationFrame(function () {
+            renderMathEach(wrap);
+            // 用户在这一帧内已经开始滚动（wheel/touchstart 会作废 gen）时不再纠正，
+            // 否则会把用户刚上滑的画面拽回原位。
+            if (gen === dscScrollGen) dscRestoreScrollAnchor(wrap, anchor);
+        });
+        // 公式 / 图片稍后才撑开高度，再吸收一次；用户若已手动滚动则放弃
+        setTimeout(function () {
+            if (gen === dscScrollGen) dscRestoreScrollAnchor(wrap, anchor);
+        }, 160);
     }
 
     async function loadOlderMessages() {
         var wrap = $('dscMessages');
         if (!wrap) return;
         if (state.loadingOlder) return;
+        // ★ KI-001：取消尚未执行的追底滚动
+        dscCancelPendingScroll();
 
         var start = state.renderedStart;
 
@@ -2853,11 +2963,17 @@
             var older = data.messages || [];
             state.hasMore = !!data.hasMore;
             if (older.length) {
+                // ★ KI-001：这里绝对不能再跑 renderMessages()。它会无条件重算
+                //   start = total - MSG_RENDER_WINDOW，把刚取回的整页挤出 DOM，
+                //   视口随即落到最后几条最新消息上 —— 就是「加载更早却跳到更晚」。
+                //   改成把旧页直接前置插入现有 DOM：节点不重建，位置就能钉住。
+                var n = older.length;
                 state.pendingScrollTop = wrap.scrollTop;
                 state.pendingScrollHeight = wrap.scrollHeight;
+                dscShiftRenderedIdx(n);
                 state.messages = older.concat(state.messages);
-                state.keepScroll = true;
-                renderMessages();
+                prependMsgs(0, n);
+                state.renderedStart = 0;
             }
         } catch (e) {
             toast('以前のメッセージの読み込みに失敗', 'error');
@@ -2898,6 +3014,7 @@
         var wrap = document.createElement('div');
         wrap.className = 'dsc-msg ' + (m.role === 'user' ? 'user' : 'assistant');
         if (typeof idx === 'number') wrap.dataset.idx = idx;
+        if (m && m.id != null && m.id !== '') wrap.dataset.mid = String(m.id);
         var isUser = m.role === 'user';
 
         var attachHtml = '';
@@ -7453,6 +7570,9 @@
     function bindMessagesScroll() {
         var wrap = $('dscMessages');
         if (!wrap) return;
+        // ★ KI-001：用户一动滚动区，就丢掉排队中的追底
+        wrap.addEventListener('wheel', dscCancelPendingScroll, { passive: true });
+        wrap.addEventListener('touchstart', dscCancelPendingScroll, { passive: true });
         wrap.addEventListener('scroll', function () {
             if (state.scrollTick) return;
             state.scrollTick = true;
