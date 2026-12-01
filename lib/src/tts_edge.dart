@@ -22,6 +22,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'tts_drm.dart';
+import 'tts_lang.dart';
 
 const String _trustedToken = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 const String _outputFormat = 'audio-24khz-48kbitrate-mono-mp3';
@@ -178,8 +179,11 @@ Future<bool> _synthesizeEdgeTtsOnce(
       '{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},'
       '"outputFormat":"$_outputFormat"}}}}\r\n';
 
-  // xml:lang 跟随音色（ja-JP-* → ja-JP），否则默认 en-US
-  final ssmlLang = voice.length >= 5 ? voice.substring(0, 5) : 'en-US';
+  // ★ bug1 修复：xml:lang 必须与 voice 的主语言严格一致。
+  //   旧实现用 voice.substring(0,5) 硬截，非法/非标准音色名会得到 'en-US'
+  //   或残缺值，voice 与 xml:lang 不一致时部分音色会退回中文（或英语）发音，
+  //   表现就是「明明是日语却读成中文」。这里统一走 tts_lang.dart 的解析。
+  final ssmlLang = ttsSsmlLangForVoice(voice);
   final ssml = "<speak version='1.0' "
       "xmlns='http://www.w3.org/2001/10/synthesis' "
       "xml:lang='${_xmlEscape(ssmlLang)}'>"

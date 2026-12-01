@@ -250,7 +250,8 @@
     // 日本語・中国語は従来どおり記号を落とす（TTS 側が自動で区切るため）。
     // 欧文は . , ! ? ; : を残さないと長文が一息で読まれ、間が不自然になる。
     var TTS_KEEP_PUNCT_LANGS = { en: 1, fr: 1, ru: 1, ko: 1 };
-    var TTS_MAX_RETRY = 1;
+    // ★ bug2 修复：单段合成失败只重试 1 次太容易漏读，提高到 3 次尝试
+    var TTS_MAX_RETRY = 2;
     // ★ 混在文の言語判定しきい値：かな / (かな + 漢字) がこれ未満なら
     //    「中文に日本語が点在するだけ」とみなし、中文音声で読む（全文日本語読みの対策）
     var TTS_KANA_RATIO_MIN = 0.25;
@@ -262,6 +263,13 @@
         } catch (e) {}
     }
     window.dscSetTTSVoice = dscSetTTSVoice;
+    // ★ 供 dsc-doubao.js 复用同一套语言判定与分段（禁止出现第二个判定来源）。
+    //   deepseek-chat.js 在 index.html 中先于 dsc-doubao.js 加载，调用方仍会判空兜底。
+    window.dscTtsLangApi = {
+        detect: detectTTSLang,
+        split: splitTTSLangSegments,
+        defaultVoice: ttsVoiceFor
+    };
 
     // スクリプト判定用の文字クラス
     var TTS_RE_HANGUL = /[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/g;
@@ -274,9 +282,11 @@
     var TTS_RE_ZH_MARK = /[\u662f\u8fd9\u90a3\u4eec\u5417\u5462\u5427\u7740\u8fc7\u5f97\u4e48\u8bf7\u548b\u5565\u600e\u561b\u5f88\u6ca1\u8bf4\u8ba9\u7ed9\u4e86]/g;
     // フランス語の決め手：固有のアクセント字と、英語には出ない高頻度語
     var TTS_RE_FR_ACCENT = /[\u00E0\u00E2\u00E4\u00E7\u00E9\u00E8\u00EA\u00EB\u00EE\u00EF\u00F4\u00F9\u00FB\u00FC\u00FF\u0153\u00E6]/g;
+    // 末尾原本重复了一个 'tout'，会让法语评分多算 1 分，这里去重，
+    // 与后端 tts_lang.dart 的 _frWords 保持完全一致（同一套规则，禁止漂移）。
     var TTS_FR_WORDS = ['le', 'la', 'les', 'des', 'une', 'est', 'dans', 'pour', 'que', 'qui',
         'pas', 'sur', 'avec', 'aux', 'nous', 'vous', 'cette', 'mais', 'plus', 'tout', 'fait',
-        'bien', 'comme', 'leur', 'sans', 'sous', 'entre', 'tout'];
+        'bien', 'comme', 'leur', 'sans', 'sous', 'entre'];
     var TTS_EN_WORDS = ['the', 'of', 'and', 'to', 'in', 'is', 'that', 'it', 'for', 'with',
         'as', 'you', 'this', 'be', 'are', 'was', 'on', 'not', 'but', 'have', 'from', 'they'];
 
@@ -291,64 +301,217 @@
         return n;
     }
 
-    // 読み上げ対象テキストの言語を判定する。
-    // 従来は ja / en / zh の 3 択で、フランス語→en、ロシア語・韓国語→zh に誤判定されていた
-    // （誤った音色で読まれる最大の原因）。スクリプト（文字種）で先に切り分け、
-    // ラテン文字だけのときは語彙とアクセント字で仏英を判別する。
-    function detectTTSLang(text) {
-        if (!text) return 'zh';
-        var s = String(text);
+    // 読み上げ対象テキストの言語を判定・分段する。
+    // 旧実装は ja / en / zh の 3 択＋「整句で 1 言語」だったため、
+    // フランス語→en、ロシア語・韓国語→zh、混在文→最初に当たった言語に誤判定されていた。
+    // ============================================================
+    // ★ 2026 修复：字符级脚本边界分段（bug1 / bug3 / bug2 的共同根因）
+    //   旧实现是「按句切 → 整句只判一次语言 → 整句一个音色」，于是：
+    //     "Hello world 今天天气很好。"  latin > cjk → 判 en
+    //       → 后面的中文被英文音色吞掉（bug3）；
+    //     "東京へ行きます" 这类句子假名比例不足时 → 判 zh
+    //       → 日语被中文音色读（bug1）；
+    //     某段合成失败被静默跳过 → 整段漏读（bug2）。
+    //   现在改为：字符脚本分类 → 有序 run → 语言归属 → 合并同语言段，
+    //   每段的语言只由该段自身内容与段边界决定。
+    //   后端 lib/src/tts_lang.dart 是同一套规则的 Dart 版，两端口径一致。
+    // ============================================================
+    var TTS_SC_NEUTRAL = 0, TTS_SC_HAN = 1, TTS_SC_KANA = 2,
+        TTS_SC_HANGUL = 3, TTS_SC_CYRILLIC = 4, TTS_SC_LATIN = 5;
 
-        // 1) ハングル（韓国語）— 出たら韓国語
-        if ((s.match(TTS_RE_HANGUL) || []).length > 0) return 'ko';
+    function ttsScriptOf(cp) {
+        if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;   // 全角 ASCII → 半角
+        if (cp >= 0x3040 && cp <= 0x309F) return TTS_SC_KANA;
+        if (cp >= 0x30A0 && cp <= 0x30FF) return TTS_SC_KANA;
+        if (cp >= 0x31F0 && cp <= 0x31FF) return TTS_SC_KANA;
+        if (cp >= 0xFF66 && cp <= 0xFF9D) return TTS_SC_KANA;
+        if (cp >= 0x3400 && cp <= 0x4DBF) return TTS_SC_HAN;
+        if (cp >= 0x4E00 && cp <= 0x9FFF) return TTS_SC_HAN;
+        if (cp >= 0xF900 && cp <= 0xFAFF) return TTS_SC_HAN;
+        if (cp >= 0x20000 && cp <= 0x2A6DF) return TTS_SC_HAN;
+        if (cp >= 0xAC00 && cp <= 0xD7AF) return TTS_SC_HANGUL;
+        if (cp >= 0x1100 && cp <= 0x11FF) return TTS_SC_HANGUL;
+        if (cp >= 0x3130 && cp <= 0x318F) return TTS_SC_HANGUL;
+        if (cp >= 0x0400 && cp <= 0x04FF) return TTS_SC_CYRILLIC;
+        if (cp >= 0x0500 && cp <= 0x052F) return TTS_SC_CYRILLIC;
+        if (cp >= 0x41 && cp <= 0x5A) return TTS_SC_LATIN;
+        if (cp >= 0x61 && cp <= 0x7A) return TTS_SC_LATIN;
+        if (cp >= 0x00C0 && cp <= 0x024F) return TTS_SC_LATIN;
+        if (cp >= 0x1E00 && cp <= 0x1EFF) return TTS_SC_LATIN;
+        return TTS_SC_NEUTRAL;
+    }
 
-        var cyr = (s.match(TTS_RE_CYRILLIC) || []).length;
-        var kana = (s.match(TTS_RE_KANA) || []).length;
-        var latin = (s.match(TTS_RE_LATIN) || []).length;
-        var cjk = (s.match(TTS_RE_CJK) || []).length;
+    // 中文强标记：基本只出现在简体中文里（日语对应的是繁体/和字，不同形）。
+    // 刻意避开 天/日/和/在/得/着 等日语里也常用的字，避免把日语误判成中文。
+    var TTS_ZH_MARK = '是这那们吗呢吧过说得么请咋啥怎嘛很没让给了你他她它们'
+        + '个些种样时实现问题东为应该我你的';
+    // 日语标点 = 日语加权证据
+    var TTS_JA_MARK_CHARS = '「」『』〜～';
+    // 不含假名但明显是日语的词（東京株式市場 / 日本語能力試験 等）
+    var TTS_JA_MARK_WORDS = ['東京', '大阪', '京都', '北海道', '沖縄', '日本', '日本語',
+        '会社', '株式', '電車', '新幹線', '駅', '様', '時間', '午前', '午後', '昨日', '明日',
+        '案内', '確認', '電話', '番号', '無料', '有料', '割引', '販売', '購入', '商品',
+        '注文', '予約', '受付', '営業', '定休', '説明', '準備', '連絡', '予定', '出発',
+        '到着', '入口', '出口', '非常口', '化粧室', 'お手洗'];
+    var TTS_FR_ACCENT = 'àâäçéèêëîïôùûüÿœæÀÂÄÇÉÈÊËÎÏÔÙÛÜŸŒÆ';
 
-        // 2) キリル文字（ロシア語）
-        if (cyr > 0 && cyr >= latin) return 'ru';
-
-        // 3) かな（日本語）— 出現「比率」で判定する（全文日本語読みバグの修正）
-        //    旧実装は `if (kana > 0) return 'ja'` で、中文の長文に日本語の単語や引用が
-        //    数文字混ざるだけで全文が日本語音声（ja-JP-NanamiNeural）で読まれていた。
-        //    日本語の漢字かな交じり文はかな比率が高く（概ね 4〜5 割）、中文に混ざる
-        //    日本語は数 % 程度なので、比率で切り分ければ誤判定しない。
-        if (kana > 0) {
-            if (cjk === 0) return 'ja';                 // 漢字なし＝かなだけ → 日本語
-            var kanaRatio = kana / (kana + cjk);
-            var kanaRuns = _ttsCountKanaRuns(s);
-            var zhMark = (s.match(TTS_RE_ZH_MARK) || []).length;
-            // 中文の文法標識（是 / 这 / 那 / 了 / 吗 …）を含み、かなブロックが 1 個だけなら、
-            // 「中文の文に日本語の単語が 1 語混ざっただけ」と判断して中文で読む。
-            // 例：「ありがとう是谢谢的意思。」→ 中文で読む（全文日本語読みにしない）
-            if (zhMark >= 1 && kanaRuns <= 1 && kanaRatio < 0.6) {
-                // 中文として扱う（return しない）
-            } else if (kanaRatio >= 0.4) {
-                // かな比率が十分高い＝日本語（漢字かな交じり文は概ね 4 割以上）
-                return 'ja';
-            } else if (kanaRatio >= TTS_KANA_RATIO_MIN && kanaRuns >= 2) {
-                // 比率が中程度でも、かなブロックが複数あれば日本語の文と判断する
-                return 'ja';
+    function _ttsDocStatsOf(s) {
+        var st = { kana: 0, han: 0, hangul: 0, cyrillic: 0, latin: 0,
+                   zhMark: 0, jaMark: 0, frAccent: 0,
+                   // 连续假名块数：用来区分「日语正文」与「中文句里引用的一个日语词」
+                   kanaRuns: _ttsCountKanaRuns(s) };
+        var chars = Array.from(s);
+        for (var i = 0; i < chars.length; i++) {
+            var sc = ttsScriptOf(chars[i].codePointAt(0));
+            if (sc === TTS_SC_KANA) st.kana++;
+            else if (sc === TTS_SC_HAN) st.han++;
+            else if (sc === TTS_SC_HANGUL) st.hangul++;
+            else if (sc === TTS_SC_CYRILLIC) st.cyrillic++;
+            else if (sc === TTS_SC_LATIN) st.latin++;
+        }
+        for (var j = 0; j < s.length; j++) {
+            var ch = s.charAt(j);
+            if (TTS_ZH_MARK.indexOf(ch) >= 0) st.zhMark++;
+            if (TTS_JA_MARK_CHARS.indexOf(ch) >= 0) st.jaMark++;
+            if (TTS_FR_ACCENT.indexOf(ch) >= 0) st.frAccent++;
+        }
+        for (var k = 0; k < TTS_JA_MARK_WORDS.length; k++) {
+            var w = TTS_JA_MARK_WORDS[k];
+            var from = 0;
+            while (true) {
+                var idx = s.indexOf(w, from);
+                if (idx < 0) break;
+                st.jaMark++;
+                from = idx + w.length;
             }
-            // 上記以外＝中文主体に日本語が点在 → 中文として扱う
+        }
+        return st;
+    }
+
+    function _ttsLatinLangOf(text, st) {
+        var low = String(text).toLowerCase();
+        var fr = _ttsCountWords(low, TTS_FR_WORDS);
+        var en = _ttsCountWords(low, TTS_EN_WORDS);
+        var score = st.frAccent * 2 + fr - en;
+        return score > 1 ? 'fr' : 'en';
+    }
+
+    // 汉字段的语言归属。优先级（任一命中即返回）：
+    //   1) 与假名「直接相邻」（中间没有任何空格/标点）→ 日语
+    //   2) 段内本身含日语高频汉字词且没有中文强标记 → 日语
+    //   3) 整篇有假名且没有中文强标记 → 日语
+    //   4) 整篇有中文强标记 → 中文
+    //   5) 整篇有日语特征 → 日语
+    //   6) 默认中文（纯汉字、零特征时中日无法可靠区分，按项目主语言处理）
+    function _ttsHanLangOf(runs, idx, globalSt) {
+        var prev = idx > 0 ? runs[idx - 1] : null;
+        var next = idx + 1 < runs.length ? runs[idx + 1] : null;
+        var own = _ttsDocStatsOf(runs[idx].text);
+        // 与假名直接相邻 → 日语。但「中文句里夹一个日语词」也是直接相邻，
+        // 这种情况该段自带中文强标记且全文只有 1 个假名块，应判中文。
+        if ((prev && prev.sc === TTS_SC_KANA) || (next && next.sc === TTS_SC_KANA)) {
+            if (own.zhMark >= 1 && globalSt.kanaRuns <= 1) return 'zh';
+            return 'ja';
+        }
+        if (own.jaMark > 0 && own.zhMark === 0) return 'ja';
+        if (globalSt.kana > 0 && globalSt.zhMark === 0) return 'ja';
+        if (globalSt.zhMark > 0) return 'zh';
+        if (globalSt.jaMark > 0) return 'ja';
+        return 'zh';
+    }
+
+    // 一段文本 → 有序单语言段（字符级脚本边界切分，不吞字）
+    function _ttsSplitLangRuns(text) {
+        var s = String(text == null ? '' : text);
+        if (!s) return [];
+        var st = _ttsDocStatsOf(s);
+        var chars = Array.from(s);
+        var runs = [];
+        for (var i = 0; i < chars.length; i++) {
+            var sc = ttsScriptOf(chars[i].codePointAt(0));
+            var last = runs.length ? runs[runs.length - 1] : null;
+            if (!last || last.sc !== sc) {
+                last = { sc: sc, text: '', lang: '' };
+                runs.push(last);
+            }
+            last.text += chars[i];
+        }
+        // 第一遍：非中性段的语言
+        for (var r = 0; r < runs.length; r++) {
+            var run = runs[r];
+            if (run.sc === TTS_SC_KANA) run.lang = 'ja';
+            else if (run.sc === TTS_SC_HANGUL) run.lang = 'ko';
+            else if (run.sc === TTS_SC_CYRILLIC) run.lang = 'ru';
+            else if (run.sc === TTS_SC_LATIN) run.lang = _ttsLatinLangOf(run.text, st);
+            else if (run.sc === TTS_SC_HAN) run.lang = _ttsHanLangOf(runs, r, st);
+        }
+        // 第二遍：中性段（空格/数字/标点/emoji）并入相邻段，绝不单独成段。
+        //   这样数字、URL、emoji 不会单独决定语言，也不会吞掉后面的文字。
+        for (var m = 0; m < runs.length; m++) {
+            if (runs[m].lang) continue;
+            var lg = '';
+            for (var p = m - 1; p >= 0; p--) {
+                if (runs[p].lang) { lg = runs[p].lang; break; }
+            }
+            if (!lg) {
+                for (var q = m + 1; q < runs.length; q++) {
+                    if (runs[q].lang) { lg = runs[q].lang; break; }
+                }
+            }
+            runs[m].lang = lg || 'zh';
+        }
+        // 第三遍：合并相邻同语言段
+        var segs = [];
+        for (var k = 0; k < runs.length; k++) {
+            if (!runs[k].text) continue;
+            var prevSeg = segs.length ? segs[segs.length - 1] : null;
+            if (prevSeg && prevSeg.lang === runs[k].lang) prevSeg.text += runs[k].text;
+            else segs.push({ lang: runs[k].lang, text: runs[k].text });
+        }
+        return segs;
+    }
+
+    // 判定一段文本的主语言（用于没有显式语言标注的兜底）
+    function detectTTSLang(text) {
+        var s = String(text == null ? '' : text);
+        if (!/\S/.test(s)) return 'zh';
+        var st = _ttsDocStatsOf(s);
+
+        // 1) 谚文 / 西里尔：出现即基本确定
+        if (st.hangul > 0) return 'ko';
+        if (st.cyrillic > 0 && st.cyrillic >= st.latin) return 'ru';
+
+        // 2) 假名：日语的强证据，用比例而不是「出现过」，
+        //    避免中文里夹一句日语就把整篇判成日语。
+        if (st.kana > 0) {
+            var kanaRatio = st.kana / (st.kana + st.han);
+            if (st.han === 0) return 'ja';
+            // 中文句里只引用 1 个日语词（假名块 1 个）＋中文强标记 ≥2 且假名占比不高
+            // → 这是「中文夹日语」，不是日语正文，继续往下按中文处理。
+            var quotedJa = (st.kanaRuns <= 1 && st.zhMark >= 2 && kanaRatio < 0.6);
+            if (!quotedJa) {
+                if (kanaRatio >= TTS_KANA_RATIO_MIN) return 'ja';
+                if (st.zhMark === 0 && st.kana >= 2) return 'ja';
+            }
         }
 
-        // 4) ラテン文字が主なら仏英を判別
-        if (latin > cjk) {
-            var accent = (s.match(TTS_RE_FR_ACCENT) || []).length;
-            var fr = _ttsCountWords(s, TTS_FR_WORDS);
-            var en = _ttsCountWords(s, TTS_EN_WORDS);
-            // アクセント字は重めに加点。英語の café / résumé 程度では閾値を超えないようにする
-            var score = accent * 2 + fr - en;
-            if (score > 1) return 'fr';
-            return 'en';
+        // 3) 纯拉丁 / 拉丁为主
+        if (st.latin > 0 && st.han === 0 && st.kana === 0) {
+            return _ttsLatinLangOf(s, st);
         }
 
-        // 5) キリルがラテンより多くない場合でも、一定数あればロシア語
-        if (cyr > 0) return 'ru';
+        // 4) 汉字：先看中文强标记与日语特征词
+        if (st.han > 0) {
+            if (st.zhMark > 0 && st.jaMark === 0) return 'zh';
+            if (st.jaMark > 0 && st.zhMark === 0) return 'ja';
+            if (st.zhMark > 0 && st.jaMark > 0) {
+                return st.jaMark > st.zhMark ? 'ja' : 'zh';
+            }
+            if (st.latin > 0) return 'zh';
+            return 'zh';
+        }
 
+        if (st.cyrillic > 0) return 'ru';
         return 'zh';
     }
 
@@ -434,12 +597,18 @@
         return res;
     }
 
-    // 読み上げ用セグメント分割：文 → 引用句の順に細分化し、各断片の言語を判定して
+    // 読み上げ用セグメント分割：文 → 引用句 → 文字スクリプト境界、の3段階で細分化し、
     // 同一言語が連続するものを結合する。
-    // 中文と日本語が混在する本文を単一音色で読むと必ず誤読になるため、
-    // 「日本語の部分は日语音声・中文の部分は中文音声」に振り分ける。
+    //
+    // ★ bug1 / bug3 修复：旧实现「每个句子只判一次语言」，混排句只能选一个音色：
+    //     "Hello world 今天天气很好。" → 整句判 en → 后面的中文被英文音色吞掉；
+    //     "東京へ行きます" 假名比例偏低 → 整句判 zh → 日语被中文音色读。
+    //   现在句子与引用句内部还要再按字符脚本边界切开（_ttsSplitLangRuns），
+    //   每段语言只由该段自身内容决定，英文段遇到汉字/假名立即结束。
     function splitTTSLangSegments(text) {
-        var sents = _ttsSentenceSplit(String(text == null ? '' : text));
+        var s = String(text == null ? '' : text);
+        if (!/\S/.test(s)) return [];
+        var sents = _ttsSentenceSplit(s);
         var pieces = [];
         for (var i = 0; i < sents.length; i++) {
             var parts = _ttsSplitQuoted(sents[i]);
@@ -447,13 +616,56 @@
         }
         var segs = [];
         for (var k = 0; k < pieces.length; k++) {
-            var st = pieces[k];
-            var lg = detectTTSLang(st);
-            var last = segs.length > 0 ? segs[segs.length - 1] : null;
-            if (last && last.lang === lg) last.text += st;
-            else segs.push({ lang: lg, text: st });
+            var sub = _ttsSplitLangRuns(pieces[k]);
+            for (var n = 0; n < sub.length; n++) {
+                var last = segs.length > 0 ? segs[segs.length - 1] : null;
+                if (last && last.lang === sub[n].lang) last.text += sub[n].text;
+                else segs.push({ lang: sub[n].lang, text: sub[n].text });
+            }
         }
         return segs;
+    }
+
+    // 把一段文本按「句末标点 > 逗号 > 空白 > 硬切」切成不超过 maxLen 的块。
+    // ★ bug2 修复：旧的 splitTextIntoChunks 按长度硬切，会切在词或句子中间，
+    //   长段落被切断后语调与语义都断裂（还可能把语言边界切坏）。
+    //   这里只切不删，保证长文本拆分后不截断、不丢字。
+    function splitTTSPiecesSafe(text, maxLen) {
+        var max = maxLen > 0 ? maxLen : 2000;
+        if (max < 80) max = 80;
+        var chars = Array.from(String(text == null ? '' : text));
+        var out = [];
+        var start = 0;
+        function prioAt(i) {
+            var ch = chars[i];
+            if ('。！？；\n.!?;'.indexOf(ch) >= 0) return 3;
+            if ('，,、：:'.indexOf(ch) >= 0) return 2;
+            if (ch === ' ' || ch === '\t' || ch === '\u3000') return 1;
+            return 0;
+        }
+        while (start < chars.length) {
+            if (chars.length - start <= max) {
+                var tail = chars.slice(start).join('').trim();
+                if (tail) out.push(tail);
+                break;
+            }
+            var minIdx = start + Math.floor(max * 0.6);
+            var maxIdx = start + max - 1;
+            var best = -1, bestPrio = 0;
+            for (var i = maxIdx; i >= minIdx; i--) {
+                var p = prioAt(i);
+                if (p > bestPrio) {
+                    bestPrio = p;
+                    best = i;
+                    if (p === 3) break;
+                }
+            }
+            if (best < 0) best = maxIdx;
+            var piece = chars.slice(start, best + 1).join('').trim();
+            if (piece) out.push(piece);
+            start = best + 1;
+        }
+        return out;
     }
 
     function ttsVoiceFor(lang) {
@@ -525,6 +737,9 @@
         selectMode: false,
         checkedIds: {},
         currentAudio: null,
+        // ★ bug2 修复：朗读代际号。每次开始/停止朗读都自增，
+        //   旧队列看到代际号变化立刻失效，杜绝「旧任务污染新队列」。
+        ttsGen: 0,
         currentSpeakBtn: null,
         ttsCancelled: false,
         longTextMode: false,
@@ -5337,12 +5552,31 @@
         });
     }
 
+    // ★ bug3 修复：旧实现把整句交给 buildTTSBody 判一次语言，混排句只能用一个音色
+    //   （"OK，我们开始吧" 里的中文会被英文音色读；"Hello 今天天气很好" 同理）。
+    //   现在先按字符脚本边界切成有序语言段，逐段合成、逐段串行播放，
+    //   段与段之间不重叠、不丢句、顺序不变。
     function callTTS(text) {
+        var segs = splitTTSLangSegments(text);
+        if (!segs.length) {
+            segs = [{ lang: detectTTSLang(text), text: String(text == null ? '' : text) }];
+        }
+        var i = 0;
+        function step() {
+            if (!callState.active || i >= segs.length) return Promise.resolve();
+            var seg = segs[i++];
+            if (!seg || !/\S/.test(seg.text || '')) return step();
+            return callTTSSegment(seg.text, seg.lang).then(step);
+        }
+        return step();
+    }
+
+    function callTTSSegment(text, lang) {
         return new Promise(function (resolve, reject) {
             fetch('/api/ds-chat/tts', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(buildTTSBody(text))
+                body: JSON.stringify(buildTTSBody(text, lang))
             }).then(function (res) {
                 if (!res.ok) throw new Error('TTS 戻る ' + res.status);
                 return res.blob();
@@ -7142,9 +7376,11 @@
     //   - 每个语言段整段清洗后按 TTS_PIECE_MAX 硬切
     //   - 跨语言绝不合并（不同音色必须分开请求，否则又回到整段误读）
     function planTTSPieces(list) {
-        // 按语言段整段合并（不再把每句切成 320 字的碎片）。
-        // 每个语言段先整段清洗，再按 TTS_PIECE_MAX 硬切（后端 chunk 2500 字）。
-        // 段数大幅减少后，请求次数与 Edge 握手次数都少，播放自然流畅。
+        // 按语言段整段合并（同一语言的相邻句子合成一次请求）。
+        // 每个语言段先按该段自己的语言清洗，再按 TTS_PIECE_MAX 安全切块：
+        //   ★ bug2 / bug3 修复：旧实现用 splitTextIntoChunks 硬切，
+        //     既会切在词中间，也会把刚切出来的语言边界再次切坏；
+        //     现在按句末标点 > 逗号 > 空白 > 硬切的顺序切，只切不删字。
         var out = [];
         for (var i = 0; i < list.length; i++) {
             var seg = list[i];
@@ -7152,7 +7388,7 @@
             var lg = seg.lang || 'zh';
             var cleaned = cleanTextForTTS(String(seg.text), lg);
             if (!cleaned) continue;
-            var parts = splitTextIntoChunks(cleaned, TTS_PIECE_MAX);
+            var parts = splitTTSPiecesSafe(cleaned, TTS_PIECE_MAX);
             for (var k = 0; k < parts.length; k++) {
                 if (parts[k] && /\S/.test(parts[k])) out.push({ lang: lg, text: parts[k] });
             }
@@ -7207,7 +7443,17 @@
         });
     }
 
-    async function playTTSChunks(input, btnElement, originalText, lang) {
+    // ★ bug2 修复：取消 / 重开的代际判断。
+    //   旧实现只用一个全局布尔 state.ttsCancelled，新一轮朗读开始时会把它
+    //   重置为 false，于是上一轮还在跑的 worker 会「复活」继续请求和播放，
+    //   表现为重复朗读、顺序错乱、段落被吞。现在每轮朗读持有自增代际号，
+    //   号一变旧队列立即失效。
+    function _ttsAborted(gen) {
+        if (state.ttsCancelled) return true;
+        return typeof gen === 'number' && gen !== state.ttsGen;
+    }
+
+    async function playTTSChunks(input, btnElement, originalText, lang, gen) {
         var list;
         if (typeof input === 'string') {
             list = [{ lang: lang || detectTTSLang(input), text: input }];
@@ -7230,13 +7476,17 @@
         async function worker() {
             while (next < total) {
                 var idx = next++;
-                if (state.ttsCancelled) break;
+                if (_ttsAborted(gen)) break;
                 try {
                     var b = await fetchTTSBlob(queue[idx].text, queue[idx].lang, ac ? ac.signal : null);
                     blobs[idx] = b;
                 } catch (e) {
                     if (e && e.name === 'AbortError') break;
-                    console.error('[TTS] 第 ' + (idx + 1) + ' 段合成失败：', e);
+                    // ★ bug2：旧实现失败只 console.error，blobs[idx] 保持 undefined，
+                    //   后面「收集成功的 blob」时静默跳过 → 该整段内容被漏读。
+                    //   这里先记缺口，稍后串行补试；补不上必须让用户看见（不静默）。
+                    blobs[idx] = null;
+                    console.error('[TTS] 第 ' + (idx + 1) + '/' + total + ' 段合成失败（稍后补试）：', e);
                 }
                 doneCount++;
                 if (btnElement && total > 1) {
@@ -7248,21 +7498,68 @@
         for (var w = 0; w < Math.min(3, total); w++) ws.push(worker());
         await Promise.all(ws);
 
-        if (state.ttsCancelled) {
+        if (_ttsAborted(gen)) {
+            if (ac) { try { ac.abort(); } catch (e) {} }
+            return;
+        }
+
+        // ★ bug2 修复（第二轮补试）：第一轮失败的段串行逐段再试。
+        //   并发失败多半是 Edge 侧限流，串行重试成功率高得多；
+        //   补上的段仍然放回原下标，播放顺序绝不会变。
+        var missing = [];
+        for (var mi = 0; mi < total; mi++) {
+            if (!blobs[mi] || blobs[mi].size === 0) missing.push(mi);
+        }
+        var lostCount = 0;
+        if (missing.length > 0) {
+            for (var mj = 0; mj < missing.length; mj++) {
+                if (_ttsAborted(gen)) break;
+                var k2 = missing[mj];
+                try {
+                    var b2 = await fetchTTSBlob(queue[k2].text, queue[k2].lang, ac ? ac.signal : null);
+                    if (b2 && b2.size > 0) {
+                        blobs[k2] = b2;
+                        doneCount++;
+                    } else {
+                        lostCount++;
+                    }
+                } catch (e2) {
+                    if (e2 && e2.name === 'AbortError') break;
+                    lostCount++;
+                    console.error('[TTS] 第 ' + (k2 + 1) + '/' + total + ' 段补试仍失败：', e2);
+                }
+                if (btnElement && total > 1) {
+                    btnElement.textContent = '⏳ ' + dscT('読み込み中...') + ' ' + doneCount + '/' + total;
+                }
+            }
+        }
+        if (_ttsAborted(gen)) {
             if (ac) { try { ac.abort(); } catch (e) {} }
             return;
         }
 
         // 拼接所有成功下载的 mp3（去掉各自可能的 ID3 头）为一个连续 mp3
         var okBlobs = [];
+        lostCount = 0;
         for (var bi = 0; bi < total; bi++) {
             if (blobs[bi] && blobs[bi].size > 0) okBlobs.push(blobs[bi]);
+            else lostCount++;
         }
         if (okBlobs.length === 0) {
             throw new Error(dscT('音声合成に失敗しました'));
         }
+        // ★ bug2：有缺口绝不能静默拼接。旧实现把成功的块直接首尾相接，
+        //   用户听到的就是「中间少了一段」而且毫无提示。
+        //   现在如实提示缺几段，后续段落照常朗读（一段失败不丢全部）。
+        if (lostCount > 0) {
+            console.error('[TTS] 仍有 ' + lostCount + '/' + total + ' 段合成失败');
+            try {
+                toast(dscT('一部の段落を読み上げできませんでした')
+                    + ' (' + lostCount + '/' + total + ')', 'error');
+            } catch (e) {}
+        }
         var merged = await mergeMp3Blobs(okBlobs);
-        if (state.ttsCancelled) return;
+        if (_ttsAborted(gen)) return;
 
         if (btnElement) btnElement.textContent = (total > 1 ? ('▶ 播放中') : '⏸ 播放中');
 
@@ -7282,7 +7579,7 @@
                 audio.onended = function () { finish(null); };
                 // 停止按钮是 pause 一下，ended 不会来；这里要放行，否则主循环卡死
                 audio.onpause = function () {
-                    if (state.ttsCancelled) finish(null);
+                    if (_ttsAborted(gen)) finish(null);
                 };
                 audio.onerror = function () { finish(new Error('音声の再生に失敗')); };
                 audio.play().catch(function (e) { finish(e); });
@@ -7472,6 +7769,9 @@
 
     async function speakMessage(text, btnElement) {
         if (state.currentSpeakBtn === btnElement) {
+            // ★ bug2：停止也要推进代际号，否则旧队列的 worker 会在下一轮
+            //   把 state.ttsCancelled 重置为 false 之后「复活」继续播放。
+            state.ttsGen++;
             state.ttsCancelled = true;
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             if (btnElement) { btnElement.textContent = dscT('🔊 読み上げ'); btnElement.classList.remove('speaking'); }
@@ -7479,17 +7779,19 @@
             return;
         }
         if (state.currentSpeakBtn) {
+            state.ttsGen++;
             state.ttsCancelled = true;
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             state.currentSpeakBtn.textContent = dscT('🔊 読み上げ');
             state.currentSpeakBtn.classList.remove('speaking');
             state.currentSpeakBtn = null;
         }
-        // ★ 文単位で言語を判定し、言語ごとに正しい音色で読む（全文日本語読みバグの対策）
+        // ★ bug1 / bug3 修复：先按「句子 → 引用句 → 字符脚本边界」切成有序语言段，
+        //   每段的语言只由该段自身内容决定，混排句不会再被一个音色整句读掉。
         var ttsSegments = splitTTSLangSegments(text);
         // 注意：这里不先清洗。cleanTextForTTS 会把中文句号换成空格，
         // 清洗后 planTTSPieces 就切不出句子边界，首块会变成整段、出声变慢。
-        // 清洗改到 planTTSPieces 里——先切句，再逐句清洗。
+        // 清洗放到 planTTSPieces 里——先切段，再逐段按该段语言清洗。
         var ttsPlayList = [];
         for (var sgi = 0; sgi < ttsSegments.length; sgi++) {
             if (ttsSegments[sgi].text && /\S/.test(ttsSegments[sgi].text)) {
@@ -7498,22 +7800,27 @@
         }
         if (!ttsPlayList.length) { toast('読み上げる内容がありません', 'info'); return; }
         state.ttsCancelled = false;
+        var gen = ++state.ttsGen;     // ★ bug2：本轮朗读的代际号
         state.currentSpeakBtn = btnElement;
         var originalText = btnElement ? (btnElement.textContent || '🔊 読み上げ') : '🔊 読み上げ';
         if (btnElement) { btnElement.textContent = dscT('⏳ 読み込み中...'); btnElement.classList.add('speaking'); }
         try {
-            await playTTSChunks(ttsPlayList, btnElement, originalText);
+            await playTTSChunks(ttsPlayList, btnElement, originalText, null, gen);
         } catch (err) {
             console.error('[DSC] TTS 失敗:', err);
             toast(dscErrText('読み上げに失敗: ', err.message), 'error');
         } finally {
-            if (btnElement) {
-                btnElement.textContent = originalText;
-                btnElement.classList.remove('speaking');
+            // ★ bug2：只有「本轮仍然是最新一代」时才恢复按钮，
+            //   否则会把用户刚点开的新一轮朗读的按钮状态覆盖掉。
+            if (gen === state.ttsGen) {
+                if (btnElement) {
+                    btnElement.textContent = originalText;
+                    btnElement.classList.remove('speaking');
+                }
+                state.currentAudio = null;
+                state.currentSpeakBtn = null;
+                state.ttsCancelled = false;
             }
-            state.currentAudio = null;
-            state.currentSpeakBtn = null;
-            state.ttsCancelled = false;
         }
     }
 

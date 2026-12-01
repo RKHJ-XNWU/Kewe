@@ -25,6 +25,7 @@ import 'globals.dart';
 import 'httpsrv.dart';
 import 'net.dart';
 import 'tts_edge.dart';
+import 'tts_lang.dart';
 
 // ------------------------------------------------------------
 // 模型目录（17 个预置模型，前端显示名与模型值严格对应）
@@ -1603,31 +1604,17 @@ Future<Map<String, dynamic>> dbPollVideoTask(String taskID) async {
 //   因此以 Edge TTS（Neural，免密钥）为主通道，豆包仅作回退。
 // ------------------------------------------------------------
 String _edgeLangOf(String text) {
-  if (RegExp(r'[\u3040-\u30ff]').hasMatch(text)) return 'ja';
-  if (RegExp(r'[\uac00-\ud7af]').hasMatch(text)) return 'ko';
-  if (RegExp(r'[\u0400-\u04ff]').hasMatch(text)) return 'ru';
-  if (RegExp(r'[\u4e00-\u9fff]').hasMatch(text)) return 'zh';
-  return 'en';
+  // ★ bug1 修复：旧实现是「首个命中的脚本决定整段语言」，
+  //   纯汉字日语（無假名）会落到 zh，于是日语被中文音色朗读。
+  //   统一委托 tts_lang.dart 的加权判定：
+  //   假名 / 日语标点 / 日语高频汉字词 / 中文强标记 + 脚本比例。
+  return ttsDetectLang(text, fallback: 'zh');
 }
 
-String _edgeDefaultVoice(String lang) {
-  switch (lang) {
-    case 'ja':
-      return 'ja-JP-NanamiNeural';
-    case 'ko':
-      return 'ko-KR-SunHiNeural';
-    case 'ru':
-      return 'ru-RU-SvetlanaNeural';
-    case 'fr':
-      return 'fr-FR-DeniseNeural';
-    case 'de':
-      return 'de-DE-KatjaNeural';
-    case 'en':
-      return 'en-US-AriaNeural';
-    default:
-      return 'zh-CN-XiaoxiaoNeural';
-  }
-}
+/// 语言 → 默认 Edge 音色。
+/// ★ 唯一真源在 tts_lang.dart 的 ttsDefaultVoice，这里只做委托，
+///   禁止在 doubao.dart 再维护第二份音色映射表（两处不一致＝音色错乱）。
+String _edgeDefaultVoice(String lang) => ttsDefaultVoice(lang);
 
 bool isNeuralVoice(String v) =>
     RegExp(r'^[a-z]{2}-[A-Z]{2}-\w+Neural$').hasMatch(v.trim());
@@ -1660,33 +1647,23 @@ String edgeVoiceFor(String voice, {String lang = 'zh'}) {
 }
 
 /// 按句末标点 / 长度切块（Edge TTS 单次不宜过长）
-List<String> _edgeSpeechChunks(String text, [int maxRunes = 1200]) {
-  final out = <String>[];
-  var buf = StringBuffer();
-  var n = 0;
-  void flush() {
-    final t = buf.toString().trim();
-    if (t.isNotEmpty) out.add(t);
-    buf = StringBuffer();
-    n = 0;
-  }
+///
+/// ★ bug2 修复：旧实现「满 160 字后遇句末就切、到 maxRunes 直接硬切」，
+///   硬切会落在词或句子中间。现在统一委托 ttsSplitTextSafe：
+///   句末标点 > 逗号 > 空白 > 硬切，只切不删，保证不截断、不丢字。
+List<String> _edgeSpeechChunks(String text, [int maxRunes = 1200]) =>
+    ttsSplitTextSafe(text, maxRunes);
 
-  for (final r in text.runes) {
-    final ch = String.fromCharCode(r);
-    buf.write(ch);
-    n++;
-    final stop = '。！？!?；;\n'.contains(ch);
-    if (n >= 160 && stop) {
-      flush();
-    } else if (n >= maxRunes) {
-      flush();
-    }
-  }
-  flush();
-  return out;
-}
-
-/// Edge TTS 合成；成功返回 mp3 字节，失败返回空
+/// Edge TTS 合成；成功返回 mp3 字节，全部失败返回空（交给豆包回退）。
+///
+/// ★ bug1 / bug3 修复：整段文本先按字符脚本边界切分为有序语言段，
+///   每段用该段语言对应的音色串行合成，再按顺序拼接。
+///   旧实现是「整段一个 lang → 一个 voice → 逐块合成」：
+///     - 纯汉字日语被判成 zh，整段用中文音色读（bug1）；
+///     - 「Hello world 今天天气很好」这类混排只能选一个音色，
+///       英文单词后的中文被英文音色吞掉，反之亦然（bug3）。
+/// ★ bug2 修复：任一段/块失败不再 `return []` 丢弃整段文本，
+///   而是记录失败并继续后续段落；只有全部失败才返回空。
 Future<List<int>> edgeSpeechBytes(
   String text, {
   String voice = 'zh-CN-XiaoxiaoNeural',
@@ -1696,30 +1673,52 @@ Future<List<int>> edgeSpeechBytes(
   final t = text.trim();
   if (t.isEmpty) return <int>[];
   final l = lang ?? _edgeLangOf(t);
-  final useVoice = edgeVoiceFor(voice, lang: l);
+  final baseVoice = edgeVoiceFor(voice, lang: l);
   var pct = (((speed.clamp(0.5, 2.0)) - 1.0) * 100).round();
   if (pct < -50) pct = -50;
   if (pct > 100) pct = 100;
   final rate = pct >= 0 ? '+$pct%' : '$pct%';
-  final chunks = _edgeSpeechChunks(t);
+
+  final segments = ttsSplitLangSegments(t, fallback: l);
   final out = <int>[];
-  for (var i = 0; i < chunks.length; i++) {
-    final buf = <int>[];
-    var ok = false;
-    try {
-      ok = await synthesizeEdgeTts(chunks[i], useVoice, (a) async {
-        buf.addAll(a);
-      }, rate: rate);
-    } catch (e) {
-      logp('⚠️ Edge TTS ${i + 1}/${chunks.length} 例外: $e');
+  var totalPieces = 0;
+  var failedPieces = 0;
+
+  for (final seg in segments) {
+    // 段语言与整体语言一致 → 尊重调用方显式音色；
+    // 否则（混排切出来的外语段）→ 该语言的默认音色，
+    // 绝不用中文音色读日语，也绝不用日语音色读英文。
+    final segVoice = ttsVoiceMatchesLang(baseVoice, seg.lang)
+        ? baseVoice
+        : ttsDefaultVoice(seg.lang);
+    final chunks = _edgeSpeechChunks(seg.text);
+    for (var i = 0; i < chunks.length; i++) {
+      totalPieces++;
+      final buf = <int>[];
+      var ok = false;
+      try {
+        ok = await synthesizeEdgeTts(chunks[i], segVoice, (a) async {
+          buf.addAll(a);
+        }, rate: rate);
+      } catch (e) {
+        logp('⚠️ Edge TTS ${i + 1}/${chunks.length} 例外: $e');
+      }
+      if (!ok || buf.isEmpty) {
+        failedPieces++;
+        logp('⚠️ Edge TTS 片段失败（lang=${seg.lang}, voice=$segVoice）：'
+            '继续后续片段（旧实现会丢弃整段 → 漏读）');
+        continue;
+      }
+      out.addAll(buf);
     }
-    if (!ok || buf.isEmpty) {
-      logp('⚠️ Edge TTS ${i + 1}/${chunks.length} 块合成失败（voice=$useVoice）');
-      return <int>[];
-    }
-    out.addAll(buf);
   }
-  logp('🔊 Edge TTS 完了: $useVoice / ${out.length} bytes');
+
+  if (out.isEmpty) {
+    logp('⚠️ Edge TTS 全部片段失败（voice=$baseVoice）');
+    return <int>[];
+  }
+  logp('🔊 Edge TTS 完了: $baseVoice / ${out.length} bytes'
+      '（${segments.length} 段、$totalPieces 片段、失败 $failedPieces）');
   return out;
 }
 
@@ -1774,15 +1773,22 @@ Future<List<int>> dbSpeech(
   String? model,
   String format = 'mp3',
   double speed = 1.0,
+  String? lang,
 }) async {
   final cfg = getDbConfig();
   final t = text.trim();
   if (t.isEmpty) throw Exception('要朗读的文本为空');
-  final lang = _edgeLangOf(t);
-  final edgeVoice = edgeVoiceFor(trimOr(voice, cfg.voice), lang: lang);
+  // ★ bug1 修复：调用方显式给出的语言优先（翻译朗读 / 通话朗读都会带 lang），
+  //   没有显式语言时才按内容加权判定。显式语言只作为「汉字段归属」的 fallback，
+  //   edgeSpeechBytes 内部仍会按字符脚本边界逐段纠正音色，
+  //   所以「日语回答用中文音色读」与「英文单词吞掉中文」都不会再发生。
+  final rawLang = (lang == null ? '' : lang).trim().toLowerCase();
+  final explicit = rawLang.length >= 2 ? rawLang.substring(0, 2) : rawLang;
+  final useLang = explicit.isEmpty ? _edgeLangOf(t) : explicit;
+  final edgeVoice = edgeVoiceFor(trimOr(voice, cfg.voice), lang: useLang);
 
   final edge =
-      await edgeSpeechBytes(t, voice: edgeVoice, speed: speed, lang: lang);
+      await edgeSpeechBytes(t, voice: edgeVoice, speed: speed, lang: useLang);
   if (edge.isNotEmpty) return edge;
 
   final ark = await _dbSpeechArk(t,
@@ -2719,6 +2725,8 @@ Future<void> handleDbTts(HttpRequest req) async {
       model: mStr(body, 'model'),
       format: trimOr(mStr(body, 'format'), 'mp3'),
       speed: double.tryParse(mStr(body, 'speed')) ?? 1.0,
+      // ★ bug1 修复：显式语言字段优先（前端已按文本语言传入）
+      lang: mStr(body, 'lang'),
     );
     final name = trimOr(mStr(body, 'name'), 'doubao_tts_${fmtStamp14(DateTime.now())}');
     final meta = saveDbBlob(bytes, name, 'audio/mpeg', 'audio',

@@ -4600,6 +4600,28 @@ var EDGE_VOICE_POOL = {
     var CALL_VOICE_ID = 'zh_female_shuangkuaisisi_moon_bigtts';
     function callVoice() { return dscEdgeVoiceOf(CALL_VOICE_ID, 'zh') || 'zh-CN-XiaoxiaoNeural'; }
 
+    // ------------------------------------------------------------
+    // ★ bug1 修复：通话朗读不能再固定中文语言/中文音色。
+    //   旧实现 `var sayLang = 'zh'` + 固定中文女声，模型用日语回答时
+    //   整句都被中文音色按中文发音规则朗读（这就是「日语被读成中文」最直接的入口）。
+    //   这里优先复用 deepseek-chat.js 导出的同一套判定（唯一真源），
+    //   取不到时才用等价的极简兜底，绝不再硬编码成 'zh'。
+    // ------------------------------------------------------------
+    function sayLangOf(text) {
+        var t = String(text == null ? '' : text);
+        try {
+            if (window.dscTtsLangApi && typeof window.dscTtsLangApi.detect === 'function') {
+                return window.dscTtsLangApi.detect(t);
+            }
+        } catch (e) {}
+        if (/[\u3040-\u30ff]/.test(t)) return 'ja';
+        if (/[\uac00-\ud7af]/.test(t)) return 'ko';
+        if (/[\u0400-\u04ff]/.test(t)) return 'ru';
+        if (/[\u4e00-\u9fff]/.test(t)) return 'zh';
+        if (/[A-Za-z]/.test(t)) return 'en';
+        return 'zh';
+    }
+
     // 去重表：记录最近朗读过的句子与时间，挡住「同一句读两遍」
     var CALL_SAY = { lastText: '', lastAt: 0, recent: {} };
 
@@ -4646,14 +4668,16 @@ var EDGE_VOICE_POOL = {
         c.playing = true;
         setCallStatus(T('読み上げ中…'), 'speaking');
 
-        var sayLang = 'zh';
+        // ★ bug1 修复：语言与音色都由文本自身决定（日语回复 → 日语音色）。
+        //   音色仍固定为「女声」策略：不使用设置里的豆包音色 ID（账号没权限），
+        //   只用该语言对应的默认 Edge 女声，既有声音也不会合成失败。
+        var sayLang = sayLangOf(t);
+        var sayVoice = getTTSVoiceForLang(sayLang) || callVoice();
         api('/tts', {
             method: 'POST',
             body: {
                 text: t,
-                // 固定使用爽快思思对应的 Edge 女声，不再跟随设置里的豆包音色
-                //（账号没有该音色权限，跟随后会合成失败）
-                voice: callVoice(),
+                voice: sayVoice,
                 lang: sayLang
             }
         }).then(function (d) {

@@ -22,6 +22,7 @@ import 'relay.dart';
 import 'sessions.dart';
 import 'tools.dart' show runProcess;
 import 'tts_edge.dart';
+import 'tts_lang.dart';
 
 // ------------------------------------------------------------
 // /api/ds-chat/config
@@ -646,22 +647,20 @@ Future<void> handleDsChatTTS(HttpRequest req) async {
     await dsJSONErr(res, 400, '文本为必填项');
     return;
   }
-  var voice = mStr(body, 'voice');
-  // 为了能接受 'fr' / 'fr-FR' / 'ru-RU' 等，归一化为前 2 个字符
-  final ttsLangRaw = mStr(body, 'lang').toLowerCase();
-  final ttsLang =
-      ttsLangRaw.length >= 2 ? ttsLangRaw.substring(0, 2) : ttsLangRaw;
-  if (voice.isEmpty) {
-    const defVoice = <String, String>{
-      'ja': 'ja-JP-NanamiNeural',
-      'en': 'en-US-AriaNeural',
-      'fr': 'fr-FR-DeniseNeural',
-      'ru': 'ru-RU-SvetlanaNeural',
-      'ko': 'ko-KR-SunHiNeural',
-      'zh': 'zh-CN-XiaoxiaoNeural',
-    };
-    voice = defVoice[ttsLang] ?? defVoice['zh']!;
-  }
+
+  // ----------------------------------------------------------
+  // ★ bug1/bug3 修复（第一层）：请求级语言与音色
+  //   - 调用方显式给出的 lang 记为 reqLang，作为分段器的 fallback；
+  //   - 未给出时不再假定 zh，而是按内容判定（避免日语落进中文音色）；
+  //   - 音色映射统一走 tts_lang.dart 的 ttsDefaultVoice（唯一真源）。
+  // ----------------------------------------------------------
+  var voice = mStr(body, 'voice').trim();
+  final reqLangRaw = mStr(body, 'lang').toLowerCase().trim();
+  var reqLang =
+      reqLangRaw.length >= 2 ? reqLangRaw.substring(0, 2) : reqLangRaw;
+  if (reqLang.isEmpty) reqLang = ttsDetectLang(text);
+  if (voice.isEmpty) voice = ttsDefaultVoice(reqLang);
+
   // prosody 白名单校验（防止 SSML 注入 / 非法值）
   String safeProsody(String raw, String unit, String def) {
     final v = raw.trim();
@@ -674,47 +673,89 @@ Future<void> handleDsChatTTS(HttpRequest req) async {
   final pitch = safeProsody(mStr(body, 'pitch'), 'Hz', '+0Hz');
   final rate = safeProsody(mStr(body, 'rate'), '%', '+0%');
 
-  final chunks =
-      splitTextForTTS(text, DS_TTS_CHUNK_RUNES, DS_TTS_CHUNK_HARD_MAX);
-  if (chunks.isEmpty) {
-    await dsJSONErr(res, 400, '文本为空');
-    return;
+  // ----------------------------------------------------------
+  // ★ bug1/bug3 修复（第二层）：字符级脚本边界分段
+  //   旧实现是「整段文本 → 一个 lang → 一个 voice」，混排必然误读：
+  //     「Hello world 今天天气很好。」→ 判 en → 中文被英文音色吞掉；
+  //     「東京へ行きます」这类句子若被判成中文 → 日语被中文音色读。
+  //   现在先切成有序 segment，每段的语言只由该段自身内容决定。
+  // ----------------------------------------------------------
+  final segments = ttsSplitLangSegments(text, fallback: reqLang);
+
+  // 为每段决定音色与 prosody：
+  //   - 段语言与请求语言一致 → 用请求里的音色与 prosody（尊重用户显式选择）；
+  //   - 不一致（混排切出来的外语段）→ 用该语言的默认音色与中性 prosody，
+  //     绝不让中文音色去读日语/英语，也不让日语的 +12Hz 施加到英文段。
+  //   清洗规则同样跟随段语言：旧实现用整段语言清洗，中文规则会把日语的
+  //   。、「」 全部抹掉，日语的停顿与语气全丢。
+  final jobs =
+      <({String text, String lang, String voice, String pitch, String rate})>[];
+  for (final seg in segments) {
+    final segLang = seg.lang;
+    final sameLang = segLang == reqLang;
+    final segVoice =
+        ttsVoiceMatchesLang(voice, segLang) ? voice : ttsDefaultVoice(segLang);
+    final segPitch = sameLang ? pitch : '+0Hz';
+    final segRate = sameLang ? rate : '+0%';
+    final cleanedSeg = cleanTTSText(seg.text, segLang);
+    if (cleanedSeg.trim().isEmpty) continue;
+    // 长段按 Edge 安全长度切块；切块只切不断字，每块沿用本段语言与音色。
+    final pieces =
+        splitTextForTTS(cleanedSeg, DS_TTS_CHUNK_RUNES, DS_TTS_CHUNK_HARD_MAX);
+    for (final piece in pieces) {
+      if (piece.trim().isEmpty) continue;
+      jobs.add((
+        text: piece,
+        lang: segLang,
+        voice: segVoice,
+        pitch: segPitch,
+        rate: segRate,
+      ));
+    }
   }
-  final cleaned = <String>[];
-  for (final c in chunks) {
-    final cc = cleanTTSText(c, ttsLang);
-    if (cc.trim().isNotEmpty) cleaned.add(cc);
-  }
-  if (cleaned.isEmpty) {
+
+  if (jobs.isEmpty) {
     await dsJSONErr(res, 400, '文本为空（清理后）');
     return;
   }
 
   final totalRunes = runeLen(text);
-  logp(
-      '🔊 TTS 请求: $totalRunes 字、${cleaned.length} 块、音色=$voice pitch=$pitch rate=$rate');
+  logp('🔊 TTS 请求: $totalRunes 字 → ${segments.length} 段 / ${jobs.length} 块'
+      '（reqLang=$reqLang, reqVoice=$voice, pitch=$pitch rate=$rate）');
 
   res.statusCode = 200;
   res.headers.contentType = ContentType('audio', 'mpeg');
   res.headers.set('Cache-Control', 'no-cache');
   res.bufferOutput = false;
 
+  // ----------------------------------------------------------
+  // ★ bug2 修复：串行、按序、每块只消费一次
+  //   旧实现某块失败只打一行日志就跳过，中间段失败＝整段漏读。
+  //   synthesizeEdgeTts 内部已做 3 次重试；仍失败时这里记录并继续，
+  //   保证后面的所有段落一定被朗读，同时把失败块如实写进日志（不静默）。
+  // ----------------------------------------------------------
   var okChunks = 0;
-  for (var i = 0; i < cleaned.length; i++) {
-    logp('🎙️ TTS 第 ${i + 1}/${cleaned.length} 块（${runeLen(cleaned[i])} 字）');
-    final ok = await synthesizeEdgeTts(cleaned[i], voice, (audio) async {
+  final failed = <int>[];
+  for (var i = 0; i < jobs.length; i++) {
+    final job = jobs[i];
+    logp('🎙️ TTS 第 ${i + 1}/${jobs.length} 块'
+        '（${runeLen(job.text)} 字、lang=${job.lang}、voice=${job.voice}）');
+    final ok = await synthesizeEdgeTts(job.text, job.voice, (audio) async {
       try {
         res.add(audio);
         await res.flush();
       } catch (_) {}
-    }, pitch: pitch, rate: rate);
+    }, pitch: job.pitch, rate: job.rate);
     if (ok) {
       okChunks++;
     } else {
-      logp('❌ TTS 第 ${i + 1} 块合成失败');
+      failed.add(i + 1);
+      logp('❌ TTS 第 ${i + 1}/${jobs.length} 块合成失败'
+          '（lang=${job.lang}、voice=${job.voice}）：继续后续块，不中断整段朗读');
     }
   }
-  logp('✅ TTS 完成: $okChunks/${cleaned.length} 块成功');
+  logp('✅ TTS 完成: $okChunks/${jobs.length} 块成功'
+      '${failed.isEmpty ? '' : '，失败块=$failed'}');
   try {
     await res.close();
   } catch (_) {}
