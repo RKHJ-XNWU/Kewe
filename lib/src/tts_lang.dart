@@ -95,6 +95,20 @@ const List<String> _jaMarkWords = <String>[
 /// 日语标点（「」『』〜・等）也作为日语的加权证据
 const String _jaMarkChars = '「」『』〜～';
 
+/// 简体中文高频词：把「日语句中夹的中文片段」与「日语汉字词」分开。
+/// 只收简体专用写法（日语对应繁体/和字，不同形），
+/// 因此「资料 / 报告 / 问题 / 时间 / 会议」不会误伤「資料 / 報告 / 問題 / 時間 / 会議」。
+/// 刻意排除「中文 / 工作 / 非常 / 需要」这类日中同形词。
+/// 必须与 deepseek-chat.js 的 TTS_ZH_WORDS 完全一致（同口径，禁止漂移）。
+const List<String> _zhWords = <String>[
+  '你好', '您好', '谢谢', '我们', '你们', '他们', '她们', '这个', '那个',
+  '什么', '怎么', '为什么', '可以', '没有', '因为', '所以', '但是', '如果',
+  '现在', '今天', '明天', '昨天', '时候', '问题', '资料', '报告', '会议',
+  '时间', '学习', '朋友', '喜欢', '知道', '觉得', '应该', '开始', '结束',
+  '测试', '英文', '日语', '是的', '不是', '好的', '一下', '一起', '真的',
+  '还是', '就是', '请问', '对不起', '没关系',
+];
+
 /// 法语的判别特征：特有重音字 + 高频虚词
 const String _frAccentChars =
     'àâäçéèêëîïôùûüÿœæÀÂÄÇÉÈÊËÎÏÔÙÛÜŸŒÆ';
@@ -123,7 +137,13 @@ class _TtsDocStats {
   int cyrillic = 0;
   int latin = 0;
   int zhMark = 0;
+  /// 简体中文词表命中数（比单字强标记更可靠，能区分日中同形字）
+  int zhWord = 0;
   int jaMark = 0;
+  /// 只统计「日语词表」命中数（不含「」『』〜 这类日语标点）。
+  /// 中文同样大量使用「」，标点不能作为语言证据，否则
+  /// 「报告在「资料」里。」会被判成日语（反向误读）。
+  int jaWord = 0;
   int frAccent = 0;
 }
 
@@ -166,12 +186,22 @@ _TtsDocStats _ttsStatsOf(String s) {
       inKana = false;
     }
   }
+  for (final w in _zhWords) {
+    var from = 0;
+    while (true) {
+      final idx = s.indexOf(w, from);
+      if (idx < 0) break;
+      st.zhWord++;
+      from = idx + w.length;
+    }
+  }
   for (final w in _jaMarkWords) {
     var from = 0;
     while (true) {
       final idx = s.indexOf(w, from);
       if (idx < 0) break;
       st.jaMark++;
+      st.jaWord++;
       from = idx + w.length;
     }
   }
@@ -238,10 +268,12 @@ String ttsDetectLang(String? text, {String fallback = 'zh'}) {
 
   // 4) 汉字
   if (st.han > 0) {
-    if (st.zhMark > 0 && st.jaMark == 0) return 'zh';
-    if (st.jaMark > 0 && st.zhMark == 0) return 'ja';
-    if (st.zhMark > 0 && st.jaMark > 0) {
-      return st.jaMark > st.zhMark ? 'ja' : 'zh';
+    // 无假名时只能靠「日语词」判日语；日语标点「」在中文里同样常用。
+    if (st.zhWord > 0 && st.jaWord == 0) return 'zh';
+    if (st.zhMark > 0 && st.jaWord == 0) return 'zh';
+    if (st.jaWord > 0 && st.zhMark == 0) return 'ja';
+    if (st.zhMark > 0 && st.jaWord > 0) {
+      return st.jaWord > st.zhMark ? 'ja' : 'zh';
     }
     // 无任何特征：中文与拉丁混排按中文处理（英文单词是被引用的术语）
     if (st.latin > 0) return 'zh';
@@ -276,8 +308,45 @@ class _TtsRun {
 List<TtsSegment> ttsSplitLangSegments(String? text, {String fallback = 'zh'}) {
   final s = text == null ? '' : text;
   if (s.isEmpty) return const <TtsSegment>[];
-  final stats = _ttsStatsOf(s);
+  // 整篇主语言只用于「本行毫无语言证据」时的兜底（例如纯汉字标题「日記」）。
+  final docLang = ttsDetectLang(s, fallback: fallback);
+  final out = <TtsSegment>[];
+  // ★ 修复（第三轮）：局部上下文按「行」建立。
+  //   根因：日语日记 / 日语回答末尾常附中文对照或翻译，旧实现用整篇统计做上下文，
+  //   整篇中文强标记被抬高后，日语正文里的孤立汉字（日記 / 朝 / 月 / 日 / 金）
+  //   被判成中文 → 这些汉字改用中文音色朗读，就是「日语里的汉字读成中文」。
+  //   现在每一行的语言只由该行自身证据决定，行内毫无证据时才回落到整篇主语言。
+  for (final line in s.split('\n')) {
+    if (line.trim().isEmpty) continue;
+    final lineStats = _ttsStatsOf(line);
+    final lineLang = _ttsLineLang(line, docLang);
+    for (final seg in _ttsSplitRuns(line, lineStats, lineLang)) {
+      if (seg.text.isEmpty) continue;
+      if (out.isNotEmpty && out.last.lang == seg.lang) {
+        var head = out.last.text;
+        // 跨行拼接时补一个空格，避免上一行结尾与下一行开头粘连成词
+        if (head.isNotEmpty &&
+            !head.endsWith(' ') &&
+            !head.endsWith('\n') &&
+            !seg.text.startsWith(' ')) {
+          head = '$head ';
+        }
+        out[out.length - 1] = TtsSegment(head + seg.text, seg.lang);
+      } else {
+        out.add(seg);
+      }
+    }
+  }
+  return out;
+}
 
+/// 单行文本 → 有序单语言段（字符级脚本边界切分，不吞字）。
+/// [stats] / [ctxLang] 是「局部上下文」（当前行）的统计与主语言。
+List<TtsSegment> _ttsSplitRuns(
+  String s,
+  _TtsDocStats stats,
+  String ctxLang,
+) {
   final runs = <_TtsRun>[];
   _TtsRun? cur;
   for (final r in s.runes) {
@@ -307,7 +376,7 @@ List<TtsSegment> ttsSplitLangSegments(String? text, {String fallback = 'zh'}) {
         run.lang = _ttsLatinLang(run.text, stats);
         break;
       case TtsScript.han:
-        run.lang = _ttsHanLang(runs, i, stats, fallback);
+        run.lang = _ttsHanLang(runs, i, stats, ctxLang);
         break;
       case TtsScript.neutral:
         run.lang = '';
@@ -315,7 +384,7 @@ List<TtsSegment> ttsSplitLangSegments(String? text, {String fallback = 'zh'}) {
     }
   }
 
-  // 第二遍：中性段并入相邻段（前优先，其次后，都没有就用 fallback）
+  // 第二遍：中性段并入相邻段（前优先，其次后，都没有就用本行主语言）
   for (var i = 0; i < runs.length; i++) {
     if (runs[i].lang.isNotEmpty) continue;
     var lg = '';
@@ -333,7 +402,7 @@ List<TtsSegment> ttsSplitLangSegments(String? text, {String fallback = 'zh'}) {
         }
       }
     }
-    runs[i].lang = lg.isEmpty ? fallback : lg;
+    runs[i].lang = lg.isEmpty ? ctxLang : lg;
   }
 
   // 第三遍：合并相邻同语言段
@@ -349,39 +418,92 @@ List<TtsSegment> ttsSplitLangSegments(String? text, {String fallback = 'zh'}) {
   return out;
 }
 
-/// 汉字段的语言归属。优先级（任一命中即返回）：
+/// 局部上下文（一行 / 一段）的主语言。
+/// 先看这一行自身的证据，完全没有证据时才回落到整篇主语言 ——
+/// 这样「日语正文 + 末尾中文对照」的文档，两边各按各的语言朗读。
+String _ttsLineLang(String s, String fallback) {
+  if (s.trim().isEmpty) return fallback;
+  final st = _ttsStatsOf(s);
+  if (st.hangul > 0) return 'ko';
+  if (st.cyrillic > 0 && st.cyrillic >= st.latin) return 'ru';
+  if (st.kana > 0) {
+    final kanaRatio = st.han > 0 ? st.kana / (st.kana + st.han) : 1.0;
+    // 中文行里只引用一个日语词（假名块 1 个 + 中文强标记 ≥2、假名占比低）→ 仍是中文行
+    final quotedJa = st.kanaRuns <= 1 && st.zhMark >= 2 && kanaRatio < 0.6;
+    return quotedJa ? 'zh' : 'ja';
+  }
+  if (st.han > 0) {
+    if (st.zhWord > 0 && st.jaWord == 0) return 'zh';
+    if (st.zhMark > 0 && st.jaWord == 0) return 'zh';
+    if (st.jaWord > 0 && st.zhMark == 0) return 'ja';
+    if (st.zhMark > 0 && st.jaWord > 0) {
+      return st.jaWord > st.zhMark ? 'ja' : 'zh';
+    }
+    // 只有汉字、没有任何特征（中文或日语的短标题 / 日期）→ 只能靠整篇主语言
+    return fallback;
+  }
+  if (st.latin > 0) return _ttsLatinLang(s, st);
+  return fallback;
+}
+
+/// 汉字段的语言归属。[stats] / [ctxLang] 是「局部上下文」（当前行）的统计与主语言，
+/// ★ 不再是整篇 —— 这是本轮修复的关键：
+///   日语日记、日语回答的末尾常附中文对照或翻译，整篇统计里的中文强标记会被抬高，
+///   旧逻辑据此把日语正文里的孤立汉字（日記 / 朝 / 月 / 日 / 金）判成中文，
+///   于是这些汉字改走中文音色 —— 就是「日语里的汉字被读成中文」。
+/// 优先级（任一命中即返回）：
 ///   1) 与假名「直接相邻」（之间没有任何空格/标点）→ 日语
 ///      例：東京へ行きます / 私たちの会社
-///   2) 段内本身含日语高频汉字词 → 日语（且没有中文强标记）
-///   3) 文档里有假名且没有中文强标记 → 日语
-///   4) 文档里有中文强标记 → 中文
-///   5) 文档里有日语特征（汉字词/日语标点）且没有中文标记 → 日语
-///   6) fallback（默认 zh）
-/// 这样既不会「所有汉字都判日语」，也不会「无假名日语判中文」。
+///   2) 片段自身含简体中文词 → 中文
+///   3) 片段自身含日语高频汉字词且无中文强标记 → 日语
+///   4) 片段自身的中文强标记 → 中文（局部上下文是日语时，「我 / 了」这类和字不算证据）
+///   5) 局部上下文主语言是日语 → 日语（孤立汉字归日语）
+///   6) 局部上下文主语言是中文 → 中文
+///   7) 兜底 ctxLang
 String _ttsHanLang(
   List<_TtsRun> runs,
   int index,
   _TtsDocStats stats,
-  String fallback,
+  String ctxLang,
 ) {
   final prev = index > 0 ? runs[index - 1] : null;
   final next = index + 1 < runs.length ? runs[index + 1] : null;
   final own = _ttsStatsOf(runs[index].text);
 
-  // 与假名直接相邻 → 日语。但「中文句子里夹一个日语词」也是直接相邻，
-  // 这种情况该段本身带中文强标记且全文只有 1 个假名块，应判中文。
+  // ① 与假名直接相邻 → 日语。但「中文句子里夹一个日语词」也是直接相邻，
+  //    这种情况该段本身带中文强标记且本行只有 1 个假名块，应判中文。
   if ((prev != null && prev.script == TtsScript.kana) ||
       (next != null && next.script == TtsScript.kana)) {
+    if (own.zhWord > 0) return 'zh';
     if (own.zhMark >= 1 && stats.kanaRuns <= 1) return 'zh';
     return 'ja';
   }
 
-  if (own.jaMark > 0 && own.zhMark == 0) return 'ja';
+  // ② 片段自身含简体中文词 → 中文（最强中文证据）
+  if (own.zhWord > 0) return 'zh';
+  // ③ 片段自身的日语词证据（不含日语标点）
+  if (own.jaWord > 0 && own.zhMark == 0) return 'ja';
 
+  // ④ 片段自身的中文强标记。局部上下文明显是日语时，
+  //    「我 / 了」这类日语也常用的和字不能把整段拉回中文音色。
+  if (own.zhMark > 0) {
+    if (ctxLang == 'ja' &&
+        stats.kana > 0 &&
+        own.zhWord == 0 &&
+        own.jaWord == 0 &&
+        own.zhMark <= 1) return 'ja';
+    return 'zh';
+  }
+
+  // ⑤ 局部上下文主语言是日语 → 孤立汉字归日语（本次修复的核心）
+  if (ctxLang == 'ja') return 'ja';
+  // ⑥ 局部上下文主语言是中文 → 中文
+  if (ctxLang == 'zh') return 'zh';
+  // ⑦ 局部上下文有假名却没有中文标记 → 仍按日语处理汉字
   if (stats.kana > 0 && stats.zhMark == 0) return 'ja';
-  if (stats.zhMark > 0) return 'zh';
-  if (stats.jaMark > 0) return 'ja';
-  return fallback;
+  if (stats.zhWord > 0 || stats.zhMark > 0) return 'zh';
+  if (stats.jaWord > 0) return 'ja';
+  return ctxLang;
 }
 
 // ------------------------------------------------------------

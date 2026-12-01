@@ -1654,6 +1654,22 @@ String edgeVoiceFor(String voice, {String lang = 'zh'}) {
 List<String> _edgeSpeechChunks(String text, [int maxRunes = 1200]) =>
     ttsSplitTextSafe(text, maxRunes);
 
+/// 去掉 mp3 开头的 ID3v2 标签：只剥标签，不重编码、不丢任何音频帧。
+/// ★ bug2 修复（第二轮）：Edge 每个 chunk 都是独立 mp3（各自带 ID3 头）。
+///   把带标签的字节直接接在同一个文件里，部分解码器会在流中间重置或按第一块
+///   的时长截断，表现就是「后面几段没读」。剥掉后是纯帧流，顺序与内容都不变。
+List<int> _stripMp3Id3(List<int> b) {
+  if (b.length <= 10) return b;
+  if (b[0] != 0x49 || b[1] != 0x44 || b[2] != 0x33) return b; // 'ID3'
+  final size = ((b[6] & 0x7f) << 21) |
+      ((b[7] & 0x7f) << 14) |
+      ((b[8] & 0x7f) << 7) |
+      (b[9] & 0x7f);
+  final start = 10 + size;
+  if (start <= 0 || start >= b.length) return b;
+  return b.sublist(start);
+}
+
 /// Edge TTS 合成；成功返回 mp3 字节，全部失败返回空（交给豆包回退）。
 ///
 /// ★ bug1 / bug3 修复：整段文本先按字符脚本边界切分为有序语言段，
@@ -1709,7 +1725,7 @@ Future<List<int>> edgeSpeechBytes(
             '继续后续片段（旧实现会丢弃整段 → 漏读）');
         continue;
       }
-      out.addAll(buf);
+      out.addAll(_stripMp3Id3(buf));
     }
   }
 
