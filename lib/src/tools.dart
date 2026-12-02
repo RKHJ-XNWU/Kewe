@@ -1226,13 +1226,26 @@ List<Map<String, dynamic>> buildDsTools() {
         objSchema({'url': str('链接'), 'description': str('描述')}, ['url'])),
     fnTool(
         'web_search',
-        '联网搜索。豆包维度固定使用豆包搜索 Global 版（独立 API Key，'
-        '每月 500 次免费，超出 0.020 元/次）；DeepSeek 维度使用 DeepSeek 官方搜索。',
+        '联网搜索（豆包原生搜索，原生支持文搜文 / 文搜图 / 图搜图三种检索）。'
+        '豆包维度固定使用豆包搜索 Global 版（独立 API Key，每月 500 次免费，'
+        '超出 0.020 元/次）；DeepSeek 维度使用 DeepSeek 官方搜索。'
+        '【强制路由】用户要找图片、看图、搜图、找壁纸/头像/海报/插画/配图/素材、'
+        '“长什么样”“来点图”“搜几张”时，必须传 search_type=image（文搜图）；'
+        '用户给了图片（URL/Base64）要找相似图或识别图中内容时，必须传 '
+        'search_type=visual（图搜图）+ image_url/image_base64。'
+        '禁止用 fetch 抓图片网站来替代原生图搜。',
         objSchema({
-          'query': str('搜索关键词（1～128 字）'),
+          'query': str('搜索关键词（1～128 字）。图搜图时可留空或作为补充描述。'),
           'count': integer('返回条数(1-50)'),
           'need_content': boolean('是否返回页面正文'),
-          'image_url': str('可选：图片 URL。传入时豆包维度走以图搜图 visual，不传则按 query 判定文搜文/文搜图。'),
+          'search_type': {
+            'type': 'string',
+            'description': '检索类型：web=文搜文（默认）、image=文搜图、'
+                'visual=图搜图（需配 image_url 或 image_base64）',
+            'enum': ['web', 'image', 'visual'],
+          },
+          'image_url': str('图搜图/看图时的图片 URL（search_type=visual 用）'),
+          'image_base64': str('图搜图时的图片 Base64（与 image_url 二选一）'),
         }, [
           'query'
         ])),
@@ -2516,10 +2529,15 @@ Future<String> execToolTermuxDownload(Map<String, dynamic> args) async {
 // ------------------------------------------------------------
 Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   final query = mStr(args, 'query').trim();
-  if (query.isEmpty) return 'query 为必填项';
   final count = intArgDefault(args, 'count', 10);
   final needContent = mBool(args, 'need_content');
   final imageUrl = mStr(args, 'image_url').trim();
+  final imageB64 = mStr(args, 'image_base64').trim();
+  final wantType = mStr(args, 'search_type').trim().toLowerCase();
+
+  // 图搜图只要给了图就不需要关键词。
+  final hasImage = imageUrl.isNotEmpty || imageB64.isNotEmpty;
+  if (query.isEmpty && !hasImage) return 'query 为必填项';
 
   // ★ 维度硬隔离：豆包维度只允许豆包搜索；DeepSeek 维度才走官方搜索。
   //   不能用「配置了哪个 Key」来判断，否则在豆包维度切换模型后可能串到
@@ -2530,11 +2548,21 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
       return '豆包搜索 API Key 未配置（设置 → 豆包設定 → 豆包搜索 API Key）。'
           '豆包维度不会回退到 DeepSeek 搜索。';
     }
+    // 显式 search_type 优先；未传时按「有没有图 → 关键词意图」推断。
+    var type = wantType;
+    if (type != 'web' && type != 'image' && type != 'visual') {
+      type = hasImage ? 'visual' : dbSearchModeOfQuery(query);
+    }
+    if (type == 'visual' && !hasImage) {
+      // 声明图搜图却没给图 → 降级为文搜图，避免直接报错浪费一轮。
+      type = 'image';
+    }
     final r = await dbGlobalSearch(
       apiKey: key,
-      query: query,
-      searchType: imageUrl.isNotEmpty ? 'visual' : dbSearchModeOfQuery(query),
+      query: query.isEmpty ? '相似图片' : query,
+      searchType: type,
       imageUrl: imageUrl,
+      imageBytes: imageB64.isEmpty ? null : _tryB64(imageB64),
       docCount: count,
       maxSnippetLength: needContent ? 3000 : 1000,
     );
@@ -2559,9 +2587,72 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   }
 }
 
+/// 宽松解析 Base64（容忍 data:image/...;base64, 前缀与换行）。
+Uint8List? _tryB64(String raw) {
+  var s = raw.trim();
+  final comma = s.indexOf(',');
+  if (s.startsWith('data:') && comma > 0) s = s.substring(comma + 1);
+  s = s.replaceAll(RegExp(r'\s+'), '');
+  try {
+    return base64Decode(s);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 图片 URL 的粗判（扩展名 / 常见图床路径）。
+bool _looksLikeImageUrl(String u) {
+  final s = u.trim().toLowerCase();
+  if (s.isEmpty) return false;
+  const exts = <String>[
+    '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.heic',
+  ];
+  for (final e in exts) {
+    if (s.contains(e)) return true;
+  }
+  return s.contains('/image') ||
+      s.contains('image?') ||
+      s.contains('img=') ||
+      s.contains('photo=');
+}
+
 Future<String> execToolFetch(Map<String, dynamic> args) async {
   final url = mStr(args, 'url').trim();
   if (url.isEmpty) return 'url 不能为空';
+
+  // ★ 豆包维度：不允许走 DeepSeek 抓取。
+  //   模型过去会拿 fetch 去抓图片网站，既失败又绕过原生图搜。
+  //   这里直接改道：图片 URL → 豆包原生图搜图；网页 → 豆包原生文搜文（带正文）。
+  if (DsToolGate.activeDim == 'db') {
+    final dbKey = getDbConfig().doubaoSearchApiKey.trim();
+    if (dbKey.isEmpty) {
+      return '【豆包维度】fetch 不可用：豆包搜索 API Key 未配置。'
+          '请到 设置 → 豆包設定 → 豆包搜索 API Key 填写。';
+    }
+    if (_looksLikeImageUrl(url)) {
+      final r = await dbGlobalSearch(
+        apiKey: dbKey,
+        query: '以图搜图',
+        searchType: 'visual',
+        imageUrl: url,
+        docCount: 10,
+        maxSnippetLength: 1000,
+      );
+      return '【豆包原生图搜图替代 fetch】\n${dbSearchToolText(r)}';
+    }
+    final host = Uri.tryParse(url)?.host ?? url;
+    final r = await dbGlobalSearch(
+      apiKey: dbKey,
+      query: '$url $host',
+      searchType: 'web',
+      docCount: 5,
+      maxSnippetLength: 3000,
+    );
+    return '【豆包维度不使用网页抓取】已改用豆包原生搜索获取该页相关信息。\n'
+        '如需图片请用 web_search(search_type=image/visual)。\n\n'
+        '${dbSearchToolText(r)}';
+  }
+
   final cfg = getDsConfig();
   if (cfg.apiKey.isEmpty) return '未配置 DeepSeek API Key';
   try {

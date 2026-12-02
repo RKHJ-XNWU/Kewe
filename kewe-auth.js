@@ -77,7 +77,8 @@
       signOutFail: 'ログアウトに失敗しました。もう一度お試しください。',
       show: 'パスワードを表示',
       hide: 'パスワードを隠す',
-      language: '言語'
+      language: '言語',
+      brandSub: 'プライベートワークスペース',
     },
     zh: {
       page404: '404 · 页面不存在',
@@ -134,7 +135,8 @@
       signOutFail: '退出登录失败，请稍后重试。',
       show: '显示密码',
       hide: '隐藏密码',
-      language: '语言'
+      language: '语言',
+      brandSub: '私人工作空间',
     },
     en: {
       page404: '404 · Page Not Found',
@@ -191,7 +193,8 @@
       signOutFail: 'Sign-out failed. Please try again.',
       show: 'Show password',
       hide: 'Hide password',
-      language: 'Language'
+      language: 'Language',
+      brandSub: 'private workspace',
     },
     ko: {
       page404: '404 · 페이지를 찾을 수 없음',
@@ -248,7 +251,8 @@
       signOutFail: '로그아웃에 실패했습니다. 다시 시도해 주세요.',
       show: '비밀번호 보기',
       hide: '비밀번호 숨기기',
-      language: '언어'
+      language: '언어',
+      brandSub: '프라이빗 워크스페이스',
     },
     ru: {
       page404: '404 · Страница не найдена',
@@ -305,7 +309,8 @@
       signOutFail: 'Не удалось выйти. Попробуйте снова.',
       show: 'Показать пароль',
       hide: 'Скрыть пароль',
-      language: 'Язык'
+      language: 'Язык',
+      brandSub: 'приватное пространство',
     },
     fr: {
       page404: '404 · Page introuvable',
@@ -362,7 +367,8 @@
       signOutFail: 'Échec de la déconnexion. Réessayez.',
       show: 'Afficher le mot de passe',
       hide: 'Masquer le mot de passe',
-      language: 'Langue'
+      language: 'Langue',
+      brandSub: 'espace privé',
     }
   };
 
@@ -748,7 +754,7 @@
     mark.innerHTML = SVG.mark;
     brand.appendChild(mark);
     var copy = el('div', 'kewe-auth-brand-copy');
-    copy.innerHTML = '<strong>KEWE / 聚维</strong><small>private workspace</small>';
+    copy.innerHTML = '<strong>KEWE / 聚维</strong><small>' + lm('brandSub') + '</small>';
     brand.appendChild(copy);
     brand.appendChild(languageMenu());
     card.appendChild(brand);

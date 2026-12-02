@@ -112,24 +112,54 @@ class DbSearchResult {
   });
 }
 
+/// 用户是否在「要生成图片」而不是「要找图片」。
+/// 生图意图不该触发图搜，否则会把「画一张猫」当成搜图。
+bool dbIsImageGenIntent(String q) {
+  final s = q.toLowerCase();
+  const genWords = <String>[
+    // 中文
+    '生成图片', '生成图像', '生成一张', '画一张', '画一幅', '画个', '画一个',
+    '绘制', '做一张图', '帮我画', '帮我生成', '出图', '文生图',
+    // 英文
+    'draw ', 'generate an image', 'generate a picture', 'create an image',
+    'make an image', 'text to image', 'text-to-image',
+    // 日文
+    '画像を生成', '絵を描', 'イラストを描', '生成して',
+    // 韩文
+    '이미지 생성', '그려', '그림 그려',
+    // 俄文
+    'нарисуй', 'сгенерируй изображение',
+    // 法文
+    'génère une image', 'dessine',
+  ];
+  for (final w in genWords) {
+    if (s.contains(w)) return true;
+  }
+  return false;
+}
+
+/// 按关键词意图判定豆包原生搜索类型：image（文搜图）或 web（文搜文）。
+/// 图搜图（visual）不在此判定，必须由调用方显式提供图片。
 String dbSearchModeOfQuery(String q) {
+  if (dbIsImageGenIntent(q)) return 'web';
   final s = q.toLowerCase();
   const imageWords = <String>[
-    '图片',
-    '照片',
-    '壁纸',
-    '头像',
-    '海报',
-    '插画',
-    '找图',
-    '搜图',
-    '配图',
-    '素材',
-    'image',
-    'photo',
-    'picture',
-    'wallpaper',
-    'poster',
+    // 中文
+    '图片', '照片', '图像', '壁纸', '头像', '海报', '插画', '插圖', '插图',
+    '找图', '搜图', '搜图片', '图搜', '配图', '素材', '截图', '长什么样',
+    '来点图', '给我图', '看图', '找几张', '相似图', '同款图', '高清图',
+    '这张图', '这个图', '这幅图', '图里是什么', '图中是什么',
+    // 英文
+    'image', 'photo', 'picture', 'wallpaper', 'poster', 'illustration',
+    'look like', 'show me', 'thumbnail', 'avatar',
+    // 日文
+    '画像', '写真', '壁紙', 'アイコン', 'イラスト', 'ポスター', '似ている画像',
+    // 韩文
+    '이미지', '사진', '배경화면', '아이콘', '일러스트',
+    // 俄文
+    'картинк', 'изображени', 'фото', 'обои',
+    // 法文
+    'fond d’écran', 'fond d\'ecran',
   ];
   for (final w in imageWords) {
     if (s.contains(w)) return 'image';
@@ -697,6 +727,7 @@ String dbSearchToolText(DbSearchResult r) {
   if (!r.ok) return '豆包搜索失败：${r.error}';
   final sb = StringBuffer('✅ 豆包搜索 Global 版（${_searchTypeLabel(r.searchType)}）'
       '返回 ${r.docs.length}/${r.total} 条：\n');
+  var imgCount = 0;
   for (var i = 0; i < r.docs.length && i < 12; i++) {
     final d = r.docs[i];
     sb.writeln('${i + 1}. ${d.title}');
@@ -706,12 +737,18 @@ String dbSearchToolText(DbSearchResult r) {
       final t = d.text.length > 1200 ? '${d.text.substring(0, 1200)}…' : d.text;
       sb.writeln('   摘要：${t.replaceAll('\n', ' ')}');
     }
-    for (final u in d.images.take(3)) {
+    for (final u in d.images.take(5)) {
       final alt = d.title.isEmpty ? '搜索结果图片' : d.title;
       sb.writeln('   图片：![$alt]($u)');
+      imgCount++;
     }
   }
   if (r.requestId.isNotEmpty) sb.writeln('request_id：${r.requestId}');
+  if (imgCount > 0) {
+    sb.writeln('\n【图片展示硬性要求】以上 $imgCount 张图片必须原样保留 Markdown 语法 '
+        '`![说明](url)` 输出给用户，前端会直接渲染；'
+        '禁止改写成“查看原图”或其他纯文字链接，禁止省略图片。');
+  }
   return sb.toString();
 }
 

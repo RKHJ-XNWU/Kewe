@@ -70,6 +70,11 @@
     var translatedAttrs = [];            // 翻訳済み属性（原値復元用）
     var ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'data-tip'];
 
+    // 文単位（句点で終わる／長すぎる）テキストは部分一致の対象外。
+    // 断片置換が 1 文を分解して「半訳・半原文」の混排になるのを防ぐ。
+    var SENTENCE_RE = /[。！？!?]\s*$/;
+    var PARTIAL_MAX_KEY = 24;       // 部分索引に入れる原文の最大長
+
     // ---------- ユーティリティ ----------
     function normalize(s) {
         // 数字・カンマ区切り数値を # に潰して辞書引きを可能にする
@@ -172,7 +177,12 @@
         // 3) 部分一致（動的に連結された文言の断片を消す）
         //    一度置換した訳文は再走査しない。旧実装は out 全体を毎回 split/join
         //    していたため、訳文に含まれる別の原文断片まで再翻訳して混排していた。
-        if (s.length <= 160 && CJK_RE.test(s)) {
+        //
+        //    ★ 文単位のスキップ：句読点で終わる「1 文」は部分置換の対象外。
+        //      これを許すと、辞書に無い 1 文が断片ごとに置換され
+        //      「Built-in web searchをEnabled化した後…」のような混排になる。
+        //      断片置換は「短い UI ラベル」だけに限定する。
+        if (s.length <= 160 && CJK_RE.test(s) && !SENTENCE_RE.test(s)) {
             var arr = partialIndex[code] || buildPartial(code);
             var out = '';
             var rest = s;
@@ -222,13 +232,16 @@
         return c;
     }
 
-    /** 部分一致用の索引（長いキーから順に置換して語順破壊を最小化） */
+    /** 部分一致用の索引（長いキーから順に置換して語順破壊を最小化）
+     *  ここには「短い UI ラベル」だけを入れる。1 文まるごとのキーを入れると
+     *  辞書に無い別の 1 文がその断片で置換され、混排の原因になる。 */
     function buildPartial(code) {
         var d = dicts[code] || {};
         var arr = [];
         for (var k in d) {
             if (!Object.prototype.hasOwnProperty.call(d, k)) continue;
-            if (k.length < 2) continue;
+            if (k.length < 2 || k.length > PARTIAL_MAX_KEY) continue;
+            if (SENTENCE_RE.test(k)) continue;
             arr.push([k, d[k]]);
         }
         arr.sort(function (a, b) { return b[0].length - a[0].length; });

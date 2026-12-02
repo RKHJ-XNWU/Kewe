@@ -275,7 +275,7 @@
                 if (fatal) throw lastErr;
             }
             if (attempt < 4) {
-                if (statEl) statEl.innerHTML = '<span>再試行 ' + attempt + '/3</span><span>' + fmtSize(end) + ' / ' + fmtSize(totalSize) + '</span>';
+                if (statEl) statEl.innerHTML = '<span>' + dsT('再試行') + ' ' + attempt + '/3</span><span>' + fmtSize(end) + ' / ' + fmtSize(totalSize) + '</span>';
                 await new Promise(function (resolve) { setTimeout(resolve, 1200 * attempt); });
             }
         }

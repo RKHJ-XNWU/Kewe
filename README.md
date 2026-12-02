@@ -479,6 +479,21 @@ DSH_BASE="$PWD" dart run bin/main.dart
 
 ## 维护记录
 
+2026-12-02（多语言 100% 适配 + 豆包原生图搜 + 协议依赖入仓）：
+
+- **修复长句被片段替换成“半译半原文”的混排**：`i18n.js` 的“部分一致”索引过去把整句也收录进去，导致字典里没有的整句被拆成短语逐段替换，出现 `Built-in web searchをEnabled化した後…` 这类中日英混合文案。现在部分索引只收 2–24 字、非句末标点的短标签；含 `。！？` 的整句一律只走精确匹配。复验后该类混排归零。
+- **修正字典 key 与源码原文不一致导致的整句失效**：内置网页搜索提示的 key 过去写成 `開启内蔵ウェブ検索后需配置…`（错字混写），与源码 `内蔵ウェブ検索を有効化した後、…` 不匹配，永远命中不到。现按源码真实原文登记六语词条。
+- **补齐新增模块的 26 条六语词条**：同声传译面板（约束说明、重连/连接/结束/错误/断线状态、麦克风恢复与失败、`zhen` 校验、麦克风请求与不可用）、同传 API Key 说明、文件上传重试、以及豆包模型下拉列表 12 个展示名（模型 ID 原样保留，只本地化括号内的中文说明）。`fixes.js` 现为最后加载的精确覆盖层。
+- **登录页首屏本地化**：`KEWE / 聚维 · private workspace` 的副标题过去硬编码英文，现走 `brandSub` 六语字典。
+- **文件管理上传重试**：`ds-files.js` 里 `'再試行 ' + attempt + '/3'` 是 HTML 拼接、绕过 `t()`，现改为 `dsT('再試行')`。
+- **验收**：playwright + 系统 chromium 真登录后逐语言扫描（强制展开 26 个隐藏面板，534–537 条可见文案/属性），en/ko/ru/fr/ja 均为 0 条未适配；唯一保留项是模型 ID `[抗截断]gemini-3.8-flash`（技术标识符，翻译会破坏后端匹配）。登录页 6 语 0 缺口（仅语言名本身保持原语言）。静态资源版本提升到 `20261202-i18n2`。
+- **豆包原生图搜大幅增强**：`web_search` 新增显式 `search_type`（`web` / `image` / `visual`）与 `image_base64`，工具描述强制“找图必须走 image/visual，禁止 fetch 抓图片站”；`dbSearchModeOfQuery` 扩充六语图片意图词并新增“生图意图”排除（画一张/生成图片/draw/génère 等不再误判为搜图）。
+- **堵死“模型无脑调 fetch”**：豆包维度下 `fetch` 不再落到 DeepSeek 抓取——图片 URL 自动改道豆包原生图搜图（visual），网页 URL 改道豆包原生文搜文（带正文摘要），并显式告知模型改用 `web_search`。
+- **工具模式下也保留原生图搜**：`chat_send` 过去只在“未开工具模式”时做豆包预搜索，现在只要本轮带图或命中图片意图，即使开了工具模式也先走原生 visual/image 搜索，并把“已附图搜结果、不要再用 fetch 找图”写进上下文。
+- **搜索结果图片强制保留**：`dbSearchToolText` 每篇最多输出 5 张 Markdown 图片，并在末尾加硬性要求“必须原样输出 `![说明](url)`，禁止改写成查看原图文字链接”。
+- **同传协议依赖入仓**：官方 `protos.tar.gz`（`ast_service.proto` / `events.proto` / `rpcmeta.proto` / `au_base.proto`）与 Python Demo（`ast_demo.py` + `python_protogen` pb2 + 测试音频）落到 `third_party/volc_ast/`，附来源、协议要点与版权边界说明；运行期不再依赖临时目录或联网下载。逐字段复核：`request_meta=1 / event=2 / user=3 / source_audio=4 / target_audio=5 / request=6 / denoise=7`、`ReqParams.mode=1…corpus=100`、`Audio.binary_data=14`、`RequestMeta.SessionID=6` 与手写 wire-format 完全一致。
+- **验证**：`dart analyze lib` 仅 3 条既有 `tts_lang.dart` 警告；搜索意图判定单测 15/15 PASS。
+
 2026-12-02（同传完美化）：
 
 - 协议与官方源码逐字段对齐：下载官方 `protos.tar.gz` 与 `ast_python_client` Demo，用**官方生成的 protobuf 代码**双向校验手写 wire-format（官方 pb2 解析请求零失败、字段号与 `ast_service.proto` 完全一致），并以官方 pb2 构造假上游做端到端回归，16/16 断言通过（ready / 原文 650-652 / 译文 653-655 / TTS 24k 32float / usage 计量 / finished 收尾 / 非法语种组合 400 拒绝），音频字节零乱序、零丢失、单包 ≤2560B。

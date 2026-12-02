@@ -1331,10 +1331,36 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //    有图 → visual（以图搜图）；无图但用户要图 → image（以文搜图）；
   //    其余 → web（以文搜文）。搜索上下文直接注入本轮用户消息，并保留 URL。
   var doubaoSearchHandled = false;
+  // 先把「本轮是否带图」读出来：图搜/文搜图必须走豆包原生搜索，
+  // 即使开了工具模式也不能把这一步让给模型去 fetch 抓网页。
+  Uint8List? dbQueryImage;
+  if (effectiveWebSearch &&
+      chatDim == DS_DIM_DB &&
+      fileCtx.imageFileIds.isNotEmpty) {
+    final meta = getDsFileMeta(fileCtx.imageFileIds.first);
+    if (meta != null && meta.relPath.isNotEmpty) {
+      try {
+        final f = File('$DSFilesBlobDir/${meta.relPath}');
+        if (f.existsSync()) {
+          final bytes = await f.readAsBytes();
+          // 官方限制图片 Base64 体积；超过 8MB 时不硬塞，退化为文搜。
+          if (bytes.length <= 8 * 1024 * 1024) dbQueryImage = bytes;
+        }
+      } catch (e) {
+        logp('⚠️ 豆包图搜读取图片失败: $e');
+      }
+    }
+  }
+  final dbImageIntent = dbSearchModeOfQuery(content) == 'image';
+  final needNativeImageSearch = effectiveWebSearch &&
+      chatDim == DS_DIM_DB &&
+      !dbWikiPluginUsableNow &&
+      (dbQueryImage != null || dbImageIntent);
+
   if (effectiveWebSearch &&
       chatDim == DS_DIM_DB &&
       !dbWikiPluginUsableNow &&
-      !enableTools) {
+      (!enableTools || needNativeImageSearch)) {
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
     if (searchKey.isEmpty) {
       await dsJSONErr(
@@ -1345,24 +1371,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
           '超出 0.020 元/次）。豆包维度不会回退到 DeepSeek 搜索。');
       return;
     }
-    Uint8List? queryImage;
-    if (fileCtx.imageFileIds.isNotEmpty) {
-      final meta = getDsFileMeta(fileCtx.imageFileIds.first);
-      if (meta != null && meta.relPath.isNotEmpty) {
-        try {
-          final f = File('$DSFilesBlobDir/${meta.relPath}');
-          if (f.existsSync()) {
-            final bytes = await f.readAsBytes();
-            // 官方限制图片 Base64 体积；超过 8MB 时不硬塞，退化为文搜。
-            if (bytes.length <= 8 * 1024 * 1024) queryImage = bytes;
-          }
-        } catch (e) {
-          logp('⚠️ 豆包图搜读取图片失败: $e');
-        }
-      }
-    }
-    final searchType =
-        queryImage != null ? 'visual' : dbSearchModeOfQuery(content);
+    final queryImage = dbQueryImage;
+    final searchType = queryImage != null
+        ? 'visual'
+        : (dbImageIntent ? 'image' : 'web');
     final searchQuery = content.trim().isEmpty
         ? (searchType == 'visual' ? '同款图片' : '图片')
         : content.trim();
@@ -1381,6 +1393,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     }
     final searchCtx = dbSearchContext(sr);
     if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
+    if (searchType == 'image' || searchType == 'visual') {
+      userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
+          '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
+          '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
+    }
     doubaoSearchHandled = true;
     logp('🔍 豆包搜索 Global 版：type=$searchType docs=${sr.docs.length}/'
         '${sr.total} request_id=${sr.requestId}');
