@@ -42,6 +42,15 @@
         tgtText: '',
         srcHist: '',
         tgtHist: '',
+        srcEndTime: -1,
+        tgtEndTime: -1,
+        srcFinalAt: 0,
+        tgtFinalAt: 0,
+        // 客户端短停顿桥接：抑制上游把词间停顿误判为句尾。
+        vadNoiseFloor: 0.0015,
+        speechActive: false,
+        silenceFrames: [],
+        silenceSamples: 0,
         wake: null,
         langs: [],
         mode: 's2s',
@@ -197,6 +206,91 @@
         return out;
     }
 
+    // 低音量不等于静音。适度提升弱语音，配合峰值限制避免 clipping；
+    // 不改变采样率、声道或时序，也不做会损伤口音特征的激进降噪。
+    function boostQuietSpeech(frame) {
+        var rms = rmsOf(frame);
+        if (rms < 0.0025 || rms >= 0.018) return frame;
+        var gain = Math.min(3.2, Math.max(1, 0.026 / Math.max(rms, 0.0025)));
+        if (gain <= 1.001) return frame;
+        var out = new Float32Array(frame.length);
+        for (var i = 0; i < frame.length; i++) {
+            var v = frame[i] * gain;
+            var a = Math.abs(v);
+            if (a > 0.96) {
+                // 只在接近满幅时软限幅，普通语音波形保持原样。
+                v = (v < 0 ? -1 : 1) * (0.96 + 0.04 * Math.tanh((a - 0.96) / 0.04));
+            }
+            out[i] = v;
+        }
+        return out;
+    }
+
+    var AST_TRUE_PAUSE_SAMPLES = 19200; // 1.2s：才允许把真实停顿完整送给上游
+    var AST_RESUME_GAP_SAMPLES = 1280;  // 短停顿续说：仅保留 80ms 词间间隔
+    var AST_ONSET_SAMPLES = 3200;       // 新句弱句首：最多保留 200ms 预滚音频
+
+    function resetContinuousSpeech() {
+        V.speechActive = false;
+        V.silenceFrames = [];
+        V.silenceSamples = 0;
+        V.vadNoiseFloor = 0.0015;
+    }
+
+    function takeBufferedSilence(keepSamples) {
+        var frames = V.silenceFrames || [];
+        var out = [];
+        if (keepSamples < 0) {
+            out = frames.slice();
+        } else {
+            var left = keepSamples;
+            for (var i = frames.length - 1; i >= 0 && left > 0; i--) {
+                var f = frames[i];
+                if (f.length <= left) {
+                    out.unshift(f);
+                    left -= f.length;
+                } else {
+                    out.unshift(f.subarray(f.length - left));
+                    left = 0;
+                }
+            }
+        }
+        V.silenceFrames = [];
+        V.silenceSamples = 0;
+        return out;
+    }
+
+    // AST 2.0 没开放 VAD 判停参数。短暂停顿若原样送上去，服务端会把
+    // “这是｜什么意思”切成两次独立翻译。这里先本地缓存静音：很快续说时
+    // 把间隔压缩到 80ms；达到 1.2s 才认定为真停顿并完整放行，让上游正常收句。
+    function continuousSpeechFrames(frame) {
+        if (!frame || !frame.length) return [];
+        var rawRms = rmsOf(frame);
+        var threshold = Math.min(0.012, Math.max(0.0032, V.vadNoiseFloor * 2));
+        var enhanced = boostQuietSpeech(frame);
+        if (rawRms >= threshold) {
+            var resumed = takeBufferedSilence(V.speechActive
+                ? AST_RESUME_GAP_SAMPLES : AST_ONSET_SAMPLES);
+            V.speechActive = true;
+            resumed.push(enhanced);
+            return resumed;
+        }
+        if (rawRms < 0.0032) {
+            V.vadNoiseFloor = V.vadNoiseFloor * 0.98 + rawRms * 0.02;
+        }
+        V.silenceFrames.push(enhanced);
+        V.silenceSamples += frame.length;
+        if (V.silenceSamples < AST_TRUE_PAUSE_SAMPLES) return [];
+        var finished = takeBufferedSilence(-1);
+        V.speechActive = false;
+        return finished;
+    }
+
+    function flushContinuousSpeech() {
+        V.speechActive = false;
+        return takeBufferedSilence(-1);
+    }
+
     // 播报期不能再无条件封麦：那会把用户同时说出的整句话永久吞掉。
     // 默认 stable 与 smart 都保留真实候选语音，只有达到持续人声条件才打断；
     // 触发后连候选区里的低能量句首一起补发，短回声/噪声仍发送等长静音。
@@ -288,6 +382,10 @@
                 return cur + text.slice(k);
             }
         }
+        // 两个独立英文字片段合并时必须补空格；中文、标点不需要。
+        if (/[A-Za-z0-9][.!?]?$/.test(cur) && /^[A-Za-z0-9]/.test(text)) {
+            return cur + ' ' + text;
+        }
         return cur + text;
     }
 
@@ -304,34 +402,57 @@
     function flushCurrent(kind) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         if (cur && cur.trim()) pushHistory(kind, cur);
-        if (kind === 'source') V.srcText = ''; else V.tgtText = '';
+        if (kind === 'source') {
+            V.srcText = '';
+            V.srcEndTime = -1;
+            V.srcFinalAt = 0;
+        } else {
+            V.tgtText = '';
+            V.tgtEndTime = -1;
+            V.tgtFinalAt = 0;
+        }
         renderText(kind);
     }
 
-    function appendText(kind, text, isFinal) {
+    function markLineFinal(kind, endTime) {
+        if (kind === 'source') {
+            V.srcEndTime = Number.isFinite(endTime) ? endTime : -1;
+            V.srcFinalAt = Date.now();
+        } else {
+            V.tgtEndTime = Number.isFinite(endTime) ? endTime : -1;
+            V.tgtFinalAt = Date.now();
+        }
+    }
+
+    function appendText(kind, text, isFinal, endTime) {
         if (!text) {
-            // 结束事件偶尔只带时间戳、不带文本；此时必须把当前行收进历史，
-            // 不能让它停留在“当前行”里被下一句覆盖。
-            if (isFinal) flushCurrent(kind);
+            // End 不带正文时也只标记分片结束，不立刻换行；下一片到来时再
+            // 根据音频时间戳判断它是同一句还是新的一句。
+            if (isFinal) markLineFinal(kind, endTime);
             return;
         }
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         var full = mergeText(cur, text);
-        if (isFinal) {
-            // 关键修复：结束事件可能只带最后半句，不能只把 text 入历史，
-            // 否则前面已经显示的中间结果会被直接丢掉。
-            pushHistory(kind, full);
-            if (kind === 'source') V.srcText = ''; else V.tgtText = '';
-            renderText(kind);
-            return;
-        }
         if (kind === 'source') V.srcText = full; else V.tgtText = full;
+        if (isFinal) markLineFinal(kind, endTime);
         renderText(kind);
     }
 
-    function beginLine(kind) {
-        // 新一句开始时，先把上一句没等到结束事件的残留收进历史，绝不丢字。
-        flushCurrent(kind);
+    function beginLine(kind, startTime) {
+        var cur = kind === 'source' ? V.srcText : V.tgtText;
+        if (!cur || !cur.trim()) return;
+        var end = kind === 'source' ? V.srcEndTime : V.tgtEndTime;
+        var finalAt = kind === 'source' ? V.srcFinalAt : V.tgtFinalAt;
+        var join = false;
+        if (Number.isFinite(startTime) && Number.isFinite(end) && end >= 0) {
+            // start/end 是上游音频时间，不受翻译网络耗时影响。短间隔说明
+            // 是同一个连续发言被上游切片，绝不能另起一行。
+            join = startTime - end <= 1400;
+        } else if (finalAt) {
+            // 兼容旧后端/缺失时间戳：使用本地结束到下一开始的真实间隔。
+            join = Date.now() - finalAt <= 1600;
+        }
+        if (!join) flushCurrent(kind);
     }
 
     function playbackRateFor(backlog) {
@@ -572,6 +693,10 @@
         V.tgtText = '';
         V.srcHist = '';
         V.tgtHist = '';
+        V.srcEndTime = -1;
+        V.tgtEndTime = -1;
+        V.srcFinalAt = 0;
+        V.tgtFinalAt = 0;
         var a = $('dscAstSrcText'), b = $('dscAstTgtText');
         if (a) a.textContent = '';
         if (b) b.textContent = '';
@@ -802,11 +927,15 @@
                 flushPendingChunks();
                 setStatus(T('同传中 · {0} → {1}', langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
             } else if (m.type === 'subtitle') {
+                var subStart = typeof m.startTime === 'number' && Number.isFinite(m.startTime)
+                    ? m.startTime : NaN;
+                var subEnd = typeof m.endTime === 'number' && Number.isFinite(m.endTime)
+                    ? m.endTime : NaN;
                 if (m.event === 650 || m.event === 653) {
-                    beginLine(m.kind);
+                    beginLine(m.kind, subStart);
                 } else {
                     var isFinal = m.event === 652 || m.event === 655;
-                    appendText(m.kind, m.text || '', isFinal);
+                    appendText(m.kind, m.text || '', isFinal, subEnd);
                 }
             } else if (m.type === 'audio') {
                 playPcm(m.audio, m.rate || 24000, m.bits || 32);
@@ -916,6 +1045,7 @@
     async function start() {
         if (V.active) return;
         resetText();
+        resetContinuousSpeech();
         var mode = ($('dscAstMode') || {}).value || 's2s';
         var source = ($('dscAstSrc') || {}).value || 'zh';
         var target = ($('dscAstTgt') || {}).value || 'en';
@@ -976,11 +1106,8 @@
         connectWs();
     }
 
-    function onAudioFrame(input) {
-        if (!V.active || V.stopping) return;
-        V.lastAudioAt = Date.now();
-        var f32 = downsample(input, V.inRate, 16000);
-        f32 = filterEcho(f32, V.lastAudioAt);
+    function emitAudioFrame(f32) {
+        if (!f32 || !f32.length) return;
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
         while (V.pend.length >= 320) {
             var chunk = V.pend.slice(0, 320);
@@ -995,6 +1122,15 @@
         if (V.pendingChunks.length) flushPendingChunks();
     }
 
+    function onAudioFrame(input) {
+        if (!V.active || V.stopping) return;
+        V.lastAudioAt = Date.now();
+        var f32 = downsample(input, V.inRate, 16000);
+        f32 = filterEcho(f32, V.lastAudioAt);
+        var frames = continuousSpeechFrames(f32);
+        for (var i = 0; i < frames.length; i++) emitAudioFrame(frames[i]);
+    }
+
     function onAudio(ev) {
         if (ev && ev.inputBuffer) onAudioFrame(ev.inputBuffer.getChannelData(0));
     }
@@ -1004,6 +1140,8 @@
         if (V.stopping) return;
         V.stopping = true;
         V.userStopped = true;
+        var tailFrames = flushContinuousSpeech();
+        for (var i = 0; i < tailFrames.length; i++) emitAudioFrame(tailFrames[i]);
         flushCurrent('source');
         flushCurrent('translation');
         flushTail();
@@ -1024,6 +1162,7 @@
         V.stopping = false;
         V.pend = [];
         V.pendingChunks = [];
+        resetContinuousSpeech();
         if (V.pendingFlushTimer) {
             clearTimeout(V.pendingFlushTimer);
             V.pendingFlushTimer = null;
@@ -1085,6 +1224,13 @@
         _test: {
             mergeText: mergeText,
             pushHistory: pushHistory,
+            flushCurrent: flushCurrent,
+            beginLine: beginLine,
+            appendText: appendText,
+            boostQuietSpeech: boostQuietSpeech,
+            continuousSpeechFrames: continuousSpeechFrames,
+            flushContinuousSpeech: flushContinuousSpeech,
+            resetContinuousSpeech: resetContinuousSpeech,
             downsample: downsample,
             rmsOf: rmsOf,
             filterEcho: filterEcho,

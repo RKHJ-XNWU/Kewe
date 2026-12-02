@@ -621,6 +621,8 @@ class _AstSession {
     }
     final text = _s1(m, AstF.ast_TranslateResponse_text);
     final data = _b1(m, AstF.ast_TranslateResponse_data);
+    final startTime = _i1(m, AstF.ast_TranslateResponse_start_time);
+    final endTime = _i1(m, AstF.ast_TranslateResponse_end_time);
     final detected = _s1(m, AstF.ast_TranslateResponse_detected_language);
     final statusOk = status == 0 || status == dbAstStatusOk;
 
@@ -705,6 +707,8 @@ class _AstSession {
         'type': 'subtitle',
         'kind': kind,
         'event': event,
+        'startTime': startTime,
+        'endTime': endTime,
         if (text.isNotEmpty) 'text': text,
         if (detected.isNotEmpty) 'detectedLanguage': detected,
         if (!statusOk) 'status': status,

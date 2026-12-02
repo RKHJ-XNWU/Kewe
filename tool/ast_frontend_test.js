@@ -182,6 +182,81 @@ test('large playback backlog never cancels queued audio', () => {
     V.playCtx = null;
 });
 
+test('quiet speech is boosted without changing its duration or clipping', () => {
+    const input = frame(0.004);
+    const out = T.boostQuietSpeech(input);
+    assert.strictEqual(out.length, input.length);
+    assert(Math.abs(out[0]) > Math.abs(input[0]) * 2);
+    assert(out.every(v => Math.abs(v) <= 1));
+});
+
+test('quiet continuous voice is sent immediately instead of becoming silence', () => {
+    T.resetContinuousSpeech();
+    const out = T.continuousSpeechFrames(frame(0.004));
+    assert.strictEqual(out.length, 1);
+    assert.strictEqual(out[0].length, 160);
+    assert.strictEqual(V.speechActive, true);
+});
+
+test('short pause is bridged so speech resumes in the same upstream utterance', () => {
+    T.resetContinuousSpeech();
+    T.continuousSpeechFrames(frame(0.03));
+    for (let i = 0; i < 40; i++) {
+        assert.strictEqual(T.continuousSpeechFrames(frame(0)).length, 0);
+    }
+    const out = T.continuousSpeechFrames(frame(0.03));
+    const samples = out.reduce((n, f) => n + f.length, 0);
+    assert.strictEqual(samples, 9 * 160); // 80ms bridge + 10ms new voice
+    assert.strictEqual(V.speechActive, true);
+});
+
+test('real 1.2 second pause is fully released for normal sentence finalization', () => {
+    T.resetContinuousSpeech();
+    T.continuousSpeechFrames(frame(0.03));
+    for (let i = 0; i < 119; i++) {
+        assert.strictEqual(T.continuousSpeechFrames(frame(0)).length, 0);
+    }
+    const out = T.continuousSpeechFrames(frame(0));
+    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 19200);
+    assert.strictEqual(V.speechActive, false);
+});
+
+test('new utterance keeps 200ms onset pre-roll instead of eating weak syllables', () => {
+    T.resetContinuousSpeech();
+    for (let i = 0; i < 50; i++) T.continuousSpeechFrames(frame(0.001));
+    const out = T.continuousSpeechFrames(frame(0.03));
+    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 21 * 160);
+});
+
+test('subtitle finals coalesce within continuous speech and split after a real pause', () => {
+    V.srcText = V.srcHist = V.tgtText = V.tgtHist = '';
+    V.srcEndTime = V.tgtEndTime = -1;
+    V.srcFinalAt = V.tgtFinalAt = 0;
+    T.beginLine('source', 0);
+    T.appendText('source', '这是', true, 300);
+    assert.strictEqual(V.srcHist, '');
+    T.beginLine('source', 500);
+    T.appendText('source', '什么意思', true, 900);
+    assert.strictEqual(V.srcText, '这是什么意思');
+    T.beginLine('source', 3000);
+    assert.strictEqual(V.srcHist, '这是什么意思\n');
+    T.appendText('source', '下一句', true, 3200);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '这是什么意思\n下一句\n');
+});
+
+test('English subtitle fragments receive a space when coalesced', () => {
+    V.tgtText = V.tgtHist = '';
+    V.tgtEndTime = -1;
+    V.tgtFinalAt = 0;
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'This is.', true, 300);
+    T.beginLine('translation', 500);
+    T.appendText('translation', 'What does it mean?', true, 900);
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'This is. What does it mean?\n');
+});
+
 test('all 23 AST language names are localized in six UI languages', () => {
     const codes = Object.keys(T.langNames);
     assert.strictEqual(codes.length, 23);
