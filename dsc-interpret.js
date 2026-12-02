@@ -7,8 +7,9 @@
  *   官方 protobuf → 本地 JSON → 原文/译文字幕 + 24k PCM 播放
  *
  * 官方约束：
- *   · 输入 16kHz / 16bit / 单声道，建议 80ms 一包；这里用 20ms 一包
+ *   · 输入 16kHz / 16bit / 单声道；浏览器 20ms 上行，后端合成 80ms
  *   · 建连后先 StartSession，收到 SessionStarted 才能发音频
+ *   · AudioWorklet 优先采集，ScriptProcessor 仅作旧 WebView 兜底
  *   · s2s 要求源或目标至少一个是中文/英语
  *   · s2t 支持 20 外语 + 2 方言；s2s 支持 8 种
  * ============================================================ */
@@ -23,6 +24,10 @@
         stream: null,
         src: null,
         proc: null,
+        worklet: null,
+        sink: null,
+        captureKind: '',
+        workletDisabled: false,
         inRate: 48000,
         pend: [],
         ready: false,
@@ -53,6 +58,17 @@
         rebuildBusy: false,
         lastAudioAt: 0,
         pendingChunks: [],
+        pendingFlushTimer: null,
+        // 回声抑制不是固定阈值封麦：持续 160ms 的明显人声才确认抢话，
+        // 并把确认前的候选语音一并上行，避免吞掉句首。
+        echoFloor: 0.008,
+        noiseFloor: 0.004,
+        bargeMs: 0,
+        bargeFrames: [],
+        barging: false,
+        bargeUntil: 0,
+        echoMode: 'stable',
+        droppedPending: 0,
         bgAnchor: null
     };
 
@@ -125,6 +141,79 @@
             out[i] = n ? (sum / n) : 0;
         }
         return out;
+    }
+
+    function rmsOf(input) {
+        var sum = 0;
+        for (var i = 0; i < input.length; i++) sum += input[i] * input[i];
+        return input.length ? Math.sqrt(sum / input.length) : 0;
+    }
+
+    function joinFrames(frames) {
+        var len = 0, i, at = 0;
+        for (i = 0; i < frames.length; i++) len += frames[i].length;
+        var out = new Float32Array(len);
+        for (i = 0; i < frames.length; i++) {
+            out.set(frames[i], at);
+            at += frames[i].length;
+        }
+        return out;
+    }
+
+    // 播放译文时的回声具有突发性，真正的抢话则有持续性。
+    // 低能量直接当回声；超过自适应阈值的短噪声只进入候选区，不上行；
+    // 连续 160ms 才停止本地播报并放行，候选帧一起补发，句首不会丢。
+    function filterEcho(frame, now) {
+        var rms = rmsOf(frame);
+        var frameMs = frame.length * 1000 / 16000;
+        var playing = V.playUntilWall > now;
+        if (V.echoMode === 'off') return frame;
+        if (!playing && V.echoMode === 'stable' && V.playUntilWall > 0 &&
+            now < V.playUntilWall + 180) {
+            return new Float32Array(frame.length);
+        }
+        if (!playing) {
+            V.bargeMs = 0;
+            V.bargeFrames = [];
+            if (V.barging && now >= V.bargeUntil) V.barging = false;
+            if (!V.barging && rms < 0.025) {
+                V.noiseFloor = V.noiseFloor * 0.97 + rms * 0.03;
+            }
+            return frame;
+        }
+        if (V.echoMode === 'stable') return new Float32Array(frame.length);
+        if (V.barging && now < V.bargeUntil) {
+            if (rms > 0.012) V.bargeUntil = now + 700;
+            return frame;
+        }
+        V.barging = false;
+        var threshold = Math.max(0.045, V.echoFloor * 2.8, V.noiseFloor * 5);
+        threshold = Math.min(0.11, threshold);
+        if (rms >= threshold) {
+            V.bargeMs += frameMs;
+            V.bargeFrames.push(frame);
+            var joined = joinFrames(V.bargeFrames);
+            while (joined.length > 6400) { // 最多保留 400ms 候选语音
+                V.bargeFrames.shift();
+                joined = joinFrames(V.bargeFrames);
+            }
+            if (V.bargeMs >= 160) {
+                stopAudio();
+                V.barging = true;
+                V.bargeUntil = now + 700;
+                V.bargeMs = 0;
+                var speech = joinFrames(V.bargeFrames);
+                V.bargeFrames = [];
+                setStatus(T('检测到你说话，已停止译文播报'), 'ok');
+                return speech;
+            }
+        } else {
+            // 只学习“明显不是抢话”的回声，避免把用户声音学成新的底噪。
+            V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.06) * 0.04);
+            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 2);
+            if (!V.bargeMs) V.bargeFrames = [];
+        }
+        return new Float32Array(frame.length);
     }
 
     function setStatus(text, cls) {
@@ -231,17 +320,25 @@
             src.buffer = buf;
             src.connect(V.playCtx.destination);
             var now = V.playCtx.currentTime;
-            // 实时同传不能无限排队：若播放队列已落后/积压超过 0.35s，
-            // 直接把时间轴拉回当前，宁可丢掉一点旧音频，也不让延迟越滚越大。
-            if (V.nextTime > now + 0.35) V.nextTime = now + 0.03;
-            if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
+            // 旧实现超过 350ms 就把 nextTime 拉回现在，却不取消已经排期的
+            // source：新旧音频叠在一起，听起来就是乱码/截断。只有积压失控
+            // 时才整体清空；轻度积压用 1.06 倍速平滑追回，不硬切音频。
+            var backlog = Math.max(0, V.nextTime - now);
+            if (backlog > 1.5) {
+                stopAudio();
+                now = V.playCtx.currentTime;
+                backlog = 0;
+            }
+            if (V.nextTime < now + 0.035) V.nextTime = now + 0.035;
+            var playRate = backlog > 0.45 ? 1.06 : 1;
+            try { src.playbackRate.value = playRate; } catch (e) {}
             try { src.start(V.nextTime); } catch (e) { return; }
-            V.nextTime += buf.duration;
+            V.nextTime += buf.duration / playRate;
             // 记录「喇叭还会响多久」（墙钟），供采集端做回声判定。
             var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000;
             if (wall > V.playUntilWall) V.playUntilWall = wall;
             V.sources.push(src);
-            while (V.sources.length > 24) {
+            while (V.sources.length > 96) {
                 try { V.sources.shift().stop(); } catch (e) {}
             }
             src.onended = function () {
@@ -260,12 +357,25 @@
         V.playUntilWall = 0;
     }
 
+    function syncPlaybackGate() {
+        if (!V.playCtx || V.playCtx.state !== 'running') return;
+        var left = Math.max(0, V.nextTime - V.playCtx.currentTime);
+        if (left > 0 && V.sources.length) {
+            V.playUntilWall = Date.now() + left * 1000;
+        }
+    }
+
     function resumeCtx() {
         if (V.ac && V.ac.state === 'suspended' && V.ac.resume) {
             try { V.ac.resume(); } catch (e) {}
         }
         if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) {
-            try { V.playCtx.resume(); } catch (e) {}
+            try {
+                var p = V.playCtx.resume();
+                if (p && p.then) p.then(syncPlaybackGate);
+            } catch (e) {}
+        } else {
+            syncPlaybackGate();
         }
         resumeBgAnchor();
     }
@@ -343,6 +453,11 @@
             '    </select></label>',
             '    <label>' + esc(T('源语言')) + '<select id="dscAstSrc"></select></label>',
             '    <label>' + esc(T('目标语言')) + '<select id="dscAstTgt"></select></label>',
+            '    <label>' + esc(T('播报与抢话')) + '<select id="dscAstEcho">',
+            '      <option value="stable">' + esc(T('连续播报（推荐，不误打断）')) + '</option>',
+            '      <option value="smart">' + esc(T('智能抢话（持续人声才打断）')) + '</option>',
+            '      <option value="off">' + esc(T('耳机模式（关闭软件回声门控）')) + '</option>',
+            '    </select></label>',
             '  </div>',
             '  <div class="dsc-ast-actions">',
             '    <button type="button" class="dsc-ast-btn primary" id="dscAstStart">' + esc(T('开始同传')) + '</button>',
@@ -361,6 +476,19 @@
         $('dscAstMode').addEventListener('change', rebuildLangs);
         $('dscAstStart').addEventListener('click', start);
         $('dscAstStop').addEventListener('click', stop);
+        var echoSel = $('dscAstEcho');
+        try {
+            var savedEcho = localStorage.getItem('dsc_ast_echo') || 'stable';
+            if (['smart', 'stable', 'off'].indexOf(savedEcho) >= 0) echoSel.value = savedEcho;
+        } catch (e) {}
+        V.echoMode = echoSel.value;
+        echoSel.addEventListener('change', function () {
+            V.echoMode = echoSel.value;
+            V.bargeMs = 0;
+            V.bargeFrames = [];
+            V.barging = false;
+            try { localStorage.setItem('dsc_ast_echo', V.echoMode); } catch (e) {}
+        });
         ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
         loadLangs();
     }
@@ -441,29 +569,80 @@
         } catch (e) {}
     }
 
-    function setupAudio(stream) {
+    async function setupAudio(stream) {
         var AC = window.AudioContext || window.webkitAudioContext;
-        var ac = new AC();
+        var ac = new AC({ latencyHint: 'interactive' });
         V.inRate = ac.sampleRate || 48000;
         V.ac = ac;
         V.stream = stream;
         V.src = ac.createMediaStreamSource(stream);
-        V.proc = ac.createScriptProcessor(1024, 1, 1);
-        V.proc.onaudioprocess = onAudio;
-        V.src.connect(V.proc);
-        // ScriptProcessor 必须直接连到 destination 才会被音频线程持续拉取。
-        // 之前接 0 增益节点会被 Chrome 优化成静音分支，回调在首包后停掉，
-        // 表现就是“同传刚开始就断、后面的语音全丢”。这里恢复直连。
-        V.proc.connect(ac.destination);
-        // 重建后重置回调基线，给新回调 3 秒到达窗口，避免看门狗立刻误判停滞。
+        V.proc = null;
+        V.worklet = null;
+        V.sink = null;
+        V.captureKind = '';
+        if (ac.audioWorklet && !V.workletDisabled) {
+            try {
+                await ac.audioWorklet.addModule('dsc-ast-worklet.js?v=20261203-astworklet1');
+                var node = new AudioWorkletNode(ac, 'kewe-ast-capture', {
+                    numberOfInputs: 1,
+                    numberOfOutputs: 1,
+                    outputChannelCount: [1],
+                    channelCount: 1,
+                    channelCountMode: 'explicit'
+                });
+                node.port.onmessage = function (ev) {
+                    var frame = ev.data;
+                    if (frame instanceof Float32Array) onAudioFrame(frame);
+                    else if (frame && frame.data instanceof Float32Array) onAudioFrame(frame.data);
+                };
+                node.onprocessorerror = function () {
+                    V.workletDisabled = true;
+                    V.captureKind = 'error';
+                    V.lastAudioAt = 0;
+                };
+                var sink = ac.createGain();
+                sink.gain.value = 0;
+                V.src.connect(node);
+                node.connect(sink);
+                sink.connect(ac.destination);
+                V.proc = node;
+                V.worklet = node;
+                V.sink = sink;
+                V.captureKind = 'worklet';
+            } catch (e) {
+                try { if (V.src) V.src.disconnect(); } catch (e2) {}
+                V.proc = null;
+                V.worklet = null;
+            }
+        }
+        if (!V.proc) {
+            // 老 WebView 没有 AudioWorklet 时才走 ScriptProcessor。
+            var proc = ac.createScriptProcessor(512, 1, 1);
+            proc.onaudioprocess = onAudio;
+            V.src.connect(proc);
+            proc.connect(ac.destination);
+            V.proc = proc;
+            V.captureKind = 'script';
+        }
+        // 给新回调 3 秒到达窗口，避免看门狗立刻误判停滞。
         V.lastAudioAt = Date.now();
         if (!V.playCtx || V.playCtx.state === 'closed') {
             stopBgAnchor();
-            V.playCtx = new AC();
+            V.playCtx = new AC({ latencyHint: 'interactive' });
             V.nextTime = 0;
         }
         startBgAnchor();
         resumeCtx();
+    }
+
+    function queuePending(payload) {
+        // 断线后最重要的是“现在正在说什么”，不是 5 秒前已经过时的话。
+        // 固定保留最新 2 秒（100 × 20ms），旧帧主动丢弃并计数。
+        if (V.pendingChunks.length >= 100) {
+            V.pendingChunks.shift();
+            V.droppedPending++;
+        }
+        V.pendingChunks.push(payload);
     }
 
     function sendPcmChunk(i16) {
@@ -475,22 +654,50 @@
                 audio: b64FromBytes(new Uint8Array(i16.buffer))
             });
         } catch (e) { return; }
-        if (V.ws && V.ws.readyState === 1) {
-            try { V.ws.send(payload); } catch (e) {
-                if (V.pendingChunks.length < 250) V.pendingChunks.push(payload);
-            }
-        } else {
-            // 建连/重连期间先缓存，最多约 5 秒，连上后由后端在 SessionStarted
-            // 之前排队，避免“第一句话开头被吃掉”。
-            if (V.pendingChunks.length < 250) V.pendingChunks.push(payload);
+        // 一旦已有缓存，新帧必须排队，绝不能越过旧帧造成乱序。
+        if (V.pendingChunks.length || !V.ws || V.ws.readyState !== 1 ||
+            !V.ready || V.ws.bufferedAmount > 262144) {
+            queuePending(payload);
+            return;
         }
+        try { V.ws.send(payload); } catch (e) { queuePending(payload); }
     }
 
     function flushPendingChunks() {
+        if (V.pendingFlushTimer || !V.pendingChunks.length ||
+            !V.ws || V.ws.readyState !== 1 || !V.ready) return;
+        var step = function () {
+            V.pendingFlushTimer = null;
+            if (!V.ws || V.ws.readyState !== 1 || !V.ready) return;
+            if (V.ws.bufferedAmount > 262144) {
+                V.pendingFlushTimer = setTimeout(step, 40);
+                return;
+            }
+            var payload = V.pendingChunks.shift();
+            if (payload == null) return;
+            try { V.ws.send(payload); } catch (e) {
+                // 发送失败时放回原位置，不能排到更新帧后面造成乱序。
+                V.pendingChunks.unshift(payload);
+                if (V.pendingChunks.length > 100) V.pendingChunks.splice(1, 1);
+                return;
+            }
+            // 20ms 音频每 8ms 补一帧，最多 2.5 倍速追回，避免瞬间突发。
+            if (V.pendingChunks.length) V.pendingFlushTimer = setTimeout(step, 8);
+        };
+        step();
+    }
+
+    function drainPendingNow() {
+        if (V.pendingFlushTimer) {
+            clearTimeout(V.pendingFlushTimer);
+            V.pendingFlushTimer = null;
+        }
         if (!V.ws || V.ws.readyState !== 1) return;
+        // 用户主动结束时本地链路很短，一次性排空可确保 FinishSession
+        // 严格排在全部音频之后，不能把最后半句留在浏览器缓存里。
         while (V.pendingChunks.length) {
             var payload = V.pendingChunks.shift();
-            try { V.ws.send(payload); } catch (e) { V.pendingChunks.unshift(payload); break; }
+            try { V.ws.send(payload); } catch (e) { break; }
         }
     }
 
@@ -506,7 +713,7 @@
             sendPcmChunk(i16);
             V.pend = [];
         }
-        flushPendingChunks();
+        drainPendingNow();
     }
 
     function connectWs() {
@@ -606,7 +813,8 @@
     async function ensureAudio() {
         if (!V.active || V.stopping || V.rebuildBusy) return;
         var track = V.stream && V.stream.getAudioTracks && V.stream.getAudioTracks()[0];
-        var need = !V.ac || V.ac.state === 'closed' || !V.stream || !track || track.readyState === 'ended' || !V.proc;
+        var need = !V.ac || V.ac.state === 'closed' || !V.stream || !track ||
+            track.readyState === 'ended' || !V.proc || V.captureKind === 'error';
         // 挂起的上下文先尝试恢复（比重建便宜），恢复后回调自然回流。
         if (V.ac && V.ac.state === 'suspended') resumeCtx();
         // ★ 音频回调停滞检测：安卓 Chrome 后台/焦点切换后 ScriptProcessor 可能
@@ -632,7 +840,7 @@
             try { if (oldSrc) oldSrc.disconnect(); } catch (e) {}
             try { if (oldStream) oldStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
             try { if (oldAc && oldAc.close) oldAc.close(); } catch (e) {}
-            setupAudio(stream);
+            await setupAudio(stream);
             setStatus(T('麦克风已恢复，继续同传'), 'ok');
         } catch (e) {
             setStatus(T('麦克风恢复失败，继续重试：{0}', e.message || e), 'err');
@@ -702,7 +910,7 @@
                     channelCount: 1
                 }
             });
-            setupAudio(stream);
+            await setupAudio(stream);
         } catch (e) {
             setStatus(T('无法使用麦克风：{0}', e.message || e), 'err');
             cleanup();
@@ -714,29 +922,11 @@
         connectWs();
     }
 
-    function onAudio(ev) {
+    function onAudioFrame(input) {
         if (!V.active || V.stopping) return;
         V.lastAudioAt = Date.now();
-        var input = ev.inputBuffer.getChannelData(0);
-        // ★ 回声自打断抑制（外放场景的头号问题）：
-        //   喇叭正在播译文时，麦克风必然收到译文回声。服务端 VAD 会把它
-        //   当成「用户又说话了」，于是立刻打断当前译文 —— 表现就是
-        //   「翻译刚出一句就被掐断」。getUserMedia 的 echoCancellation
-        //   在安卓 WebView 上对 WebAudio 播放的参考信号覆盖并不完整，
-        //   必须再加一层软件判据：播放期内若采集能量处于「回声量级」，
-        //   就送上等长静音帧维持流，绝不把回声喂给上游；若用户真的
-        //   开口抢话（能量显著高于回声），照常上行，由服务端正常打断。
-        if (V.playUntilWall > 0 && Date.now() < V.playUntilWall + 120) {
-            var sum = 0;
-            for (var k = 0; k < input.length; k++) sum += input[k] * input[k];
-            var rms = input.length ? Math.sqrt(sum / input.length) : 0;
-            // 0.035 ≈ -29 dBFS：外放译文回声典型在 -40 dBFS 以下，
-            // 正常说话在 -25 dBFS 以上，留出足够间隔防误伤。
-            if (rms < 0.035) {
-                input = new Float32Array(input.length);
-            }
-        }
         var f32 = downsample(input, V.inRate, 16000);
+        f32 = filterEcho(f32, V.lastAudioAt);
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
         while (V.pend.length >= 320) {
             var chunk = V.pend.slice(0, 320);
@@ -748,6 +938,11 @@
             }
             sendPcmChunk(i16);
         }
+        if (V.pendingChunks.length) flushPendingChunks();
+    }
+
+    function onAudio(ev) {
+        if (ev && ev.inputBuffer) onAudioFrame(ev.inputBuffer.getChannelData(0));
     }
 
     function stop() {
@@ -775,14 +970,25 @@
         V.stopping = false;
         V.pend = [];
         V.pendingChunks = [];
+        if (V.pendingFlushTimer) {
+            clearTimeout(V.pendingFlushTimer);
+            V.pendingFlushTimer = null;
+        }
+        V.bargeMs = 0;
+        V.bargeFrames = [];
+        V.barging = false;
+        V.bargeUntil = 0;
         stopAudio();
         stopBgAnchor();
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
+        try { if (V.worklet) { V.worklet.port.postMessage('stop'); V.worklet.disconnect(); } } catch (e) {}
+        try { if (V.sink) V.sink.disconnect(); } catch (e) {}
         try { if (V.src) V.src.disconnect(); } catch (e) {}
         try { if (V.stream) V.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { if (V.ac && V.ac.close) V.ac.close(); } catch (e) {}
         try { if (V.playCtx && V.playCtx.close) V.playCtx.close(); } catch (e) {}
         V.ac = null; V.playCtx = null; V.src = null; V.proc = null; V.stream = null;
+        V.worklet = null; V.sink = null; V.captureKind = '';
         try { if (V.ws) { V.ws.onclose = null; V.ws.onerror = null; V.ws.close(); } } catch (e) {}
         V.ws = null;
         releaseWake();
@@ -821,7 +1027,17 @@
         close: close,
         isActive: function () { return V.active; },
         _debug: function () { return V; },
-        // 仅供自动化测试引用的内部函数（合并/字幕逻辑），不对外暴露业务能力。
-        _test: { mergeText: mergeText, pushHistory: pushHistory }
+        // 仅供自动化测试引用的纯函数/队列入口，不对外暴露业务能力。
+        _test: {
+            mergeText: mergeText,
+            pushHistory: pushHistory,
+            downsample: downsample,
+            rmsOf: rmsOf,
+            filterEcho: filterEcho,
+            queuePending: queuePending,
+            drainPendingNow: drainPendingNow,
+            onAudioFrame: onAudioFrame,
+            playPcm: playPcm
+        }
     };
 })();

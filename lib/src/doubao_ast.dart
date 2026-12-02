@@ -174,15 +174,8 @@ Uint8List _translateRequest({
         data: audioData,
       ));
   if (mode == 's2s') {
-    _pMsg(
-        b,
-        AstF.ast_TranslateRequest_target_audio,
-        _audio(
-            format: 'pcm',
-            codec: 'raw',
-            rate: 24000,
-            bits: 32,
-            channel: 1));
+    _pMsg(b, AstF.ast_TranslateRequest_target_audio,
+        _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 32, channel: 1));
   }
   _pMsg(
       b,
@@ -357,7 +350,14 @@ class _AstSession {
   final List<Uint8List?> _outQueue = <Uint8List?>[];
   Timer? _drainTimer;
   Timer? _flushTimer;
-  bool _sentFirstAudio = false;
+  Timer? _startTimer;
+  int _queuedAudioBytes = 0;
+  int droppedStaleAudioBytes = 0;
+
+  /// 只保留最新 2 秒待上行音频。重连/卡顿时继续保留最旧音频，会让
+  /// 用户一直听到“上几句话”的延迟翻译，也会让上游 VAD 错判当前说话人。
+  static const int _maxBufferedAudioBytes = 16000 * 2 * 2;
+  static const int _packetBytes = 16000 * 2 * 80 ~/ 1000;
 
   _AstSession({
     required this.browser,
@@ -379,9 +379,13 @@ class _AstSession {
     } catch (_) {}
   }
 
-  Future<void> fail(String msg) async {
+  Future<void> fail(String msg, {bool fatal = false}) async {
     if (closed) return;
-    send(<String, dynamic>{'type': 'error', 'message': msg});
+    send(<String, dynamic>{
+      'type': 'error',
+      'message': msg,
+      if (fatal) 'fatal': true,
+    });
     await close();
   }
 
@@ -389,6 +393,8 @@ class _AstSession {
     if (closed) return;
     closed = true;
     unawaited(releaseTermuxCallKeepAlive());
+    _startTimer?.cancel();
+    _startTimer = null;
     _flushTimer?.cancel();
     _flushTimer = null;
     _drainTimer?.cancel();
@@ -403,22 +409,45 @@ class _AstSession {
     } catch (_) {}
   }
 
+  void _cachePending(Uint8List pcm) {
+    pending.add(pcm);
+    var bytes = pending.fold<int>(0, (sum, p) => sum + p.length);
+    while (bytes > _maxBufferedAudioBytes && pending.length > 1) {
+      final dropped = pending.removeAt(0);
+      bytes -= dropped.length;
+      droppedStaleAudioBytes += dropped.length;
+    }
+  }
+
+  void _enqueueAudio(Uint8List bytes, {bool front = false}) {
+    if (bytes.isEmpty) return;
+    if (front && _outQueue.isNotEmpty && _outQueue.first != null) {
+      _outQueue.insert(0, bytes);
+    } else {
+      _outQueue.add(bytes);
+    }
+    _queuedAudioBytes += bytes.length;
+    // 队列里可能存在 FinishSession 的 null 哨兵；结束阶段绝不为限长
+    // 删除音频。正常运行时只丢最旧的语音，保留当前说话内容。
+    while (!_finished &&
+        _queuedAudioBytes > _maxBufferedAudioBytes &&
+        _outQueue.length > 1) {
+      final idx = _outQueue.indexWhere((p) => p != null);
+      if (idx < 0) break;
+      final dropped = _outQueue.removeAt(idx)!;
+      _queuedAudioBytes -= dropped.length;
+      droppedStaleAudioBytes += dropped.length;
+    }
+  }
+
   void sendAudio(Uint8List pcm) {
     if (closed || _finished || pcm.isEmpty) return;
     if (!ready) {
-      // 握手期间最多缓存 5 秒（250 × 20ms），避免用户一按开始就说话时
-      // 开头被 1 秒的旧上限吃掉；连上后再按 80ms 切片补发。
-      if (pending.length < 250) pending.add(pcm);
+      _cachePending(pcm);
       return;
     }
-    // 官方建议 80ms 一包。首包立即发以压低首字延迟；之后按 80ms 合包，
-    // 减少 20ms 小包带来的上游排队与抖动。
-    if (!_sentFirstAudio && _outQueue.isEmpty) {
-      _sentFirstAudio = true;
-      _lastAudioFlush = DateTime.now();
-      _sendEvent(AstEvent.TaskRequest, pcm);
-      return;
-    }
+    // 包括首包在内统一按 80ms 合包：首包只多等不到 80ms，却避免上游
+    // 收到一个过短的 20ms 包后立即建立不稳定的 VAD 状态。
     _audioBatch.add(pcm);
     final since = DateTime.now().difference(_lastAudioFlush).inMilliseconds;
     if (since >= 80) {
@@ -437,15 +466,12 @@ class _AstSession {
     final bytes = _audioBatch.takeBytes();
     if (bytes.isEmpty) return;
     _lastAudioFlush = DateTime.now();
-    // 极端突发保护：若合批超过 12800B（400ms 音频），强制切成 2560B/包。
-    // 官方网关对单包体积有上限，一次性塞大包会被判非法/丢包。
-    if (bytes.length <= 12800) {
-      _outQueue.add(bytes);
-    } else {
-      for (var off = 0; off < bytes.length; off += 2560) {
-        final end = (off + 2560 < bytes.length) ? off + 2560 : bytes.length;
-        _outQueue.add(Uint8List.sublistView(bytes, off, end));
-      }
+    // 始终切成 80ms / 2560B 小包，既符合官方建议，也远低于 10KB 上限。
+    for (var off = 0; off < bytes.length; off += _packetBytes) {
+      final end = (off + _packetBytes < bytes.length)
+          ? off + _packetBytes
+          : bytes.length;
+      _enqueueAudio(Uint8List.sublistView(bytes, off, end));
     }
     _kickDrain();
   }
@@ -468,6 +494,8 @@ class _AstSession {
       return;
     }
     _sendEvent(AstEvent.TaskRequest, pkt);
+    _queuedAudioBytes -= pkt.length;
+    if (_queuedAudioBytes < 0) _queuedAudioBytes = 0;
     if (_outQueue.isNotEmpty) {
       _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
     }
@@ -560,6 +588,11 @@ class _AstSession {
 
     // 官方要求：建连后先发 StartSession，等 SessionStarted 后才能发音频。
     _sendEvent(AstEvent.StartSession, null);
+    // 上游接受 WS 但不回 SessionStarted 时，旧实现会永远卡在“连接中”。
+    // 明确超时并走前端自动重连，麦克风采集与最新音频缓存继续保留。
+    _startTimer = Timer(const Duration(seconds: 12), () {
+      if (!closed && !ready) unawaited(fail('等待同声传译 SessionStarted 超时'));
+    });
   }
 
   void _onResponse(Uint8List raw) {
@@ -583,8 +616,7 @@ class _AstSession {
       // { items=1, duration_msec=2, word_count=3 }
       final billingRaw = _b1(mm, AstF.common_ResponseMeta_Billing);
       if (billingRaw != null) {
-        billingMs = _i1(
-            _decode(billingRaw), AstF.common_Billing_DurationMsec);
+        billingMs = _i1(_decode(billingRaw), AstF.common_Billing_DurationMsec);
       }
     }
     final text = _s1(m, AstF.ast_TranslateResponse_text);
@@ -594,11 +626,14 @@ class _AstSession {
 
     if (event == AstEvent.SessionStarted) {
       if (!statusOk) {
-        unawaited(
-            fail('同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}'));
+        unawaited(fail(
+            '同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}',
+            fatal: status == 45000001 || status == 45000151));
         return;
       }
       ready = true;
+      _startTimer?.cancel();
+      _startTimer = null;
       send(<String, dynamic>{
         'type': 'ready',
         'sessionId': sessionId,
@@ -623,10 +658,11 @@ class _AstSession {
             : pendingBytes.length;
         replay.add(Uint8List.sublistView(pendingBytes, off, end));
       }
+      _lastAudioFlush = DateTime.now();
       if (replay.isNotEmpty) {
-        _sentFirstAudio = true;
-        _lastAudioFlush = DateTime.now();
-        _outQueue.insertAll(0, replay);
+        for (final p in replay.reversed) {
+          _enqueueAudio(p, front: true);
+        }
         _kickDrain();
       }
       return;
@@ -635,7 +671,8 @@ class _AstSession {
       final detail = (!statusOk && message.isNotEmpty && message != 'OK')
           ? message
           : '服务端未返回可读原因';
-      unawaited(fail('同声传译会话失败（$status）：$detail'));
+      unawaited(fail('同声传译会话失败（$status）：$detail',
+          fatal: status == 45000001 || status == 45000151));
       return;
     }
     // ★ SessionCanceled=151：官方 demo 把它和 SessionFailed 同级处理。
@@ -643,7 +680,8 @@ class _AstSession {
     //   继续往上送音频却再也收不到译文 —— 用户看到的就是「翻译被掐断、
     //   界面还显示同传中」。必须显式失败，让前端走重连。
     if (event == AstEvent.SessionCanceled) {
-      final detail = message.isNotEmpty && message != 'OK' ? message : '会话被服务端取消';
+      final detail =
+          message.isNotEmpty && message != 'OK' ? message : '会话被服务端取消';
       unawaited(fail('同声传译会话取消（$status）：$detail'));
       return;
     }
@@ -671,6 +709,17 @@ class _AstSession {
         if (detected.isNotEmpty) 'detectedLanguage': detected,
         if (!statusOk) 'status': status,
         if (!statusOk && message.isNotEmpty) 'message': message,
+      });
+      return;
+    }
+    if (event == AstEvent.TTSSentenceStart ||
+        event == AstEvent.TTSSentenceEnd ||
+        event == AstEvent.TTSEnded) {
+      send(<String, dynamic>{
+        'type': 'tts',
+        'event': event,
+        'startTime': _i1(m, AstF.ast_TranslateResponse_start_time),
+        'endTime': _i1(m, AstF.ast_TranslateResponse_end_time),
       });
       return;
     }
