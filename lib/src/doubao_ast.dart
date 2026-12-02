@@ -30,13 +30,16 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'call_languages.dart';
 import 'doubao.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
+import 'termux_keepalive.dart';
 
 const String dbAstDefaultUrl =
     'wss://openspeech.bytedance.com/api/v4/ast/v2/translate';
 const String dbAstDefaultResource = 'volc.service_type.10053';
+const int dbAstStatusOk = 20000000;
 
 // ------------------------------------------------------------
 // 最小 Protobuf 编码器
@@ -160,7 +163,8 @@ Uint8List _translateRequest({
         data: audioData,
       ));
   if (mode == 's2s') {
-    _pMsg(b, 5, _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 0, channel: 0));
+    _pMsg(b, 5,
+        _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 0, channel: 0));
   }
   _pMsg(
       b,
@@ -295,6 +299,9 @@ class _AstSession {
   bool ready = false;
   bool closed = false;
   final List<Uint8List> pending = <Uint8List>[];
+  final BytesBuilder _audioBatch = BytesBuilder(copy: false);
+  Timer? _flushTimer;
+  bool _sentFirstAudio = false;
 
   _AstSession({
     required this.browser,
@@ -324,6 +331,10 @@ class _AstSession {
   Future<void> close() async {
     if (closed) return;
     closed = true;
+    unawaited(releaseTermuxCallKeepAlive());
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _audioBatch.clear();
     try {
       await up?.close();
     } catch (_) {}
@@ -333,12 +344,45 @@ class _AstSession {
   }
 
   void sendAudio(Uint8List pcm) {
-    if (closed) return;
+    if (closed || pcm.isEmpty) return;
     if (!ready) {
       if (pending.length < 50) pending.add(pcm);
       return;
     }
-    _sendEvent(200, pcm);
+    // 官方建议 80ms 一包。首包立即发以压低首字延迟；之后按 80ms 合包，
+    // 减少 20ms 小包带来的上游排队与抖动。
+    if (!_sentFirstAudio) {
+      _sentFirstAudio = true;
+      _lastAudioFlush = DateTime.now();
+      _sendEvent(200, pcm);
+      return;
+    }
+    _audioBatch.add(pcm);
+    final since = DateTime.now().difference(_lastAudioFlush).inMilliseconds;
+    if (since >= 80) {
+      _flushAudio();
+    } else if (_flushTimer == null) {
+      _flushTimer = Timer(Duration(milliseconds: 80 - since), _flushAudio);
+    }
+  }
+
+  DateTime _lastAudioFlush = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _flushAudio() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (closed || !ready) return;
+    final bytes = _audioBatch.takeBytes();
+    _lastAudioFlush = DateTime.now();
+    if (bytes.isEmpty) return;
+    _sendEvent(200, bytes);
+  }
+
+  /// 结束会话前把最后不足 80ms 的音频发出去，避免尾音被吞。
+  void finish() {
+    if (closed) return;
+    _flushAudio();
+    _sendEvent(102, null);
   }
 
   void _sendEvent(int event, Uint8List? audio) {
@@ -390,7 +434,8 @@ class _AstSession {
         if (data is String) {
           // 官方正常返回是二进制 protobuf；文本通常是网关错误。
           if (data.trim().isNotEmpty) {
-            await fail('同声传译服务返回文本：${data.length > 400 ? data.substring(0, 400) : data}');
+            await fail(
+                '同声传译服务返回文本：${data.length > 400 ? data.substring(0, 400) : data}');
           }
           return;
         }
@@ -436,8 +481,14 @@ class _AstSession {
     final text = _s1(m, 4);
     final data = _b1(m, 3);
     final detected = _s1(m, 10);
+    final statusOk = status == 0 || status == dbAstStatusOk;
 
     if (event == 150) {
+      if (!statusOk) {
+        unawaited(
+            fail('同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}'));
+        return;
+      }
       ready = true;
       send(<String, dynamic>{
         'type': 'ready',
@@ -446,16 +497,19 @@ class _AstSession {
         'source': source,
         'target': target,
       });
+      final merged = BytesBuilder(copy: false);
       for (final p in pending) {
-        _sendEvent(200, p);
+        merged.add(p);
       }
       pending.clear();
+      if (merged.length > 0) sendAudio(merged.takeBytes());
       return;
     }
     if (event == 153) {
-      unawaited(fail(message.isNotEmpty
-          ? '同声传译会话失败（$status）：$message'
-          : '同声传译会话失败（$status）'));
+      final detail = (!statusOk && message.isNotEmpty && message != 'OK')
+          ? message
+          : '服务端未返回可读原因';
+      unawaited(fail('同声传译会话失败（$status）：$detail'));
       return;
     }
     if (event == 152) {
@@ -463,8 +517,12 @@ class _AstSession {
       unawaited(close());
       return;
     }
-    if (event == 650 || event == 651 || event == 652 ||
-        event == 653 || event == 654 || event == 655) {
+    if (event == 650 ||
+        event == 651 ||
+        event == 652 ||
+        event == 653 ||
+        event == 654 ||
+        event == 655) {
       final kind = (event == 650 || event == 651 || event == 652)
           ? 'source'
           : 'translation';
@@ -474,8 +532,8 @@ class _AstSession {
         'event': event,
         if (text.isNotEmpty) 'text': text,
         if (detected.isNotEmpty) 'detectedLanguage': detected,
-        if (status != 0) 'status': status,
-        if (message.isNotEmpty) 'message': message,
+        if (!statusOk) 'status': status,
+        if (!statusOk && message.isNotEmpty) 'message': message,
       });
       return;
     }
@@ -497,7 +555,8 @@ class _AstSession {
       });
       return;
     }
-    if (status != 0 && message.isNotEmpty) {
+    // 官方成功码是 20000000，message 固定为 OK；绝不能把 OK 当错误弹给用户。
+    if (!statusOk && message.isNotEmpty && message != 'OK') {
       send(<String, dynamic>{
         'type': 'error',
         'event': event,
@@ -521,8 +580,8 @@ Future<void> handleDbAst(HttpRequest req) async {
           ? cfg.duplexApiKey.trim()
           : cfg.audioGenApiKey.trim());
   if (key.isEmpty) {
-    await errJson(req.response, 400,
-        '同声传译 API Key 未配置（设置 → 豆包設定 → 同声传译 API Key）');
+    await errJson(
+        req.response, 400, '同声传译 API Key 未配置（设置 → 豆包設定 → 同声传译 API Key）');
     return;
   }
   final q = req.uri.queryParameters;
@@ -541,10 +600,30 @@ Future<void> handleDbAst(HttpRequest req) async {
     await errJson(req.response, 400, 'source/target 不能为空');
     return;
   }
-  if (source != 'zh' && source != 'en' &&
-      target != 'zh' && target != 'en') {
-    await errJson(req.response, 400,
-        '官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
+  final srcLang = dbAstLanguages.where((l) => l.code == source).toList();
+  final tgtLang = dbAstLanguages.where((l) => l.code == target).toList();
+  if (srcLang.isEmpty) {
+    await errJson(req.response, 400, '官方不支持源语种：$source');
+    return;
+  }
+  if (tgtLang.isEmpty) {
+    await errJson(req.response, 400, '官方不支持目标语种：$target');
+    return;
+  }
+  if (target == 'yue-CN' || target == 'sh-CN') {
+    await errJson(req.response, 400, '粤语/上海话只能作为源语种');
+    return;
+  }
+  if (mode == 's2s' && !srcLang.first.s2s) {
+    await errJson(req.response, 400, 'S2S 模式不支持源语种：$source');
+    return;
+  }
+  if (mode == 's2s' && !tgtLang.first.s2s) {
+    await errJson(req.response, 400, 'S2S 模式不支持目标语种：$target');
+    return;
+  }
+  if (source != 'zh' && source != 'en' && target != 'zh' && target != 'en') {
+    await errJson(req.response, 400, '官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
     return;
   }
 
@@ -555,6 +634,7 @@ Future<void> handleDbAst(HttpRequest req) async {
     logp('🗣️ 同传浏览器 WebSocket 升级失败: $e');
     return;
   }
+  unawaited(retainTermuxCallKeepAlive());
 
   final s = _AstSession(
     browser: browser,
@@ -576,8 +656,8 @@ Future<void> handleDbAst(HttpRequest req) async {
       if (data is! String) return;
       Map<String, dynamic> m;
       try {
-        m = (jsonDecode(data) as Map).map(
-            (Object? k, Object? v) => MapEntry<String, dynamic>('$k', v));
+        m = (jsonDecode(data) as Map)
+            .map((Object? k, Object? v) => MapEntry<String, dynamic>('$k', v));
       } catch (_) {
         return;
       }
@@ -589,7 +669,7 @@ Future<void> handleDbAst(HttpRequest req) async {
           s.sendAudio(base64Decode(b64));
         } catch (_) {}
       } else if (type == 'finish' || type == 'stop') {
-        s._sendEvent(102, null);
+        s.finish();
         Future<void>.delayed(const Duration(seconds: 3), () {
           if (!s.closed) unawaited(s.close());
         });

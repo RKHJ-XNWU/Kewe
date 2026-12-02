@@ -224,16 +224,16 @@ html.dsc-vc-lock body {
     z-index: 6;
     left: 14px;
     right: 14px;
-    bottom: calc(156px + env(safe-area-inset-bottom));
-    max-height: 40vh;
+    bottom: calc(148px + env(safe-area-inset-bottom));
+    max-height: min(26vh, 230px);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 4px 2px 8px;
-    scroll-padding-bottom: 8px;
+    padding: 2px 2px 6px;
+    scroll-padding-bottom: 6px;
     scrollbar-width: none;
 }
 .dsc-vc-subs::-webkit-scrollbar { display: none; }
@@ -246,20 +246,23 @@ html.dsc-vc-lock body {
 }
 .dsc-vc-sub {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 6px;
     align-self: flex-start;
-    max-width: 94%;
-    padding: 9px 12px;
+    max-width: 92%;
+    padding: 7px 10px;
     border-radius: 15px;
     background: rgba(18,18,22,.74);
     border: 1px solid rgba(255,255,255,.11);
     box-shadow: 0 2px 10px rgba(0,0,0,.18);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    font-size: 12.5px;
-    line-height: 1.5;
-    animation: dscVcSubIn .18s ease-out;
+    font-size: 12px;
+    line-height: 1.48;
+    /* 不做入场淡入：流式字幕/高频重排时动画会被反复重置，
+       真机上会出现气泡透明度停在 0.1 甚至看不见。 */
+    animation: none;
 }
 /* 用户气泡与 AI 气泡必须有可识别差异（最新要求）：
    仅靠 who 名称不够，真机上容易把 admin 的话看成豆包。
@@ -288,10 +291,40 @@ html.dsc-vc-lock body {
 }
 .dsc-vc-sub.me .who { color: rgba(199,210,254,.95); }
 .dsc-vc-sub .txt {
+    flex: 1 1 auto;
+    min-width: 0;
     color: rgba(255,255,255,.94);
     word-break: break-word;
     white-space: pre-wrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
 }
+/* 长消息默认只占 3 行，避免整段文字压住视频；点“展开”后再完整显示。 */
+.dsc-vc-sub.expanded .txt {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+    max-height: 38vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.dsc-vc-more {
+    display: none;
+    flex: 0 0 100%;
+    margin: 1px 0 0 auto;
+    text-align: right;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: rgba(165,180,252,.92);
+    font: inherit;
+    font-size: 10.5px;
+    line-height: 1.2;
+    cursor: pointer;
+}
+.dsc-vc-sub.can-expand .dsc-vc-more { display: block; }
 .dsc-vc-sub.live .txt::after {
     content: '';
     display: inline-block;

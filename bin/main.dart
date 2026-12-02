@@ -109,7 +109,8 @@ void registerRoutes() {
   _register('/api/ds-chat/output-limit', handleDsChatOutputLimit);
   _register('/api/ds-chat/context', handleDsChatContext);
   _register('/api/ds-chat/sessions', handleDsChatSessions);
-  _register('/api/ds-chat/sessions/batch-delete', handleDsChatSessionsBatchDelete);
+  _register(
+      '/api/ds-chat/sessions/batch-delete', handleDsChatSessionsBatchDelete);
   _register('/api/ds-chat/messages', handleDsChatMessages);
   _register('/api/ds-chat/reasoning', handleDsChatReasoning);
   _register('/api/ds-chat/session-mention', handleDsChatSessionMention);
@@ -128,6 +129,7 @@ void registerRoutes() {
   _register('/api/doubao/config', handleDbConfig);
   _register('/api/doubao/models', handleDbModels);
   _register('/api/doubao/search', handleDbSearch);
+  _register('/api/doubao/search/image', handleDbSearchImage);
   _register('/api/doubao/image', handleDbImage);
   _register('/api/doubao/image-edit', handleDbImageEdit);
   _register('/api/doubao/video', handleDbVideoCreate);
@@ -171,7 +173,8 @@ void registerRoutes() {
 
   // ---------- 开发者工具 ----------
   _register('/api/ds-devtools/prompts', handleDsDevToolsPrompts);
-  _register('/api/ds-devtools/prompts/batch-delete', handleDsDevToolsBatchDelete);
+  _register(
+      '/api/ds-devtools/prompts/batch-delete', handleDsDevToolsBatchDelete);
 
   // ---------- 角色扮演 ----------
   _register('/api/ds-cosplay', handleDsCosplay);
@@ -207,7 +210,7 @@ void registerRoutes() {
   // ---------- 备份 / 恢复 ----------
   _register('/api/backup', handleBackup);
   _register('/api/restore', handleRestore);
-  
+
   // ---------- 豆包机器翻译 & 术语表 ----------
   _register('/api/doubao/translate', handleDbTranslate);
   _register('/api/doubao/glossary/list', handleGlossaryList);
@@ -325,7 +328,8 @@ Future<void> dispatch(HttpRequest req) async {
   final pageUser = keweUserFromRequest(req);
   if (pageUser == null) {
     if (_isLoginShellPath(path)) {
-      await loggerMiddleware(corsMiddleware((r) => serveStatic(r, '/index.html')))(req);
+      await loggerMiddleware(
+          corsMiddleware((r) => serveStatic(r, '/index.html')))(req);
       return;
     }
     if (_isLoginPageAsset(path)) {
@@ -399,7 +403,8 @@ Future<void> _serveMain(List<String> args) async {
   // 彻底失败才报错退出，避免「程序一启动就死」。
   for (var i = 0; i < 10; i++) {
     try {
-      server = await HttpServer.bind(InternetAddress.anyIPv4, port, shared: false);
+      server =
+          await HttpServer.bind(InternetAddress.anyIPv4, port, shared: false);
       break;
     } catch (e) {
       lastErr = e;

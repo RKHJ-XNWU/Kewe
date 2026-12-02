@@ -100,13 +100,15 @@
         audioTextSeen: false,
         textFinal: '',
         lastAssistantText: '',
+        expandedSeqs: {},
         histOpen: false,
         histRecords: [],
         histSelected: {},
         histDetail: null,
         savePromise: null,
         pageHideBound: false,
-        connectTimer: null
+        connectTimer: null,
+        bgAnchor: null
     };
 
     // ------------------------------------------------------------
@@ -120,6 +122,7 @@
             rate: '视频 ¥0.40/分钟 · 音频 ¥0.20/分钟 · 屏幕共享 ¥0.40/分钟', start: '开始视频通话',
             history: '通话记录', close: '关闭', connecting: '正在连接…', connected: '已连接',
             listening: '正在聆听…', speaking: '豆包正在说话…', muted: '已静音',
+            expand: '展开', collapse: '收起',
             mic: '静音', unmute: '取消静音', camera: '摄像头', cameraOff: '摄像头已关闭',
             flashlight: '手电筒', flashlightOff: '关闭',
             torchUnsupported: '当前设备或浏览器不支持手电筒',
@@ -163,6 +166,7 @@
             rate: '映像 ¥0.40/分 · 音声 ¥0.20/分 · 画面共有 ¥0.40/分', start: '映像通話を開始',
             history: '通話履歴', close: '閉じる', connecting: '接続中…', connected: '接続済み',
             listening: '聞き取り中…', speaking: '豆包が話しています…', muted: 'ミュート中',
+            expand: '展開', collapse: '閉じる',
             mic: 'ミュート', unmute: 'ミュート解除', camera: 'カメラ', cameraOff: 'カメラはオフです',
             flashlight: 'ライト', flashlightOff: 'オフ',
             torchUnsupported: 'この端末またはブラウザはライトに対応していません',
@@ -192,7 +196,7 @@
             readonly: '閲覧専用・編集不可', detail: '通話詳細', back: '戻る',
             saveFail: '通話記録の保存に失敗：{0}', camFail: 'カメラを開けません：{0}',
             micFail: 'マイクを使用できません：{0}', connFail: '接続に失敗：{0}',
-            upstreamFail: 'リアルタイム映像通話サービスに接続できません：{0}', endedRemote: '通話が切断されました',
+            upstreamFail: '无法连接实时音视频服务：{0}', endedRemote: '通话已断开',
             loading: '設定を確認しています…', network: 'ネットワーク異常', mins: '分', secs: '秒',
             noRecords: '記録なし', historySub: '閲覧専用・単件/一括削除と全削除に対応',
             userFallback: 'ユーザー', saved: '通話記録を保存しました', selected: '{0} 件選択中',
@@ -206,6 +210,7 @@
             rate: 'Video ¥0.40/min · Audio ¥0.20/min · Screen ¥0.40/min', start: 'Start video call',
             history: 'Call history', close: 'Close', connecting: 'Connecting…', connected: 'Connected',
             listening: 'Listening…', speaking: 'Doubao is speaking…', muted: 'Muted',
+            expand: 'Expand', collapse: 'Collapse',
             mic: 'Mute', unmute: 'Unmute', camera: 'Camera', cameraOff: 'Camera is off',
             flashlight: 'Flashlight', flashlightOff: 'Off',
             torchUnsupported: 'This device or browser does not support the flashlight',
@@ -249,6 +254,7 @@
             rate: '영상 ¥0.40/분 · 음성 ¥0.20/분 · 화면 공유 ¥0.40/분', start: '영상 통화 시작',
             history: '통화 기록', close: '닫기', connecting: '연결 중…', connected: '연결됨',
             listening: '듣는 중…', speaking: '豆包가 말하고 있습니다…', muted: '음소거됨',
+            expand: '펼치기', collapse: '접기',
             mic: '음소거', unmute: '음소거 해제', camera: '카메라', cameraOff: '카메라가 꺼져 있습니다',
             flashlight: '손전등', flashlightOff: '끄기',
             torchUnsupported: '이 기기 또는 브라우저는 손전등을 지원하지 않습니다',
@@ -292,6 +298,7 @@
             rate: 'Видео ¥0.40/мин · Аудио ¥0.20/мин · Экран ¥0.40/мин', start: 'Начать видеозвонок',
             history: 'История звонков', close: 'Закрыть', connecting: 'Подключение…', connected: 'Подключено',
             listening: 'Слушаю…', speaking: 'Doubao говорит…', muted: 'Микрофон выключен',
+            expand: 'Развернуть', collapse: 'Свернуть',
             mic: 'Без звука', unmute: 'Вкл. звук', camera: 'Камера', cameraOff: 'Камера выключена',
             flashlight: 'Фонарик', flashlightOff: 'Выкл.',
             torchUnsupported: 'Это устройство или браузер не поддерживает фонарик',
@@ -335,6 +342,7 @@
             rate: 'Vidéo ¥0.40/min · Audio ¥0.20/min · Écran ¥0.40/min', start: 'Démarrer l’appel vidéo',
             history: 'Historique des appels', close: 'Fermer', connecting: 'Connexion…', connected: 'Connecté',
             listening: 'Écoute…', speaking: 'Doubao parle…', muted: 'Micro coupé',
+            expand: 'Développer', collapse: 'Réduire',
             mic: 'Micro', unmute: 'Micro', camera: 'Caméra', cameraOff: 'Caméra désactivée',
             flashlight: 'Torche', flashlightOff: 'Off',
             torchUnsupported: 'Cet appareil ou navigateur ne prend pas en charge la torche',
@@ -639,6 +647,7 @@
         V.finished = false;
         V.turns = [];
         V.seq = 0;
+        V.expandedSeqs = {};
         V.durationSec = 0;
         V.costFen = 0;
         V.costYuan = 0;
@@ -720,6 +729,7 @@
         V.timer = null;
         V.turns = [];
         V.seq = 0;
+        V.expandedSeqs = {};
         V.micOn = true;
         V.camOn = false;
         V.camFacing = 'environment';
@@ -774,6 +784,7 @@
         V.finished = false;
         V.turns = [];
         V.seq = 0;
+        V.expandedSeqs = {};
         V.durationSec = 0;
         V.costFen = 0;
         V.costYuan = 0;
@@ -912,6 +923,7 @@
         keepAlive(V.ac);
         keepAlive(V.playCtx);
         resumeAudio();
+        startBgAnchor();
     }
 
     function keepAlive(ctx) {
@@ -930,6 +942,53 @@
     function resumeAudio() {
         try { if (V.ac && V.ac.state === 'suspended' && V.ac.resume) V.ac.resume(); } catch (e) {}
         try { if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) V.playCtx.resume(); } catch (e) {}
+        resumeBgAnchor();
+    }
+
+    // Android Chrome 会把后台标签页判定为“安静”后冻结。这里挂一个
+    // 几乎听不见的 MediaStream 到隐藏 <audio>，让页面持续处于“正在播放”
+    // 状态，配合后端 Termux wake lock，切到桌面/其他 App 时不至于立刻停摆。
+    function startBgAnchor() {
+        if (V.bgAnchor || !V.playCtx) return;
+        try {
+            var ctx = V.playCtx;
+            var dest = ctx.createMediaStreamDestination();
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 40;
+            gain.gain.value = 0.00002;
+            osc.connect(gain);
+            gain.connect(dest);
+            osc.start();
+            var a = document.createElement('audio');
+            a.id = 'dscVcBgAnchor';
+            a.autoplay = true;
+            a.loop = true;
+            a.setAttribute('playsinline', '');
+            a.setAttribute('webkit-playsinline', '');
+            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+            a.srcObject = dest.stream;
+            document.body.appendChild(a);
+            var pr = a.play();
+            if (pr && pr.catch) pr.catch(function () {});
+            V.bgAnchor = { ctx: ctx, dest: dest, osc: osc, gain: gain, audio: a };
+        } catch (e) {}
+    }
+
+    function resumeBgAnchor() {
+        if (!V.bgAnchor) return;
+        try { if (V.bgAnchor.ctx && V.bgAnchor.ctx.state === 'suspended' && V.bgAnchor.ctx.resume) V.bgAnchor.ctx.resume(); } catch (e) {}
+        try { var p = V.bgAnchor.audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+    }
+
+    function stopBgAnchor() {
+        if (!V.bgAnchor) return;
+        try { V.bgAnchor.osc.stop(); } catch (e) {}
+        try { V.bgAnchor.audio.pause(); } catch (e) {}
+        try { V.bgAnchor.audio.srcObject = null; } catch (e) {}
+        try { if (V.bgAnchor.audio.parentNode) V.bgAnchor.audio.parentNode.removeChild(V.bgAnchor.audio); } catch (e) {}
+        V.bgAnchor = null;
     }
 
     function onAudioProcess(ev) {
@@ -996,6 +1055,7 @@
     }
 
     function cleanupAudio() {
+        stopBgAnchor();
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         V.proc = null;
         try { if (V.src) V.src.disconnect(); } catch (e) {}
@@ -2050,53 +2110,105 @@
         renderSubs();
     }
 
+    function subNeedsExpand(text) {
+        return String(text || '').length > 110 || String(text || '').indexOf('\n') >= 0;
+    }
+
+    function syncSubRow(row, t) {
+        var can = subNeedsExpand(t.text);
+        row.classList.toggle('can-expand', can);
+        var expanded = !!(V.expandedSeqs && V.expandedSeqs[t.seq]);
+        row.classList.toggle('expanded', expanded);
+        var btn = row.querySelector('.dsc-vc-more');
+        if (btn) {
+            btn.textContent = expanded ? tr('collapse') : tr('expand');
+            btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+            btn.style.display = can ? '' : 'none';
+        }
+    }
+
+    function toggleSubRow(row) {
+        if (!row || !row.classList.contains('can-expand')) return;
+        var seq = row.getAttribute('data-seq');
+        if (!seq) return;
+        if (!V.expandedSeqs) V.expandedSeqs = {};
+        if (V.expandedSeqs[seq]) delete V.expandedSeqs[seq];
+        else V.expandedSeqs[seq] = true;
+        var t = null;
+        for (var i = 0; i < V.turns.length; i++) {
+            if (String(V.turns[i].seq) === seq) { t = V.turns[i]; break; }
+        }
+        if (t) syncSubRow(row, t);
+    }
+
+    function bindSubRow(row) {
+        row.addEventListener('click', function (e) {
+            if (e.target && e.target.closest && e.target.closest('.dsc-vc-more')) return;
+            toggleSubRow(row);
+        });
+        var btn = row.querySelector('.dsc-vc-more');
+        if (btn) btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            toggleSubRow(row);
+        });
+    }
+
+    function makeSubRow(t) {
+        var row = document.createElement('div');
+        row.className = 'dsc-vc-sub ' + (t.role === 'user' ? 'me' : 'ai') + (t.live ? ' live' : '');
+        row.setAttribute('data-seq', String(t.seq));
+        var who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
+        var txt = document.createElement('span');
+        txt.className = 'txt';
+        txt.textContent = t.text;
+        var more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'dsc-vc-more';
+        more.setAttribute('aria-expanded', 'false');
+        more.textContent = tr('expand');
+        row.appendChild(who);
+        row.appendChild(txt);
+        row.appendChild(more);
+        bindSubRow(row);
+        return row;
+    }
+
     function renderSubs() {
         var box = $('dscVcSubs');
         if (!box) return;
-        var recent = V.turns.slice(-5);
-        var rows = box.children;
-        var same = rows.length === recent.length;
-        if (same) {
-            for (var i = 0; i < recent.length; i++) {
-                if (rows[i].getAttribute('data-seq') !== String(recent[i].seq)) {
-                    same = false;
-                    break;
-                }
-            }
+        // 只保留最近 3 条，长消息默认 3 行；避免整屏被聊天记录占满。
+        var recent = V.turns.slice(-3);
+        var old = {};
+        for (var i = 0; i < box.children.length; i++) {
+            var r = box.children[i];
+            old[r.getAttribute('data-seq')] = r;
         }
-        if (same) {
-            // 流式更新时只改文字/class，不重建节点，避免每个 token 触发
-            // backdrop-filter 和入场动画，手机上会闪烁、掉帧。
-            recent.forEach(function (t, i) {
-                var row = rows[i];
-                var cls = 'dsc-vc-sub ' + (t.role === 'user' ? 'me' : 'ai') + (t.live ? ' live' : '');
-                if (row.className !== cls) row.className = cls;
-                var who = row.querySelector('.who');
-                var whoText = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
-                if (who && who.textContent !== whoText) who.textContent = whoText;
-                var txt = row.querySelector('.txt');
-                var shown = t.text.length > 180 ? t.text.slice(-180) : t.text;
-                if (txt && txt.textContent !== shown) txt.textContent = shown;
-            });
-        } else {
-            box.innerHTML = '';
-            recent.forEach(function (t) {
-                var row = document.createElement('div');
-                row.className = 'dsc-vc-sub ' + (t.role === 'user' ? 'me' : 'ai') + (t.live ? ' live' : '');
-                row.setAttribute('data-seq', String(t.seq));
-                var who = document.createElement('span');
-                who.className = 'who';
-                who.textContent = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
-                var txt = document.createElement('span');
-                txt.className = 'txt';
-                txt.textContent = t.text.length > 180 ? t.text.slice(-180) : t.text;
-                row.appendChild(who);
-                row.appendChild(txt);
-                box.appendChild(row);
-            });
+        var keep = [];
+        recent.forEach(function (t) {
+            var row = old[String(t.seq)];
+            if (!row) row = makeSubRow(t);
+            row.classList.toggle('me', t.role === 'user');
+            row.classList.toggle('ai', t.role !== 'user');
+            row.classList.toggle('live', !!t.live);
+            var who = row.querySelector('.who');
+            var whoText = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
+            if (who && who.textContent !== whoText) who.textContent = whoText;
+            var txt = row.querySelector('.txt');
+            // 不再截掉开头 180 字：那会让消息看起来从半句话开始。
+            if (txt && txt.textContent !== t.text) txt.textContent = t.text;
+            syncSubRow(row, t);
+            keep.push(row);
+        });
+        // 删除过期行；复用节点可避免流式更新时按钮/展开状态被反复销毁。
+        for (var j = box.children.length - 1; j >= 0; j--) {
+            var child = box.children[j];
+            if (keep.indexOf(child) < 0) box.removeChild(child);
         }
+        keep.forEach(function (row) { box.appendChild(row); });
         var hasLive = false;
-        for (var j = 0; j < recent.length; j++) if (recent[j].live) { hasLive = true; break; }
+        for (var k = 0; k < recent.length; k++) if (recent[k].live) { hasLive = true; break; }
         box.classList.toggle('has-live', hasLive);
         box.scrollTop = box.scrollHeight;
     }

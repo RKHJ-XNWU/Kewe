@@ -46,6 +46,14 @@
         } catch (e) { return s; }
     }
 
+    function langLabel(code) {
+        code = String(code || '');
+        for (var i = 0; i < (V.langs || []).length; i++) {
+            if (V.langs[i].code === code) return V.langs[i].label || code;
+        }
+        return code;
+    }
+
     function esc(s) {
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -154,10 +162,16 @@
             src.buffer = buf;
             src.connect(V.playCtx.destination);
             var now = V.playCtx.currentTime;
-            if (V.nextTime < now + 0.04) V.nextTime = now + 0.04;
-            src.start(V.nextTime);
+            // 实时同传不能无限排队：若播放队列已落后/积压超过 0.35s，
+            // 直接把时间轴拉回当前，宁可丢掉一点旧音频，也不让延迟越滚越大。
+            if (V.nextTime > now + 0.35) V.nextTime = now + 0.03;
+            if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
+            try { src.start(V.nextTime); } catch (e) { return; }
             V.nextTime += buf.duration;
             V.sources.push(src);
+            while (V.sources.length > 24) {
+                try { V.sources.shift().stop(); } catch (e) {}
+            }
             src.onended = function () {
                 var k = V.sources.indexOf(src);
                 if (k >= 0) V.sources.splice(k, 1);
@@ -205,6 +219,8 @@
             var sel = $(id);
             if (!sel) return;
             var old = sel.value;
+            var saved = '';
+            try { saved = localStorage.getItem(idx === 0 ? 'dsc_ast_src' : 'dsc_ast_tgt') || ''; } catch (e) {}
             // 官方约束：粤语/上海话仅支持作为源语种，不能作为目标语种。
             var opts = (idx === 1 && mode === 's2t')
                 ? list.filter(function (x) { return x.code !== 'yue-CN' && x.code !== 'sh-CN'; })
@@ -216,12 +232,19 @@
                 o.textContent = x.label + ' (' + x.code + ')';
                 sel.appendChild(o);
             });
-            if (old && opts.some(function (x) { return x.code === old; })) {
-                sel.value = old;
+            // 优先保留当前选择，其次恢复上次保存的选择；两者都不合法才回退。
+            var prefer = old || saved;
+            if (prefer && opts.some(function (x) { return x.code === prefer; })) {
+                sel.value = prefer;
+            } else if (saved && opts.some(function (x) { return x.code === saved; })) {
+                sel.value = saved;
             } else {
                 sel.value = idx === 0 ? (opts.some(function (x) { return x.code === 'zh'; }) ? 'zh' : (opts[0] || {}).code || 'zh')
                     : (opts.some(function (x) { return x.code === 'en'; }) ? 'en' : (opts[0] || {}).code || 'en');
             }
+            sel.onchange = function () {
+                try { localStorage.setItem(idx === 0 ? 'dsc_ast_src' : 'dsc_ast_tgt', sel.value); } catch (e) {}
+            };
         });
     }
 
@@ -301,6 +324,10 @@
         var mode = ($('dscAstMode') || {}).value || 's2s';
         var source = ($('dscAstSrc') || {}).value || 'zh';
         var target = ($('dscAstTgt') || {}).value || 'en';
+        try {
+            localStorage.setItem('dsc_ast_src', source);
+            localStorage.setItem('dsc_ast_tgt', target);
+        } catch (e) {}
         if (source !== 'zh' && source !== 'en' && target !== 'zh' && target !== 'en') {
             setStatus(T('官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种'), 'err');
             return;
@@ -337,7 +364,7 @@
             V.ac = new AC();
             V.inRate = V.ac.sampleRate || 48000;
             V.src = V.ac.createMediaStreamSource(V.stream);
-            V.proc = V.ac.createScriptProcessor(2048, 1, 1);
+            V.proc = V.ac.createScriptProcessor(1024, 1, 1);
             V.proc.onaudioprocess = onAudio;
             V.src.connect(V.proc);
             V.proc.connect(V.ac.destination);
@@ -368,7 +395,7 @@
             try { m = JSON.parse(ev.data); } catch (e) { return; }
             if (m.type === 'ready') {
                 V.ready = true;
-                setStatus(T('同传中 · {0} → {1}', source, target), 'ok');
+                setStatus(T('同传中 · {0} → {1}', langLabel(source), langLabel(target)), 'ok');
             } else if (m.type === 'subtitle') {
                 if (m.event === 650 || m.event === 653) {
                     beginLine(m.kind);
@@ -379,7 +406,9 @@
             } else if (m.type === 'audio') {
                 playPcm(m.audio, m.rate || 24000, m.bits || 32);
             } else if (m.type === 'error') {
-                setStatus(T('同传错误：{0}', m.message || ''), 'err');
+                var emsg = String(m.message || '').trim();
+                // 兼容旧后端：官方成功码会带 message=OK，绝不能显示成错误。
+                if (emsg && emsg !== 'OK') setStatus(T('同传错误：{0}', emsg), 'err');
             } else if (m.type === 'finished') {
                 setStatus(T('同传已结束'), '');
                 cleanup();

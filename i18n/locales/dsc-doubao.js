@@ -353,3 +353,11 @@ I18N.add('en', `官方约束：S2T/S2S 的源或目标必须包含中文/英语�
 I18N.add('ko', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|공식 제약: S2T/S2S의 원본 또는 대상에 중국어/영어가 포함되어야 합니다. 언어를 변경하세요.`);
 I18N.add('ru', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|Официальное ограничение: источник или цель S2T/S2S должны включать китайский/английский. Смените язык.`);
 I18N.add('fr', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|Contrainte officielle : la source ou la cible S2T/S2S doit inclure le chinois/l’anglais. Changez de langue.`);
+
+// ---- 搜索图片代理失败时的文字降级（六语） ----
+I18N.add('zh', `查看原图|查看原图`);
+I18N.add('en', `查看原图|View original`);
+I18N.add('ja', `查看原图|元画像を開く`);
+I18N.add('ko', `查看原图|원본 보기`);
+I18N.add('ru', `查看原图|Открыть оригинал`);
+I18N.add('fr', `查看原图|Voir l’original`);

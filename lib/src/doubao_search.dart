@@ -36,6 +36,7 @@ class DbSearchSnippet {
   final String text;
   final String imageUrl;
   final String alt;
+  final String thumbnailUrl;
   final int width;
   final int height;
   const DbSearchSnippet({
@@ -43,6 +44,7 @@ class DbSearchSnippet {
     this.text = '',
     this.imageUrl = '',
     this.alt = '',
+    this.thumbnailUrl = '',
     this.width = 0,
     this.height = 0,
   });
@@ -73,9 +75,15 @@ class DbSearchDoc {
   List<String> get images {
     final out = <String>[];
     for (final s in snippets) {
-      if (s.type == 'image' && s.imageUrl.trim().isNotEmpty) {
-        out.add(s.imageUrl.trim());
+      if (s.type != 'image') continue;
+      final raw = s.imageUrl.trim().isNotEmpty
+          ? s.imageUrl.trim()
+          : s.thumbnailUrl.trim();
+      if (raw.isEmpty ||
+          !(raw.startsWith('http://') || raw.startsWith('https://'))) {
+        continue;
       }
+      out.add(dbSearchImageProxyPath(raw));
     }
     return out;
   }
@@ -133,6 +141,175 @@ Map<String, dynamic> _asMap(Object? v) => v is Map
 List<dynamic> _asList(Object? v) => v is List ? v : const <dynamic>[];
 String _s(Object? v) => v == null ? '' : '$v';
 int _i(Object? v) => int.tryParse('${v ?? ''}') ?? 0;
+
+/// 把外部图片地址转成本机同源代理，避免浏览器直连被防盗链拦成破图。
+String dbSearchImageProxyPath(String raw) {
+  final u = raw.trim();
+  if (u.isEmpty) return '';
+  if (u.startsWith('/api/doubao/search/image')) return u;
+  return '/api/doubao/search/image?u=${Uri.encodeComponent(u)}';
+}
+
+bool _isPrivateImageHost(String host) {
+  final h = host.toLowerCase();
+  if (h == 'localhost' || h.endsWith('.local') || h == '0.0.0.0') return true;
+  final ip = InternetAddress.tryParse(h);
+  if (ip == null) return false;
+  if (ip.isLoopback || ip.isLinkLocal) return true;
+  final raw = ip.address;
+  if (ip.type == InternetAddressType.IPv6) {
+    return raw.startsWith('fc') ||
+        raw.startsWith('fd') ||
+        raw.startsWith('fe80');
+  }
+  final p = raw.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  if (p.length != 4) return false;
+  if (p[0] == 10) return true;
+  if (p[0] == 127) return true;
+  if (p[0] == 169 && p[1] == 254) return true;
+  if (p[0] == 192 && p[1] == 168) return true;
+  if (p[0] == 172 && p[1] >= 16 && p[1] <= 31) return true;
+  return false;
+}
+
+class _ImageCacheEntry {
+  final Uint8List bytes;
+  final String mime;
+  final DateTime at;
+  const _ImageCacheEntry(this.bytes, this.mime, this.at);
+}
+
+final Map<String, _ImageCacheEntry> _imageCache = <String, _ImageCacheEntry>{};
+const int _imageCacheMaxEntries = 64;
+const int _imageCacheMaxBytes = 48 * 1024 * 1024;
+
+String _imageMimeOf(Uint8List b, String headerMime) {
+  if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+  if (b.length >= 8 &&
+      b[0] == 0x89 &&
+      b[1] == 0x50 &&
+      b[2] == 0x4E &&
+      b[3] == 0x47) {
+    return 'image/png';
+  }
+  if (b.length >= 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+    return 'image/gif';
+  }
+  if (b.length >= 12 &&
+      b[0] == 0x52 &&
+      b[1] == 0x49 &&
+      b[2] == 0x46 &&
+      b[3] == 0x46 &&
+      b[8] == 0x57 &&
+      b[9] == 0x45 &&
+      b[10] == 0x42 &&
+      b[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (b.length >= 12 &&
+      b[4] == 0x66 &&
+      b[5] == 0x74 &&
+      b[6] == 0x79 &&
+      b[7] == 0x70) {
+    return 'image/avif';
+  }
+  if (headerMime.startsWith('image/')) return headerMime;
+  return '';
+}
+
+/// 拉取并校验外部图片。只接受真正的图片字节，HTML/JSON/防盗链页面一律拒绝。
+Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
+  Uri uri;
+  try {
+    uri = Uri.parse(rawUrl);
+  } catch (_) {
+    return (null, '', '图片地址无效');
+  }
+  if (!(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) {
+    return (null, '', '图片地址必须是 HTTP/HTTPS');
+  }
+  if (_isPrivateImageHost(uri.host)) return (null, '', '不允许访问内网图片地址');
+  final cached = _imageCache[rawUrl];
+  if (cached != null) {
+    final fresh =
+        DateTime.now().difference(cached.at) < const Duration(hours: 6);
+    if (fresh) return (cached.bytes, cached.mime, '');
+  }
+
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8)
+    ..idleTimeout = const Duration(seconds: 10)
+    ..userAgent = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+  // 图片 CDN 绝大多数可直连；系统代理配置损坏时（Termux 常见），
+  // 绝不能因为一个坏的 PROXY 环境变量把图片全部判死。
+  client.findProxy = (Uri uri) => 'DIRECT';
+  try {
+    final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+    req.headers.set('Accept',
+        'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8');
+    req.headers.set('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
+    req.headers.set('Referer', '${uri.scheme}://${uri.host}/');
+    final res = await req.close().timeout(const Duration(seconds: 15));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      return (null, '', '图片源返回 HTTP ${res.statusCode}');
+    }
+    final headerMime =
+        (res.headers.contentType?.mimeType ?? '').toLowerCase().trim();
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in res.timeout(const Duration(seconds: 15))) {
+      builder.add(chunk);
+      if (builder.length > 12 * 1024 * 1024) {
+        return (null, '', '图片超过 12MB');
+      }
+    }
+    final bytes = builder.takeBytes();
+    if (bytes.length < 16) return (null, '', '图片内容为空');
+    final mime = _imageMimeOf(bytes, headerMime);
+    if (mime.isEmpty) return (null, '', '返回内容不是可识别图片');
+    if (_imageCache.length >= _imageCacheMaxEntries ||
+        _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
+                bytes.length >
+            _imageCacheMaxBytes) {
+      _imageCache.clear();
+    }
+    _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
+    return (bytes, mime, '');
+  } catch (e) {
+    return (null, '', '拉取图片失败：$e');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// GET /api/doubao/search/image?u=...
+/// 把搜索结果图片转成本机可显示的字节，解决防盗链/跨域/Content-Type 错误。
+Future<void> handleDbSearchImage(HttpRequest req) async {
+  if (req.method != 'GET') {
+    await dsJSONErr(req.response, 405, 'Method not allowed');
+    return;
+  }
+  final raw = qp(req, 'u').trim();
+  if (raw.isEmpty) {
+    await dsJSONErr(req.response, 400, '缺少图片地址');
+    return;
+  }
+  final (bytes, mime, err) = await _fetchSearchImage(raw);
+  if (bytes == null) {
+    await dsJSONErr(req.response, 404, err.isEmpty ? '图片不可查看' : err);
+    return;
+  }
+  try {
+    req.response.statusCode = 200;
+    req.response.headers.contentType = ContentType.parse(mime);
+    req.response.headers.set('Cache-Control', 'public, max-age=86400');
+    req.response.headers.set('X-Content-Type-Options', 'nosniff');
+    req.response.add(bytes);
+    await req.response.close();
+  } catch (_) {}
+}
 
 Future<(int, String)> _postJson(
     String url, Map<String, String> headers, Map<String, dynamic> body) async {
@@ -193,10 +370,7 @@ Future<DbSearchResult> dbGlobalSearch({
   }
   if (type == 'visual' && imageBytes == null && imageUrl.trim().isEmpty) {
     return DbSearchResult(
-        ok: false,
-        searchType: type,
-        query: q,
-        error: '以图搜图需要图片（Base64 或 URL）');
+        ok: false, searchType: type, query: q, error: '以图搜图需要图片（Base64 或 URL）');
   }
   if (!const <String>['web', 'image', 'visual'].contains(type)) {
     return DbSearchResult(
@@ -221,6 +395,13 @@ Future<DbSearchResult> dbGlobalSearch({
     body['MaxImageCountPerDoc'] = 3;
   } else if (type == 'image') {
     body['MaxImageCountPerDoc'] = 5;
+    // 过滤掉 1x1 统计图、超小图标和极端长宽比，避免“点开只有一个图标”。
+    body['ImageFilter'] = <String, dynamic>{
+      'ShortEdgePixelMin': 256,
+      'ShortEdgePixelMax': 4096,
+      'AspectRatioMin': 0.35,
+      'AspectRatioMax': 2.8,
+    };
   } else {
     final img = <String, dynamic>{};
     if (imageUrl.trim().isNotEmpty) {
@@ -249,7 +430,8 @@ Future<DbSearchResult> dbGlobalSearch({
         searchType: type,
         query: q,
         httpStatus: code,
-        error: '豆包搜索返回非 JSON（HTTP $code）：${text.length > 500 ? text.substring(0, 500) : text}',
+        error:
+            '豆包搜索返回非 JSON（HTTP $code）：${text.length > 500 ? text.substring(0, 500) : text}',
       );
     }
     final meta = _asMap(root['ResponseMetadata']);
@@ -304,11 +486,17 @@ Future<DbSearchResult> dbGlobalSearch({
       for (final sr in _asList(d['Snippet'])) {
         final sm = _asMap(sr);
         final im = _asMap(sm['Image']);
+        final thumbs = _asMap(im['ThumbnailUrl']);
         snippets.add(DbSearchSnippet(
           type: _s(sm['Type']).isEmpty ? 'text' : _s(sm['Type']),
           text: _s(sm['Text']),
           imageUrl: _s(im['ImageUrl']),
           alt: _s(im['Alt']),
+          thumbnailUrl: _s(thumbs['Large']).isNotEmpty
+              ? _s(thumbs['Large'])
+              : (_s(thumbs['Medium']).isNotEmpty
+                  ? _s(thumbs['Medium'])
+                  : _s(thumbs['Small'])),
           width: _i(im['Width']),
           height: _i(im['Height']),
         ));
@@ -317,11 +505,15 @@ Future<DbSearchResult> dbGlobalSearch({
         rank: _i(d['Rank']),
         title: _s(d['Title']),
         url: _s(d['Url']),
-        host: _s(hostInfo['Host']).isEmpty ? _s(hostInfo['SiteName']) : _s(hostInfo['Host']),
+        host: _s(hostInfo['Hostname']).isNotEmpty
+            ? _s(hostInfo['Hostname'])
+            : (_s(hostInfo['Host']).isEmpty
+                ? _s(hostInfo['SiteName'])
+                : _s(hostInfo['Host'])),
         snippets: snippets,
       ));
     }
-    return DbSearchResult(
+    final out = DbSearchResult(
       ok: true,
       searchType: type,
       query: q,
@@ -330,6 +522,12 @@ Future<DbSearchResult> dbGlobalSearch({
       docs: docs,
       httpStatus: code,
     );
+    // 图片/视觉搜索先预取一遍：只把真正能解码成图片的 URL 交给模型和前端。
+    // 这样模型不会拿到防盗链/404 地址，前端也就不会出现破图小图标。
+    if (type == 'image' || type == 'visual') {
+      return await _filterUnviewableImages(out);
+    }
+    return out;
   } catch (e) {
     return DbSearchResult(
       ok: false,
@@ -338,6 +536,65 @@ Future<DbSearchResult> dbGlobalSearch({
       error: '$e',
     );
   }
+}
+
+Future<DbSearchResult> _filterUnviewableImages(DbSearchResult r) async {
+  final raws = <String>{};
+  for (final d in r.docs) {
+    for (final s in d.snippets) {
+      if (s.type != 'image') continue;
+      final u = s.imageUrl.trim().isNotEmpty
+          ? s.imageUrl.trim()
+          : s.thumbnailUrl.trim();
+      if (u.startsWith('http://') || u.startsWith('https://')) raws.add(u);
+    }
+  }
+  if (raws.isEmpty) return r;
+  final ok = <String, bool>{};
+  await Future.wait(raws.map((u) async {
+    try {
+      final (bytes, _, _) = await _fetchSearchImage(u);
+      ok[u] = bytes != null;
+    } catch (_) {
+      ok[u] = false;
+    }
+  }));
+  final docs = <DbSearchDoc>[];
+  for (final d in r.docs) {
+    final snippets = <DbSearchSnippet>[];
+    for (final s in d.snippets) {
+      if (s.type == 'image') {
+        final u = s.imageUrl.trim().isNotEmpty
+            ? s.imageUrl.trim()
+            : s.thumbnailUrl.trim();
+        if (!(ok[u] ?? false)) continue;
+      }
+      snippets.add(s);
+    }
+    // 图片搜索/以图搜图的结果如果一张可看图都没有，就不再交给模型，
+    // 避免它引用一个打不开的地址。
+    if ((r.searchType == 'image' || r.searchType == 'visual') &&
+        !snippets.any((s) => s.type == 'image')) {
+      continue;
+    }
+    docs.add(DbSearchDoc(
+      rank: d.rank,
+      title: d.title,
+      url: d.url,
+      host: d.host,
+      snippets: snippets,
+    ));
+  }
+  return DbSearchResult(
+    ok: r.ok,
+    searchType: r.searchType,
+    query: r.query,
+    requestId: r.requestId,
+    total: r.total,
+    docs: docs,
+    error: r.error,
+    httpStatus: r.httpStatus,
+  );
 }
 
 String _searchTypeLabel(String type) {
@@ -446,8 +703,8 @@ Future<void> handleDbSearch(HttpRequest req) async {
     maxSnippetLength: int.tryParse('${body['maxSnippetLength'] ?? ''}') ?? 800,
   );
   if (!r.ok) {
-    await dsJSONErr(req.response, r.httpStatus == 0 ? 502 : r.httpStatus,
-        r.error);
+    await dsJSONErr(
+        req.response, r.httpStatus == 0 ? 502 : r.httpStatus, r.error);
     return;
   }
   await dsJSONOk(req.response, 200, <String, dynamic>{

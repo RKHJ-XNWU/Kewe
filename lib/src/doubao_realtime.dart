@@ -29,6 +29,7 @@ import 'globals.dart';
 import 'httpsrv.dart';
 import 'realtime_screen.dart';
 import 'sha256.dart';
+import 'termux_keepalive.dart';
 import 'tools.dart';
 
 // ------------------------------------------------------------
@@ -245,7 +246,8 @@ String dbPrepareUpstream(
   String voice = '',
   String instructions = '',
   bool skipVoice = false,
-}) {  Object? decoded;
+}) {
+  Object? decoded;
   try {
     decoded = jsonDecode(raw);
   } catch (_) {
@@ -451,8 +453,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
   final cfg = getDbConfig();
   final auth = dbDuplexAuthHeaders(cfg);
   if (auth.isEmpty) {
-    await errJson(req.response, 400,
-        '端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。');
+    await errJson(req.response, 400, '端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。');
     return;
   }
 
@@ -491,7 +492,9 @@ Future<void> handleDbRealtime(HttpRequest req) async {
     return;
   }
 
-  logp('🔊 Seeduplex 连接已开始（lang=$lang, voice=${voice.isEmpty ? '(默认)' : voice}）');
+  logp(
+      '🔊 Seeduplex 连接已开始（lang=$lang, voice=${voice.isEmpty ? '(默认)' : voice}）');
+  unawaited(retainTermuxCallKeepAlive());
 
   var closed = false;
   var framesUp = 0;
@@ -500,6 +503,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
   Future<void> shutdown(String reason) async {
     if (closed) return;
     closed = true;
+    unawaited(releaseTermuxCallKeepAlive());
     logp('🔊 Seeduplex 结束（$reason・上行 $framesUp 帧 / 下行 $framesDown 帧）');
     try {
       await remote.close();
@@ -577,8 +581,8 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   final cfg = getDbConfig();
   final auth = dbDuplexAuthHeaders(cfg);
   if (auth.isEmpty) {
-    await errJson(req.response, 400,
-        '端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。');
+    await errJson(
+        req.response, 400, '端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。');
     return;
   }
   auth['X-Api-Connect-Id'] = randomHex(16);
@@ -617,6 +621,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   }
 
   logp('🎥 RealtimeVideo 连接已开始（lang=$lang, voice=$voice）');
+  unawaited(retainTermuxCallKeepAlive());
 
   var closed = false;
   var framesUp = 0;
@@ -762,6 +767,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   Future<void> shutdown(String reason) async {
     if (closed) return;
     closed = true;
+    unawaited(releaseTermuxCallKeepAlive());
     sessionReady = false;
     stopScreenShare();
     releaseScreenSlot();
@@ -858,8 +864,8 @@ String _videoRecordDir() => '$DATA_DIR/jilmtshx';
 
 /// 转写文本归一化时需要忽略的字符（空格/标点）。
 /// 只用于判断「同一句是否被重复拼接」，不会改写原始标点。
-final RegExp _transcriptNoiseRe = RegExp(
-    r'''[\s，,。.？?！!、；;：:…·\-—~～'"“”‘’（）()\[\]【】]''');
+final RegExp _transcriptNoiseRe =
+    RegExp(r'''[\s，,。.？?！!、；;：:…·\-—~～'"“”‘’（）()\[\]【】]''');
 
 /// 把「同一句被反复拼接」的用户转写收回成最后一遍完整句。
 ///
@@ -868,10 +874,8 @@ final RegExp _transcriptNoiseRe = RegExp(
 /// 找「最长且至少出现两次的后缀」，只保留最后一遍；正常句子不满足条件时
 /// 原样返回。
 String _collapseRepeatedTranscript(String input) {
-  final s = input
-      .replaceAll('\r', '')
-      .replaceAll(RegExp(r'[ \t]+'), ' ')
-      .trim();
+  final s =
+      input.replaceAll('\r', '').replaceAll(RegExp(r'[ \t]+'), ' ').trim();
   if (s.length < 32) return s;
 
   final key = StringBuffer();
@@ -1020,21 +1024,16 @@ List<Map<String, dynamic>> _listVideoRecords() {
   final out = <Map<String, dynamic>>[];
   if (!dir.existsSync()) return out;
   try {
-    final files = dir
-        .listSync()
-        .whereType<File>()
-        .where((f) {
-          final n = f.uri.pathSegments.isEmpty
-              ? f.path
-              : f.uri.pathSegments.last.toLowerCase();
-          return n.startsWith('video_') && n.endsWith('.sts');
-        })
-        .toList()
+    final files = dir.listSync().whereType<File>().where((f) {
+      final n = f.uri.pathSegments.isEmpty
+          ? f.path
+          : f.uri.pathSegments.last.toLowerCase();
+      return n.startsWith('video_') && n.endsWith('.sts');
+    }).toList()
       ..sort((a, b) => b.path.compareTo(a.path));
     for (final f in files) {
-      final name = f.uri.pathSegments.isEmpty
-          ? f.path
-          : f.uri.pathSegments.last;
+      final name =
+          f.uri.pathSegments.isEmpty ? f.path : f.uri.pathSegments.last;
       final rec = _parseVideoRecord(name, f);
       if (rec != null) out.add(rec);
     }
@@ -1110,9 +1109,7 @@ Future<void> handleDbVideoRecordClear(HttpRequest req) async {
   if (dir.existsSync()) {
     try {
       for (final f in dir.listSync().whereType<File>()) {
-        final n = f.uri.pathSegments.isEmpty
-            ? f.path
-            : f.uri.pathSegments.last;
+        final n = f.uri.pathSegments.isEmpty ? f.path : f.uri.pathSegments.last;
         if (!n.startsWith('video_') || !n.toLowerCase().endsWith('.sts')) {
           continue;
         }
@@ -1160,9 +1157,7 @@ Future<void> handleDbRealtimeVideoStatus(HttpRequest req) async {
         'videoYuanPerMinute': dbVideoYuanPerMinute,
         'screenYuanPerMinute': dbScreenYuanPerMinute,
       },
-      'reason': hasKey
-          ? ''
-          : '实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）',
+      'reason': hasKey ? '' : '实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）',
     },
   });
 }
@@ -1224,14 +1219,14 @@ Map<String, String> dbRtcSignHeaders({
     'Host': dbRtcHost,
     'X-Date': xDate,
     'X-Content-Sha256': bodyHash,
-    'Authorization':
-        'HMAC-SHA256 Credential=$accessKey/$credentialScope, '
-            'SignedHeaders=$signedHeaders, Signature=$signature',
+    'Authorization': 'HMAC-SHA256 Credential=$accessKey/$credentialScope, '
+        'SignedHeaders=$signedHeaders, Signature=$signature',
   };
 }
 
 /// 调用 RTC OpenAPI
-Future<Map<String, dynamic>> dbRtcCall(String action, Map<String, dynamic> payload) async {
+Future<Map<String, dynamic>> dbRtcCall(
+    String action, Map<String, dynamic> payload) async {
   final cfg = getDbConfig();
   final ak = cfg.rtcAccessKey.trim();
   final sk = cfg.rtcSecretKey.trim();
@@ -1252,7 +1247,8 @@ Future<Map<String, dynamic>> dbRtcCall(String action, Map<String, dynamic> paylo
     body: body,
   );
   try {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
     final r = await client.postUrl(uri);
     headers.forEach(r.headers.set);
     r.add(utf8.encode(body));
@@ -1307,11 +1303,10 @@ Map<String, dynamic> dbRtcTaskPayload(Map<String, dynamic> body) {
   // ★ 只消耗豆包语音通话额度：RTC 也强制纯端到端（S2S），禁止混合编成。
   //   混合编成会外挂方舟 LLM（走 cfg.apiKey + cfg.chatModel，消耗 ark 文本额度），
   //   违反「语音通话只能消耗端到端额度」的硬约束，故忽略 body.mixedMode。
-  final voice = trimOr(mStr(body, 'voice'),
-      trimOr(cfg.duplexVoice, cfg.voice));
+  final voice = trimOr(mStr(body, 'voice'), trimOr(cfg.duplexVoice, cfg.voice));
   final lang = trimOr(mStr(body, 'lang'), 'zh');
-  final instructions = trimOr(
-      mStr(body, 'instructions'), trimOr(cfg.duplexInstructions, dbDuplexSystemPrompt(lang)));
+  final instructions = trimOr(mStr(body, 'instructions'),
+      trimOr(cfg.duplexInstructions, dbDuplexSystemPrompt(lang)));
 
   final s2s = <String, dynamic>{
     'Provider': 'volcano_duplex',
@@ -1403,9 +1398,8 @@ List<Map<String, dynamic>> _listVoiceRecords() {
       ..sort((a, b) => b.path.compareTo(a.path)); // 新在前
     for (final f in files) {
       try {
-        final name = f.uri.pathSegments.isNotEmpty
-            ? f.uri.pathSegments.last
-            : f.path;
+        final name =
+            f.uri.pathSegments.isNotEmpty ? f.uri.pathSegments.last : f.path;
         final lines = <String>[];
         var preview = '';
         for (final raw in f.readAsStringSync().split('\n')) {
@@ -1489,7 +1483,8 @@ Future<void> handleDbVoiceDelete(HttpRequest req) async {
   }
   for (final name in uniq) {
     // 防路径穿越：只允许纯文件名
-    if (name.contains('/') || name.contains('\\') || name.contains('..')) continue;
+    if (name.contains('/') || name.contains('\\') || name.contains('..'))
+      continue;
     if (!name.toLowerCase().endsWith('.sts')) continue;
     final f = File('$dir/$name');
     try {
@@ -1589,7 +1584,8 @@ Future<void> handleDbRtcStart(HttpRequest req) async {
     return;
   }
   final r = await dbRtcCall('StartVoiceChat', payload);
-  await jsonResponse(req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
+  await jsonResponse(
+      req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
     'success': r['ok'] == true,
     'taskId': payload['TaskId'],
     'requestId': r['requestId'] ?? '',
@@ -1614,7 +1610,8 @@ Future<void> handleDbRtcStop(HttpRequest req) async {
     'RoomId': roomId,
     'TaskId': taskId,
   });
-  await jsonResponse(req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
+  await jsonResponse(
+      req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
     'success': r['ok'] == true,
     'requestId': r['requestId'] ?? '',
     'error': r['error'] ?? '',

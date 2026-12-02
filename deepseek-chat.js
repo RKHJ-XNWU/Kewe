@@ -2483,6 +2483,39 @@
         return null;
     }
 
+    // 搜索结果里的外链图片统一走本机代理：很多 CDN 有防盗链，
+    // 浏览器直接加载会显示破图；代理失败时退化成“查看原图”链接。
+    function dscImageProxyUrl(u) {
+        u = String(u || '').trim();
+        if (!u) return u;
+        if (u.indexOf('/api/doubao/search/image') === 0) return u;
+        if (!/^https?:\/\//i.test(u)) return u;
+        try {
+            if (new URL(u, location.href).origin === location.origin) return u;
+        } catch (e) {}
+        return '/api/doubao/search/image?u=' + encodeURIComponent(u);
+    }
+    window.dscImgFallback = function (img) {
+        try {
+            var src = img.getAttribute('data-orig') || img.src || '';
+            img.style.display = 'none';
+            var a = document.createElement('a');
+            a.href = src;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            var label = '查看原图';
+            try {
+                if (window.I18N && typeof window.I18N.t === 'function') {
+                    label = window.I18N.t('查看原图');
+                }
+            } catch (e) {}
+            a.textContent = label;
+            a.title = src;
+            a.style.cssText = 'display:inline-block;padding:2px 7px;border:1px solid rgba(255,255,255,.18);border-radius:8px;color:#a5b4fc;text-decoration:none;font-size:12px';
+            if (img.parentNode) img.parentNode.insertBefore(a, img.nextSibling);
+        } catch (e) {}
+    };
+
     function mdInline(s) {
         s = String(s == null ? '' : s);
         var out = '';
@@ -2538,9 +2571,10 @@
             if (ch === '!' && s.charAt(i + 1) === '[') {
                 var img = mdParseLinkAt(s, i + 1);
                 if (img) {
-                    out += '<img src="' + escapeHtml(img.url) + '" alt="' + escapeHtml(img.text) + '"' +
+                    var proxied = dscImageProxyUrl(img.url);
+                    out += '<img src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(img.url) + '" alt="' + escapeHtml(img.text) + '"' +
                         (img.title ? ' title="' + escapeHtml(img.title) + '"' : '') +
-                        ' style="max-width:100%;border-radius:8px" loading="lazy">';
+                        ' style="max-width:100%;border-radius:8px" loading="lazy" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">';
                     i = img.end;
                     continue;
                 }

@@ -12,6 +12,10 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **后台通话保活**：语音/音视频通话切出浏览器、回到桌面或切到其他 App 时，不停止麦克风、WebSocket 或 AudioContext；新增静音振荡器保持 AudioContext running、`visibilitychange/pageshow` 自动恢复、上游 WebSocket 20 秒心跳。手机屏幕共享仍由服务端 ADB 注入，后台不收预览帧。
 - **气泡区分**：音视频通话用户气泡改为靛蓝底、左侧 3px 强调条、左下 5px 小圆角、右移 12px；与 AI 气泡有约 20% 的明显视觉差异，避免把 admin 的话认成豆包。
 - **设置保存无弹窗**：中转站停用提示不再弹模态框/`alert`，设置保存时只保留轻量 toast 或静默，不再被“中转站泄露文字”弹窗打断。
+- **通话字幕不再遮挡画面**：字幕只保留最近 3 条，每条默认 3 行；长消息不再从第 180 字开始截断，点“展开/收起”查看全文。面板最高 26vh，固定在控制条上方，不再铺满视频。
+- **以图搜图图片可查看**：按官方字段补 `HostInfo.Hostname`、`Snippet.Image.ThumbnailUrl`，image 模式加 `ImageFilter` 过滤 1x1 图标/极端长宽比；新增同源代理 `/api/doubao/search/image?u=...`；图片/视觉搜索会先预取校验，打不开的 URL 直接剔除，只把可解码的真实图片交给模型。前端 Markdown 外链图片自动走代理，失败退化为“查看原图”文字，而不是破图小图标。
+- **同声传译延迟与错误修复**：官方成功码 `20000000`（message=OK）不再被当成错误弹出“同传错误：OK”；目标语种写入 localStorage，模式切换不再把日语重置成英语；首包立即发送，后续按 80ms 合包，采集缓冲从 2048 降到 1024，播放队列超过 0.35s 自动回拉，避免延迟越滚越大。
+- **后台通话保活**：通话/同传期间由 Termux 持有 wake lock + ongoing 通知；前端新增隐藏 `<audio>` 音频锚点，避免 Android Chrome 把后台标签页判定为安静页冻结。屏幕共享仍由 Dart 服务端 ADB 采集，不依赖前端悬浮窗。
 - **ffmpeg 修复**：`ffmpeg` 解析从“只看环境变量/PATH”改为逐级探测 Termux 绝对路径 `/data/data/com.termux/files/usr/bin/ffmpeg`、常见系统路径与 PATH；错误信息会列出所有探测路径，不再把“已安装但 PATH 不含 `$PREFIX/bin`”误报成缺少 ffmpeg。
 - **递归镜像修复**：手机 ADB 屏幕共享期间不再把服务端预览帧画到页面（ADB 会抓到页面自身，预览会形成无限套娃）；改为静态“预览已隐藏”提示。
 - **上下文回退修复**：此前“加载更早消息时回退到最晚消息”的问题已完美修复；现在加载更早历史只扩展上下文，不会把视图或请求上下文跳回最新消息。
@@ -86,7 +90,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，手写最小 Protobuf wire-format（不引入第三方 Pub 依赖），完整覆盖 `TranslateRequest/TranslateResponse` 用到的字段。
 - **鉴权**：`X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。
 - **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`。
-- **音频**：上行 16kHz/16bit/单声道，20ms 一包；S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放。
+- **音频**：上行 16kHz/16bit/单声道；首包立即发送，后续 80ms 合包，前端采集缓冲 1024。S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放，队列超过 0.35s 自动回拉。
 - **语种**：S2T 20 外语 + 2 方言（粤语、上海话）；S2S 8 种（中/英/日/法/德/西/葡/印尼）。S2S 官方要求源或目标至少一个是中文/英语，前端与后端都会校验。
 - **入口**：豆包工具栏 →「豆包同声传译」。六语界面、字幕双栏、开始/结束、后台恢复。
 - **官方文档**：[同声传译 2.0 API 接入文档](https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation2-0-api-access-documentation?lang=zh)。
@@ -94,9 +98,9 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 ## 通话语言与后台运行
 
 - 语音通话（Seeduplex）与音视频通话（Seed-Realtime）共用 37 种语言目录；视频通话开始页可直接选语言，语音通话在设置中选择；`auto` 为跟随用户。
-- 通话中切到其他 App / 桌面不会主动停止麦克风、WebSocket 或 AudioContext；`visibilitychange` 与 `pageshow` 只做恢复，不销毁会话。
+- 通话中切到其他 App / 桌面不会主动停止麦克风、WebSocket 或 AudioContext；`visibilitychange` 与 `pageshow` 只做恢复，不销毁会话。Termux 侧持有 `termux-wake-lock` 并发 ongoing 通知；前端用隐藏 `<audio>` 播放近乎无声的 MediaStream，降低 Chrome 后台冻结概率。
 - 静音振荡器让 AudioContext 在没有下行音频时也保持 running；Dart 代理与上游 WebSocket 设置 20 秒 ping，降低后台空闲断连概率。
-- 受 Android 浏览器后台冻结策略影响，极端省电模式/厂商杀后台仍可能由系统终止页面；这是浏览器进程限制，不是应用主动挂断。
+- 屏幕共享由服务端 ADB 采集并注入上游，浏览器切走、不开悬浮窗也会继续采集；受 Android 浏览器后台冻结/厂商杀后台影响，极端情况下 Chrome 进程仍可能被系统终止，这是系统限制，不是应用主动挂断。
 
 ## 技术栈
 

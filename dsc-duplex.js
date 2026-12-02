@@ -41,6 +41,7 @@
         gotAudio: false,
         stream: null,
         ctx: null,
+        bgAnchor: null,
         src: null,
         proc: null,
         inRate: 48000,
@@ -494,6 +495,7 @@
             keepAlive(D.ctx);
             keepAlive(D.playCtx);
             resumeAudio();
+            startBgAnchor();
         } catch (e) {
             uiBubble('sys', T('音声処理の初期化に失敗しました：{0}', e.message || e));
             cleanup();
@@ -585,9 +587,56 @@
     function resumeAudio() {
         try { if (D.ctx && D.ctx.state === 'suspended' && D.ctx.resume) D.ctx.resume(); } catch (e) {}
         try { if (D.playCtx && D.playCtx.state === 'suspended' && D.playCtx.resume) D.playCtx.resume(); } catch (e) {}
+        resumeBgAnchor();
+    }
+
+    // 隐藏的 <audio> 播放几乎无声的 MediaStream：Android Chrome 不会把
+    // “正在播放”的标签页当成安静后台页冻结，配合 Termux wake lock 使用。
+    function startBgAnchor() {
+        if (D.bgAnchor || !D.playCtx) return;
+        try {
+            var ctx = D.playCtx;
+            var dest = ctx.createMediaStreamDestination();
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 40;
+            gain.gain.value = 0.00002;
+            osc.connect(gain);
+            gain.connect(dest);
+            osc.start();
+            var a = document.createElement('audio');
+            a.id = 'dscDuplexBgAnchor';
+            a.autoplay = true;
+            a.loop = true;
+            a.setAttribute('playsinline', '');
+            a.setAttribute('webkit-playsinline', '');
+            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+            a.srcObject = dest.stream;
+            document.body.appendChild(a);
+            var pr = a.play();
+            if (pr && pr.catch) pr.catch(function () {});
+            D.bgAnchor = { ctx: ctx, dest: dest, osc: osc, gain: gain, audio: a };
+        } catch (e) {}
+    }
+
+    function resumeBgAnchor() {
+        if (!D.bgAnchor) return;
+        try { if (D.bgAnchor.ctx && D.bgAnchor.ctx.state === 'suspended' && D.bgAnchor.ctx.resume) D.bgAnchor.ctx.resume(); } catch (e) {}
+        try { var p = D.bgAnchor.audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+    }
+
+    function stopBgAnchor() {
+        if (!D.bgAnchor) return;
+        try { D.bgAnchor.osc.stop(); } catch (e) {}
+        try { D.bgAnchor.audio.pause(); } catch (e) {}
+        try { D.bgAnchor.audio.srcObject = null; } catch (e) {}
+        try { if (D.bgAnchor.audio.parentNode) D.bgAnchor.audio.parentNode.removeChild(D.bgAnchor.audio); } catch (e) {}
+        D.bgAnchor = null;
     }
 
     function cleanup() {
+        stopBgAnchor();
         try { if (D.proc) { D.proc.onaudioprocess = null; D.proc.disconnect(); } } catch (e) {}
         D.proc = null;
         try { if (D.src) D.src.disconnect(); } catch (e) {}
