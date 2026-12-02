@@ -52,9 +52,13 @@ const List<String> dbRealtimeVoices = <String>[
   'zh_male_taocheng_uranus_bigtts', // 小天 2.0
 ];
 
-/// 计费：实时音频 0.2 元/分钟（2 毛），实时视频 0.4 元/分钟（4 毛）。
+/// 计费：实时音频 0.2 元/分钟（2 毛），实时视频 0.4 元/分钟（4 毛），
+/// 屏幕共享 0.4 元/分钟（4 毛，业务定价）。
+/// 屏幕共享与视频同价但独立计量：前端按「屏幕共享 > 摄像头 > 纯音频」
+/// 的优先级取当前分钟价，中途切换只影响之后的秒数，不回溯重算。
 const double dbVoiceYuanPerMinute = 0.2;
 const double dbVideoYuanPerMinute = 0.4;
+const double dbScreenYuanPerMinute = 0.4;
 
 /// RTC OpenAPI 配置
 const String dbRtcHost = 'rtc.volcengineapi.com';
@@ -110,15 +114,16 @@ const Map<String, String> _dbDuplexPrompt = <String, String>{
 };
 
 const Map<String, String> _dbVideoCallPrompt = <String, String>{
-  'zh': '你正在和用户进行实时视频通话，可以通过摄像头看到用户的画面。说话语言不受限制，请跟随用户使用的语言。\n'
+  'zh': '你正在和用户进行实时视频通话，可以通过摄像头或屏幕共享看到用户的画面。说话语言不受限制，请跟随用户使用的语言。\n'
       '要求：\n'
       '1. 回答最多 1000 字，最少不限，说完就停。\n'
       '2. 不要列表、不要 Markdown、不要念代码、网址或标点符号串。\n'
       '3. 用自然口语，句子短，便于朗读。\n'
       '4. 结合当前画面回答；画面看不清或没有收到画面时，不要编造看到的内容，可以简短说明。\n'
-      '5. 用户关闭摄像头后，仍然可以正常语音交流。\n'
-      '6. 没听清时只简短追问一次。',
-  'ja': 'ユーザーとリアルタイム映像通話中で、カメラを通じてユーザーの画面を見ることができます。'
+      '5. 用户共享屏幕时，优先结合屏幕上的文字与界面回答；看不清时如实说明，不要猜测。\n'
+      '6. 用户关闭摄像头或停止屏幕共享后，仍然可以正常语音交流。\n'
+      '7. 没听清时只简短追问一次。',
+  'ja': 'ユーザーとリアルタイム映像通話中で、カメラまたは画面共有を通じてユーザーの画面を見ることができます。'
       '話す言語は自由で、ユーザーが使う言語に合わせてください。\n'
       '要件：\n'
       '1. 回答は最大 1000 字、最短は不問。話し終えたら止まります。\n'
@@ -126,19 +131,23 @@ const Map<String, String> _dbVideoCallPrompt = <String, String>{
       '3. 自然な話し言葉で、文を短くし、読み上げやすくしてください。\n'
       '4. 現在の画面に基づいて答えてください。画面が見えない、または映像を受信していないときは、'
       '見た内容を捏造せず、短く説明してください。\n'
-      '5. ユーザーがカメラを切った後も、音声で普通に会話できます。\n'
-      '6. 聞き取れないときは短く一度だけ聞き返してください。',
-  'en': 'You are in a real-time video call with the user and can see the user\'s view through the camera. '
-      'There is no language restriction; speak the language the user uses.\n'
+      '5. ユーザーが画面を共有しているときは、画面上の文字や UI を優先して答え、'
+      '読み取れない場合は正直に伝えてください。\n'
+      '6. ユーザーがカメラを切った、または画面共有を停止した後も、音声で普通に会話できます。\n'
+      '7. 聞き取れないときは短く一度だけ聞き返してください。',
+  'en': 'You are in a real-time video call with the user and can see the user\'s view through the camera '
+      'or screen sharing. There is no language restriction; speak the language the user uses.\n'
       'Requirements:\n'
       '1. Answer in at most 1000 characters; there is no minimum. Stop when you are done.\n'
       '2. Do not use lists or Markdown, and do not read out code, URLs, or strings of punctuation.\n'
       '3. Use natural spoken language and short sentences that are easy to read aloud.\n'
       '4. Answer based on the current view; if the image is unclear or no image is received, '
       'do not invent what you see—briefly say so.\n'
-      '5. After the user turns off the camera, you can still talk normally by voice.\n'
-      '6. If you did not hear clearly, ask a brief clarification only once.',
-  'ko': '사용자와 실시간 영상 통화 중이며 카메라를 통해 사용자의 화면을 볼 수 있습니다. '
+      '5. When the user shares the screen, answer based primarily on the on-screen text and UI; '
+      'if it is unreadable, say so honestly instead of guessing.\n'
+      '6. After the user turns off the camera or stops screen sharing, you can still talk normally by voice.\n'
+      '7. If you did not hear clearly, ask a brief clarification only once.',
+  'ko': '사용자와 실시간 영상 통화 중이며 카메라 또는 화면 공유를 통해 사용자의 화면을 볼 수 있습니다. '
       '말하는 언어는 자유이며 사용자가 쓰는 언어를 따르세요.\n'
       '요구 사항:\n'
       '1. 답변은 최대 1000자, 최소 제한 없음. 말을 마치면 멈추세요.\n'
@@ -146,28 +155,35 @@ const Map<String, String> _dbVideoCallPrompt = <String, String>{
       '3. 자연스러운 구어로 문장을 짧게 하고 읽기 쉽게 하십시오.\n'
       '4. 현재 화면을 바탕으로 답하십시오. 화면이 선명하지 않거나 영상이 수신되지 않으면 '
       '본 내용을 지어내지 말고 짧게 설명하십시오.\n'
-      '5. 사용자가 카메라를 끈 뒤에도 음성으로 정상 대화할 수 있습니다.\n'
-      '6. 잘 듣지 못했으면 짧게 한 번만 되물으십시오.',
-  'ru': 'Вы ведёте с пользователем видеозвонок в реальном времени и видите его изображение через камеру. '
-      'Язык не ограничен: говорите на языке пользователя.\n'
+      '5. 사용자가 화면을 공유하면 화면의 텍스트와 UI를 우선해 답하고, 읽을 수 없으면 솔직히 말하십시오.\n'
+      '6. 사용자가 카메라를 끄거나 화면 공유를 중지한 뒤에도 음성으로 정상 대화할 수 있습니다.\n'
+      '7. 잘 듣지 못했으면 짧게 한 번만 되물으십시오.',
+  'ru': 'Вы ведёте с пользователем видеозвонок в реальном времени и видите его изображение через камеру '
+      'или демонстрацию экрана. Язык не ограничен: говорите на языке пользователя.\n'
       'Требования:\n'
       '1. Ответ — не более 1000 символов, минимума нет. Закончили — остановитесь.\n'
       '2. Не используйте списки и Markdown, не читайте вслух код, URL и цепочки знаков препинания.\n'
       '3. Говорите естественной разговорной речью, короткими фразами, удобными для озвучивания.\n'
       '4. Отвечайте по текущему изображению; если изображение нечёткое или не получено, '
       'не выдумывайте увиденное, а коротко скажите об этом.\n'
-      '5. После того как пользователь выключит камеру, можно продолжать обычный голосовой разговор.\n'
-      '6. Если не расслышали, задайте один короткий уточняющий вопрос.',
-  'fr': 'Vous êtes en appel vidéo en temps réel avec l\'utilisateur et voyez son image via la caméra. '
-      'Aucune restriction de langue : parlez dans la langue de l\'utilisateur.\n'
+      '5. Если пользователь показывает экран, отвечайте прежде всего по тексту и интерфейсу на экране; '
+      'если их не видно, честно скажите об этом.\n'
+      '6. После того как пользователь выключит камеру или остановит демонстрацию экрана, '
+      'можно продолжать обычный голосовой разговор.\n'
+      '7. Если не расслышали, задайте один короткий уточняющий вопрос.',
+  'fr': 'Vous êtes en appel vidéo en temps réel avec l\'utilisateur et voyez son image via la caméra '
+      'ou le partage d\'écran. Aucune restriction de langue : parlez dans la langue de l\'utilisateur.\n'
       'Exigences :\n'
       '1. Répondez en 1000 caractères maximum, sans minimum. Arrêtez-vous quand vous avez fini.\n'
       '2. Pas de listes, pas de Markdown ; ne lisez pas de code, d\'URL ni de suites de ponctuation.\n'
       '3. Utilisez une langue parlée naturelle, avec des phrases courtes faciles à lire à voix haute.\n'
       '4. Répondez d\'après l\'image actuelle ; si elle est floue ou si aucune image n\'est reçue, '
       'n\'inventez pas ce que vous voyez et dites-le brièvement.\n'
-      '5. Après que l\'utilisateur a coupé la caméra, vous pouvez continuer normalement à voix.\n'
-      '6. Si vous n\'avez pas bien entendu, posez une seule question de clarification, brièvement.',
+      '5. Lorsque l\'utilisateur partage son écran, répondez en priorité d\'après le texte et l\'interface '
+      'affichés ; si c\'est illisible, dites-le honnêtement.\n'
+      '6. Après que l\'utilisateur a coupé la caméra ou arrêté le partage d\'écran, '
+      'vous pouvez continuer normalement à voix.\n'
+      '7. Si vous n\'avez pas bien entendu, posez une seule question de clarification, brièvement.',
 };
 
 /// 语音通话提示词
@@ -937,9 +953,19 @@ Future<void> handleDbRealtimeVideoStatus(HttpRequest req) async {
       'defaultVoice': dbRealtimeDefaultVoice,
       'maxFps': 2,
       'historyDir': 'jilmtshx',
+      'screenShare': <String, dynamic>{
+        // 与官方 Web 端屏幕共享文档一致：仅 PC 端浏览器支持采集；
+        // 采集后按实时视频帧协议（JPEG ≤2 FPS）上行给豆包。
+        'supportedOn': 'desktop',
+        'frameFormat': 'JPEG',
+        'maxFps': 2,
+        'recommendedWidth': 1280,
+        'recommendedHeight': 720,
+      },
       'rates': <String, dynamic>{
         'voiceYuanPerMinute': dbVoiceYuanPerMinute,
         'videoYuanPerMinute': dbVideoYuanPerMinute,
+        'screenYuanPerMinute': dbScreenYuanPerMinute,
       },
       'reason': hasKey
           ? ''

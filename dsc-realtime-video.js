@@ -20,6 +20,10 @@
     var VIDEO_FPS_MS = 500;          // 官方上限 2 FPS
     var RATE_VIDEO = 0.4;            // 元/分钟（视频，4 毛）
     var RATE_VOICE = 0.2;            // 元/分钟（音频，2 毛）
+    var RATE_SCREEN = 0.4;           // 元/分钟（屏幕共享，4 毛，业务定价）
+    var SCREEN_W = 1280;             // 官方建议横屏 1280×720
+    var SCREEN_H = 720;
+    var SCREEN_FPS_MS = 500;         // 与摄像头一致：≤2 FPS
     var VOICES = [
         { id: 'zh_female_vv_uranus_bigtts', name: 'Vivi 2.0', names: { zh:'Vivi 2.0', ja:'Vivi 2.0', en:'Vivi 2.0', ko:'Vivi 2.0', ru:'Vivi 2.0', fr:'Vivi 2.0' }, gender: 'female', def: true },
         { id: 'zh_female_xiaohe_uranus_bigtts', name: '小何 2.0', names: { zh:'小何 2.0', ja:'シャオホー 2.0', en:'Xiaohe 2.0', ko:'샤오허 2.0', ru:'Сяохэ 2.0', fr:'Xiaohe 2.0' }, gender: 'female', def: false },
@@ -53,6 +57,18 @@
         camToken: 0,
         camTimer: null,
         frameSeq: 0,
+        // 手电筒（MediaStreamTrack torch）
+        torchOn: false,
+        torchStream: null,
+        torchSupported: false,
+        torchChecked: false,
+        // 屏幕共享（getDisplayMedia → JPEG 帧）
+        sharing: false,
+        shareStream: null,
+        shareWasCam: false,
+        shareSec: 0,
+        lastFrameB64: '',
+        lastFrameAt: 0,
         ac: null,
         inRate: 48000,
         proc: null,
@@ -96,10 +112,19 @@
         zh: {
             title: '豆包实时视频通话', subtitle: '端到端实时音视频 · 全屏 · 四种官方 2.0 音色',
             voiceTitle: '选择音色', female: '女声', male: '男声', defaultTag: '默认',
-            rate: '视频 ¥0.40/分钟 · 音频 ¥0.20/分钟', start: '开始视频通话',
+            rate: '视频 ¥0.40/分钟 · 音频 ¥0.20/分钟 · 屏幕共享 ¥0.40/分钟', start: '开始视频通话',
             history: '通话记录', close: '关闭', connecting: '正在连接…', connected: '已连接',
             listening: '正在聆听…', speaking: '豆包正在说话…', muted: '已静音',
             mic: '静音', unmute: '取消静音', camera: '摄像头', cameraOff: '摄像头已关闭',
+            flashlight: '手电筒', flashlightOff: '关闭',
+            torchUnsupported: '当前设备或浏览器不支持手电筒',
+            torchFail: '手电筒操作失败：{0}',
+            screenShare: '屏幕共享', screenShareStop: '停止共享',
+            shareUnsupported: '当前浏览器不支持屏幕共享（火山引擎文档：仅 PC 端 Chrome / Firefox / Edge / Safari）',
+            shareFail: '屏幕共享失败：{0}',
+            shareStarted: '屏幕共享已开启 · ¥0.40/分钟',
+            shareStopped: '屏幕共享已结束',
+            sharingBar: '屏幕共享中 · ¥0.40/分钟',
             switchCam: '切换摄像头', switchShort: '切换', interrupt: '打断', hangup: '挂断',
             textPlaceholder: '输入文字，豆包会用语音回答…', send: '发送',
             you: '你', doubao: '豆包', noHistory: '暂无通话记录',
@@ -121,10 +146,19 @@
         ja: {
             title: '豆包リアルタイム映像通話', subtitle: '端末間リアルタイム映像音声 · 全画面 · 公式 2.0 音色 4 種',
             voiceTitle: '音色を選択', female: '女性', male: '男性', defaultTag: '既定',
-            rate: '映像 ¥0.40/分 · 音声 ¥0.20/分', start: '映像通話を開始',
+            rate: '映像 ¥0.40/分 · 音声 ¥0.20/分 · 画面共有 ¥0.40/分', start: '映像通話を開始',
             history: '通話履歴', close: '閉じる', connecting: '接続中…', connected: '接続済み',
             listening: '聞き取り中…', speaking: '豆包が話しています…', muted: 'ミュート中',
             mic: 'ミュート', unmute: 'ミュート解除', camera: 'カメラ', cameraOff: 'カメラはオフです',
+            flashlight: 'ライト', flashlightOff: 'オフ',
+            torchUnsupported: 'この端末またはブラウザはライトに対応していません',
+            torchFail: 'ライトの操作に失敗しました：{0}',
+            screenShare: '画面共有', screenShareStop: '共有を停止',
+            shareUnsupported: 'このブラウザは画面共有に対応していません（火山引擎の文書では PC 版 Chrome / Firefox / Edge / Safari のみ）',
+            shareFail: '画面共有に失敗しました：{0}',
+            shareStarted: '画面共有を開始しました · ¥0.40/分',
+            shareStopped: '画面共有を終了しました',
+            sharingBar: '画面共有中 · ¥0.40/分',
             switchCam: 'カメラ切替', switchShort: '切替', interrupt: '割り込み', hangup: '終了',
             textPlaceholder: '文字を入力すると、豆包が音声で回答します…', send: '送信',
             you: 'あなた', doubao: '豆包', noHistory: '通話履歴がありません',
@@ -146,10 +180,19 @@
         en: {
             title: 'Doubao realtime video call', subtitle: 'End-to-end realtime audio & video · Full screen · Four official 2.0 voices',
             voiceTitle: 'Choose a voice', female: 'Female', male: 'Male', defaultTag: 'Default',
-            rate: 'Video ¥0.40/min · Audio ¥0.20/min', start: 'Start video call',
+            rate: 'Video ¥0.40/min · Audio ¥0.20/min · Screen ¥0.40/min', start: 'Start video call',
             history: 'Call history', close: 'Close', connecting: 'Connecting…', connected: 'Connected',
             listening: 'Listening…', speaking: 'Doubao is speaking…', muted: 'Muted',
             mic: 'Mute', unmute: 'Unmute', camera: 'Camera', cameraOff: 'Camera is off',
+            flashlight: 'Flashlight', flashlightOff: 'Off',
+            torchUnsupported: 'This device or browser does not support the flashlight',
+            torchFail: 'Flashlight action failed: {0}',
+            screenShare: 'Share screen', screenShareStop: 'Stop sharing',
+            shareUnsupported: 'Screen sharing is not supported here (Volcano Engine docs: desktop Chrome / Firefox / Edge / Safari only)',
+            shareFail: 'Screen sharing failed: {0}',
+            shareStarted: 'Screen sharing started · ¥0.40/min',
+            shareStopped: 'Screen sharing stopped',
+            sharingBar: 'Sharing screen · ¥0.40/min',
             switchCam: 'Switch camera', switchShort: 'Switch', interrupt: 'Interrupt', hangup: 'Hang up',
             textPlaceholder: 'Type a message; Doubao will answer with voice…', send: 'Send',
             you: 'You', doubao: 'Doubao', noHistory: 'No call records',
@@ -171,10 +214,19 @@
         ko: {
             title: '豆包 실시간 영상 통화', subtitle: '종단 간 실시간 영상·음성 · 전체 화면 · 공식 2.0 음색 4종',
             voiceTitle: '음색 선택', female: '여성', male: '남성', defaultTag: '기본',
-            rate: '영상 ¥0.40/분 · 음성 ¥0.20/분', start: '영상 통화 시작',
+            rate: '영상 ¥0.40/분 · 음성 ¥0.20/분 · 화면 공유 ¥0.40/분', start: '영상 통화 시작',
             history: '통화 기록', close: '닫기', connecting: '연결 중…', connected: '연결됨',
             listening: '듣는 중…', speaking: '豆包가 말하고 있습니다…', muted: '음소거됨',
             mic: '음소거', unmute: '음소거 해제', camera: '카메라', cameraOff: '카메라가 꺼져 있습니다',
+            flashlight: '손전등', flashlightOff: '끄기',
+            torchUnsupported: '이 기기 또는 브라우저는 손전등을 지원하지 않습니다',
+            torchFail: '손전등 조작 실패: {0}',
+            screenShare: '화면 공유', screenShareStop: '공유 중지',
+            shareUnsupported: '이 브라우저는 화면 공유를 지원하지 않습니다(火山引擎 문서: PC용 Chrome / Firefox / Edge / Safari만 지원)',
+            shareFail: '화면 공유 실패: {0}',
+            shareStarted: '화면 공유 시작 · ¥0.40/분',
+            shareStopped: '화면 공유 종료',
+            sharingBar: '화면 공유 중 · ¥0.40/분',
             switchCam: '카메라 전환', switchShort: '전환', interrupt: '중단', hangup: '종료',
             textPlaceholder: '문자를 입력하면 豆包가 음성으로 답합니다…', send: '보내기',
             you: '나', doubao: '豆包', noHistory: '통화 기록이 없습니다',
@@ -196,10 +248,19 @@
         ru: {
             title: 'Видеозвонок Doubao в реальном времени', subtitle: 'Сквозной обмен видео и аудио · Полный экран · Четыре официальных голоса 2.0',
             voiceTitle: 'Выберите голос', female: 'Женский', male: 'Мужской', defaultTag: 'По умолчанию',
-            rate: 'Видео ¥0.40/мин · Аудио ¥0.20/мин', start: 'Начать видеозвонок',
+            rate: 'Видео ¥0.40/мин · Аудио ¥0.20/мин · Экран ¥0.40/мин', start: 'Начать видеозвонок',
             history: 'История звонков', close: 'Закрыть', connecting: 'Подключение…', connected: 'Подключено',
             listening: 'Слушаю…', speaking: 'Doubao говорит…', muted: 'Микрофон выключен',
             mic: 'Без звука', unmute: 'Вкл. звук', camera: 'Камера', cameraOff: 'Камера выключена',
+            flashlight: 'Фонарик', flashlightOff: 'Выкл.',
+            torchUnsupported: 'Это устройство или браузер не поддерживает фонарик',
+            torchFail: 'Не удалось переключить фонарик: {0}',
+            screenShare: 'Показ экрана', screenShareStop: 'Стоп',
+            shareUnsupported: 'Показ экрана здесь не поддерживается (документация Volcano Engine: только ПК Chrome / Firefox / Edge / Safari)',
+            shareFail: 'Не удалось показать экран: {0}',
+            shareStarted: 'Показ экрана включён · ¥0.40/мин',
+            shareStopped: 'Показ экрана остановлен',
+            sharingBar: 'Показ экрана · ¥0.40/мин',
             switchCam: 'Сменить камеру', switchShort: 'Сменить', interrupt: 'Стоп', hangup: 'Конец',
             textPlaceholder: 'Введите текст — Doubao ответит голосом…', send: 'Отправить',
             you: 'Вы', doubao: 'Doubao', noHistory: 'Нет записей звонков',
@@ -221,10 +282,19 @@
         fr: {
             title: 'Appel vidéo Doubao en temps réel', subtitle: 'Audio et vidéo de bout en bout · Plein écran · Quatre voix officielles 2.0',
             voiceTitle: 'Choisir une voix', female: 'Féminine', male: 'Masculine', defaultTag: 'Par défaut',
-            rate: 'Vidéo ¥0.40/min · Audio ¥0.20/min', start: 'Démarrer l’appel vidéo',
+            rate: 'Vidéo ¥0.40/min · Audio ¥0.20/min · Écran ¥0.40/min', start: 'Démarrer l’appel vidéo',
             history: 'Historique des appels', close: 'Fermer', connecting: 'Connexion…', connected: 'Connecté',
             listening: 'Écoute…', speaking: 'Doubao parle…', muted: 'Micro coupé',
             mic: 'Micro', unmute: 'Micro', camera: 'Caméra', cameraOff: 'Caméra désactivée',
+            flashlight: 'Torche', flashlightOff: 'Off',
+            torchUnsupported: 'Cet appareil ou navigateur ne prend pas en charge la torche',
+            torchFail: 'Échec de la torche : {0}',
+            screenShare: 'Partager l’écran', screenShareStop: 'Arrêter',
+            shareUnsupported: 'Le partage d’écran n’est pas pris en charge ici (docs Volcano Engine : Chrome / Firefox / Edge / Safari sur PC uniquement)',
+            shareFail: 'Échec du partage d’écran : {0}',
+            shareStarted: 'Partage d’écran activé · ¥0.40/min',
+            shareStopped: 'Partage d’écran arrêté',
+            sharingBar: 'Partage d’écran · ¥0.40/min',
             switchCam: 'Changer de caméra', switchShort: 'Changer', interrupt: 'Stop', hangup: 'Fin',
             textPlaceholder: 'Tapez un message ; Doubao répondra par la voix…', send: 'Envoyer',
             you: 'Vous', doubao: 'Doubao', noHistory: 'Aucun appel enregistré',
@@ -330,12 +400,15 @@
             '    </div>',
             '  </header>',
             '  <div class="dsc-vc-centerstatus" id="dscVcCenterStatus">正在连接…</div>',
+            '  <div class="dsc-vc-sharebar" id="dscVcShareBar"><span class="dot"></span><span id="dscVcShareText"></span></div>',
             '  <div class="dsc-vc-subs" id="dscVcSubs"></div>',
             '  <div class="dsc-vc-controls" id="dscVcControls">',
             '    <button class="dsc-vc-ctrl" id="dscVcCamBtn" type="button"><span class="ico">📷</span><span class="lbl" data-vt="camera">摄像头</span></button>',
             '    <button class="dsc-vc-ctrl" id="dscVcSwitchBtn" type="button"><span class="ico">🔄</span><span class="lbl" data-vt="switchShort">切换</span></button>',
             '    <button class="dsc-vc-ctrl" id="dscVcMuteBtn" type="button"><span class="ico">🎙️</span><span class="lbl" data-vt="mic">静音</span></button>',
             '    <button class="dsc-vc-ctrl" id="dscVcIntBtn" type="button"><span class="ico">⏹</span><span class="lbl" data-vt="interrupt">打断</span></button>',
+            '    <button class="dsc-vc-ctrl" id="dscVcTorchBtn" type="button"><span class="ico">🔦</span><span class="lbl" data-vt="flashlight">手电筒</span></button>',
+            '    <button class="dsc-vc-ctrl" id="dscVcShareBtn" type="button"><span class="ico">🖥️</span><span class="lbl" data-vt="screenShare">屏幕共享</span></button>',
             '    <button class="dsc-vc-hang" id="dscVcHangBtn" type="button"><span class="ico">📞</span><span class="lbl" data-vt="hangup">挂断</span></button>',
             '  </div>',
             '</div>',
@@ -411,6 +484,8 @@
         renderVoices();
         updateCameraUi();
         updateMicUi();
+        updateTorchUi();
+        updateShareUi();
     }
 
     // ------------------------------------------------------------
@@ -494,8 +569,8 @@
         $('dscVcCost').textContent = '¥0.00';
         loadSavedVoice();
         renderVoices();
-        applyLang();
         resetStateForCall();
+        applyLang();
         fetchStatus();
         fetchUser();
         document.documentElement.classList.add('dsc-vc-lock');
@@ -562,6 +637,17 @@
         V.camFacing = 'environment';
         V.camToken++;
         V.camTimer = null;
+        V.torchOn = false;
+        V.torchSupported = false;
+        V.torchChecked = false;
+        stopTorchStream();
+        try { if (V.shareStream) V.shareStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        V.sharing = false;
+        V.shareStream = null;
+        V.shareWasCam = false;
+        V.shareSec = 0;
+        V.lastFrameB64 = '';
+        V.lastFrameAt = 0;
         V.pend = [];
         V.skipFrames = 0;
         V.curText = '';
@@ -597,6 +683,9 @@
         V.durationSec = 0;
         V.costFen = 0;
         V.costYuan = 0;
+        V.shareSec = 0;
+        V.lastFrameB64 = '';
+        V.lastFrameAt = 0;
         $('dscVcStart').style.display = 'none';
         $('dscVcCall').style.display = 'flex';
         $('dscVcTime').textContent = '00:00';
@@ -807,7 +896,7 @@
     }
 
     // ------------------------------------------------------------
-    // 摄像头：开关 / 前后切换 / 2 FPS 上行
+    // 摄像头：开关 / 前后切换 / 手电筒 / 2 FPS 上行
     // ------------------------------------------------------------
     async function tryCamera(facing, silent) {
         try {
@@ -821,10 +910,40 @@
         }
     }
 
+    function videoTrackOf(stream) {
+        try {
+            return stream && stream.getVideoTracks ? (stream.getVideoTracks()[0] || null) : null;
+        } catch (e) { return null; }
+    }
+
+    /// 手电筒是 W3C Image Capture 能力：MediaStreamTrack.getCapabilities().torch。
+    /// 桌面摄像头多数没有该能力，Android Chrome 的后置摄像头支持。
+    function torchCapable(track) {
+        if (!track || !track.getCapabilities) return false;
+        try {
+            var c = track.getCapabilities();
+            return !!(c && c.torch);
+        } catch (e) { return false; }
+    }
+
+    async function applyTorchTo(track, on) {
+        if (!track || !track.applyConstraints) return;
+        // torch 必须放在 advanced 里；直接传布尔值在部分实现会抛 OverconstrainedError。
+        await track.applyConstraints({ advanced: [{ torch: !!on }] });
+    }
+
+    function stopTorchStream() {
+        if (!V.torchStream) return;
+        try { V.torchStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        V.torchStream = null;
+    }
+
     async function openCamera(facing) {
+        if (V.sharing) return false; // 屏幕共享期间不抢摄像头
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             throw new Error(tr('camUnsupported'));
         }
+        var wantTorch = V.torchOn;
         stopCameraTracks();
         var token = ++V.camToken;
         var stream = null;
@@ -849,24 +968,38 @@
             try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
             return;
         }
+        // 摄像头已经取到，audio-only 时临时开的手电筒流可以释放。
+        stopTorchStream();
         V.camStream = stream;
         V.camFacing = facing;
         V.camOn = true;
+        V.lastFrameB64 = '';
+        var track = videoTrackOf(stream);
+        V.torchSupported = torchCapable(track);
+        V.torchChecked = true;
+        if (wantTorch && V.torchSupported) {
+            try { await applyTorchTo(track, true); V.torchOn = true; }
+            catch (e) { V.torchOn = false; }
+        } else {
+            V.torchOn = false;
+        }
         var v = $('dscVcVideo');
         if (v) {
             try { v.pause(); } catch (e) {}
             v.srcObject = null;
             v.srcObject = stream;
             v.classList.toggle('mirror', facing === 'user');
+            v.classList.remove('share');
             try { await v.play(); } catch (e) {}
         }
         stream.getVideoTracks().forEach(function (t) {
             t.addEventListener('ended', function () {
-                if (V.camOn) { V.camOn = false; stopCameraTracks(); updateCameraUi(); }
+                if (V.camOn) { V.camOn = false; V.torchOn = false; stopCameraTracks(); updateCameraUi(); updateTorchUi(); }
             });
         });
         V.camErrCount = 0;
         updateCameraUi();
+        updateTorchUi();
         if (V.active) startFrameTimer();
     }
 
@@ -883,12 +1016,16 @@
     }
 
     function stopCamera() {
+        if (V.torchOn) setTorch(false);
         stopCameraTracks();
         V.camOn = false;
+        V.lastFrameB64 = '';
         updateCameraUi();
+        updateTorchUi();
     }
 
     function toggleCamera() {
+        if (V.sharing) return;
         if (V.camOn) {
             stopCamera();
             return;
@@ -897,6 +1034,7 @@
     }
 
     function switchCamera() {
+        if (V.sharing) return;
         var next = V.camFacing === 'user' ? 'environment' : 'user';
         if (!V.camOn) { tryCamera(next, false); return; }
         openCamera(next).catch(function (e) {
@@ -906,33 +1044,196 @@
         });
     }
 
+    // ------------------------------------------------------------
+    // 手电筒：视频通话直接复用摄像头轨；纯音频通话临时开一路不推流的摄像头轨
+    // ------------------------------------------------------------
+    async function toggleTorch() {
+        if (V.sharing) { vcToast(tr('torchUnsupported'), 'error'); return; }
+        if (V.torchOn) { await setTorch(false); return; }
+        try {
+            var track = videoTrackOf(V.camStream);
+            if (!track) {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error(tr('torchUnsupported'));
+                }
+                if (!V.torchStream) {
+                    V.torchStream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+                        audio: false
+                    });
+                }
+                track = videoTrackOf(V.torchStream);
+                V.torchSupported = torchCapable(track);
+                V.torchChecked = true;
+            }
+            if (!torchCapable(track)) {
+                stopTorchStream();
+                V.torchOn = false;
+                updateTorchUi();
+                throw new Error(tr('torchUnsupported'));
+            }
+            await applyTorchTo(track, true);
+            V.torchOn = true;
+            updateTorchUi();
+        } catch (e) {
+            V.torchOn = false;
+            stopTorchStream();
+            updateTorchUi();
+            vcToast(tr('torchFail', e && e.message ? e.message : e), 'error');
+        }
+    }
+
+    async function setTorch(on) {
+        var track = videoTrackOf(V.camStream) || videoTrackOf(V.torchStream);
+        if (on) {
+            var ok = false;
+            if (track && torchCapable(track)) {
+                try { await applyTorchTo(track, true); ok = true; } catch (e) { ok = false; }
+            }
+            V.torchOn = ok;
+        } else {
+            V.torchOn = false;
+            if (track) { try { await applyTorchTo(track, false); } catch (e) {} }
+            stopTorchStream();
+        }
+        updateTorchUi();
+    }
+
+    // ------------------------------------------------------------
+    // 屏幕共享：getDisplayMedia → 720p JPEG ≤2 FPS 上行
+    // 官方依据：
+    //   · 火山引擎《端到端实时语音》视频帧采集最佳实践：屏幕共享需裁剪主区域、
+    //     缩放到 720p，JPEG 质量 70–80，帧率 ≤2 FPS；
+    //   · 火山引擎《Web 端屏幕共享》：屏幕共享仅 PC 端浏览器支持。
+    // 本模块走 Realtime WebSocket（非 RTC Web SDK），因此把屏幕帧编码成
+    // input_image_buffer.append 的 JPEG 帧，与摄像头共用同一条上行链路。
+    // ------------------------------------------------------------
+    function screenShareSupported() {
+        return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    }
+
+    async function toggleScreenShare() {
+        if (V.sharing) { stopScreenShare(true); return; }
+        if (!V.active) return;
+        if (!screenShareSupported()) {
+            vcToast(tr('shareUnsupported'), 'error');
+            return;
+        }
+        var stream;
+        try {
+            stream = await navigator.mediaDevices.getDisplayMedia({
+                video: { frameRate: { ideal: 2, max: 2 } },
+                audio: false
+            });
+        } catch (e) {
+            // 用户点“取消”不是错误，不弹红色提示。
+            if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) return;
+            vcToast(tr('shareFail', e && e.message ? e.message : e), 'error');
+            return;
+        }
+        var track = videoTrackOf(stream);
+        if (!track) {
+            try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+            vcToast(tr('shareFail', 'no video track'), 'error');
+            return;
+        }
+        try { track.contentHint = 'detail'; } catch (e) {}
+        V.shareWasCam = !!V.camOn;
+        V.sharing = true;
+        if (V.torchOn) await setTorch(false);
+        if (V.camOn) stopCamera();
+        V.shareStream = stream;
+        V.lastFrameB64 = '';
+        V.lastFrameAt = 0;
+        var v = $('dscVcVideo');
+        if (v) {
+            try { v.pause(); } catch (e) {}
+            v.srcObject = stream;
+            v.classList.remove('mirror');
+            v.classList.add('on', 'share');
+            try { await v.play(); } catch (e) {}
+        }
+        track.addEventListener('ended', function () { stopScreenShare(true); });
+        updateCameraUi();
+        updateShareUi();
+        startFrameTimer();
+        vcToast(tr('shareStarted'), 'info');
+    }
+
+    function stopScreenShare(notify) {
+        if (!V.sharing && !V.shareStream) return;
+        V.sharing = false;
+        if (V.camTimer) { clearInterval(V.camTimer); V.camTimer = null; }
+        try { if (V.shareStream) V.shareStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        V.shareStream = null;
+        V.lastFrameB64 = '';
+        var v = $('dscVcVideo');
+        if (v) {
+            try { v.pause(); } catch (e) {}
+            v.srcObject = null;
+            v.classList.remove('on', 'share');
+        }
+        updateCameraUi();
+        updateShareUi();
+        // 共享前若摄像头是开着的，结束后恢复摄像头；纯音频通话则保持关闭。
+        if (V.active && V.shareWasCam) tryCamera(V.camFacing || 'environment', true);
+        V.shareWasCam = false;
+        if (notify) vcToast(tr('shareStopped'), 'info');
+    }
+
     function startFrameTimer() {
         if (V.camTimer) clearInterval(V.camTimer);
         V.camTimer = setInterval(function () {
             sendCameraFrame().catch(function () {});
-        }, VIDEO_FPS_MS);
+        }, V.sharing ? SCREEN_FPS_MS : VIDEO_FPS_MS);
         sendCameraFrame().catch(function () {});
     }
 
+    function activeVideoStream() {
+        if (V.sharing) return V.shareStream;
+        if (V.camOn) return V.camStream;
+        return null;
+    }
+
+    function encodeJpeg(canvas, quality) {
+        try { return canvas.toDataURL('image/jpeg', quality).split(',')[1] || ''; } catch (e) { return ''; }
+    }
+
     async function sendCameraFrame() {
-        if (!V.active || !V.camOn || !V.camStream || !V.ws || V.ws.readyState !== 1) return;
+        if (!V.active || !V.ws || V.ws.readyState !== 1) return;
+        var stream = activeVideoStream();
+        if (!stream) return;
         if (V.ws.bufferedAmount > MAX_BUFFERED) return;
         var v = $('dscVcVideo');
         if (!v || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
         var canvas = V.camCanvas;
         if (!canvas) { canvas = document.createElement('canvas'); V.camCanvas = canvas; }
-        canvas.width = VIDEO_W;
-        canvas.height = VIDEO_H;
+        var W = V.sharing ? SCREEN_W : VIDEO_W;
+        var H = V.sharing ? SCREEN_H : VIDEO_H;
+        canvas.width = W;
+        canvas.height = H;
         var ctx = canvas.getContext('2d');
         ctx.fillStyle = '#000';
-        ctx.fillRect(0, 0, VIDEO_W, VIDEO_H);
+        ctx.fillRect(0, 0, W, H);
         var vw = v.videoWidth, vh = v.videoHeight;
-        var scale = Math.max(VIDEO_W / vw, VIDEO_H / vh);
+        // 共享屏幕时用 contain，保证文字/界面不被裁掉；摄像头仍用 cover 填满竖屏。
+        var scale = V.sharing
+            ? Math.min(W / vw, H / vh)
+            : Math.max(W / vw, H / vh);
         var dw = vw * scale, dh = vh * scale;
-        ctx.drawImage(v, (VIDEO_W - dw) / 2, (VIDEO_H - dh) / 2, dw, dh);
-        var b64 = '';
-        try { b64 = canvas.toDataURL('image/jpeg', 0.72).split(',')[1] || ''; } catch (e) { return; }
+        ctx.drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        // 官方基线：JPEG 质量 70–80；单帧 ≤ 约 100 KB（Base64 后约 130 KB），
+        // 超限时优先降质量而不是降分辨率。
+        var b64 = encodeJpeg(canvas, 0.75);
+        if (b64.length > 136000) b64 = encodeJpeg(canvas, 0.68);
+        if (b64.length > 170000) b64 = encodeJpeg(canvas, 0.60);
         if (!b64) return;
+        // 官方建议静止画面降到 0.5–1 FPS；这里对完全相同的帧直接跳过，
+        // 但至少每 2 秒补一帧，避免服务端认为视频断流。
+        var now = Date.now();
+        if (b64 === V.lastFrameB64 && now - V.lastFrameAt < 2000) return;
+        V.lastFrameB64 = b64;
+        V.lastFrameAt = now;
         sendWs({
             type: 'input_image_buffer.append',
             event_id: newId(),
@@ -947,16 +1248,49 @@
         var cb = $('dscVcCamBtn');
         var sb = $('dscVcSwitchBtn');
         var st = $('dscVcSwitchTop');
-        if (v) v.classList.toggle('on', !!V.camOn);
-        if (off) off.style.display = V.camOn ? 'none' : 'flex';
+        var on = !!(V.camOn || V.sharing);
+        if (v) {
+            v.classList.toggle('on', on);
+            v.classList.toggle('share', !!V.sharing);
+        }
+        if (off) off.style.display = on ? 'none' : 'flex';
         if (cb) {
-            cb.classList.toggle('off', !V.camOn);
+            cb.classList.toggle('off', !V.camOn && !V.sharing);
+            cb.classList.toggle('disabled', !!V.sharing);
             var lbl = cb.querySelector('.lbl');
             if (lbl) lbl.textContent = tr('camera');
-            cb.querySelector('.ico').textContent = V.camOn ? '📷' : '🚫';
+            var ico = cb.querySelector('.ico');
+            if (ico) ico.textContent = (V.camOn || V.sharing) ? '📷' : '🚫';
         }
-        if (sb) sb.classList.toggle('disabled', !V.camOn);
-        if (st) st.classList.toggle('disabled', !V.camOn);
+        if (sb) sb.classList.toggle('disabled', !V.camOn || V.sharing);
+        if (st) st.classList.toggle('disabled', !V.camOn || V.sharing);
+    }
+
+    function updateTorchUi() {
+        var b = $('dscVcTorchBtn');
+        if (!b) return;
+        b.classList.toggle('on', !!V.torchOn);
+        b.classList.toggle('dim', !V.torchOn && V.torchChecked && !V.torchSupported);
+        b.classList.toggle('disabled', !!V.sharing);
+        var lbl = b.querySelector('.lbl');
+        if (lbl) lbl.textContent = V.torchOn ? tr('flashlightOff') : tr('flashlight');
+        var ico = b.querySelector('.ico');
+        if (ico) ico.textContent = V.torchOn ? '🔆' : '🔦';
+    }
+
+    function updateShareUi() {
+        var b = $('dscVcShareBtn');
+        if (b) {
+            b.classList.toggle('on', !!V.sharing);
+            var lbl = b.querySelector('.lbl');
+            if (lbl) lbl.textContent = V.sharing ? tr('screenShareStop') : tr('screenShare');
+            var ico = b.querySelector('.ico');
+            if (ico) ico.textContent = V.sharing ? '⏹' : '🖥️';
+        }
+        var bar = $('dscVcShareBar');
+        if (bar) bar.classList.toggle('show', !!V.sharing);
+        var txt = $('dscVcShareText');
+        if (txt) txt.textContent = tr('sharingBar');
     }
 
     // ------------------------------------------------------------
@@ -1537,9 +1871,11 @@
         var sec = Math.max(0, Math.floor((Date.now() - V.startedAt) / 1000));
         var prevSec = V.durationSec || 0;
         var delta = Math.max(0, sec - prevSec);
-        // ★ 按当前实际媒体形态分段累计：摄像头开着按视频价，关掉即转音频价。
-        //   分段累计可避免中途开关摄像头导致整段通话被反向重算。
-        var rate = V.camOn ? RATE_VIDEO : RATE_VOICE;
+        // ★ 按当前实际媒体形态分段累计：屏幕共享 > 摄像头 > 纯音频。
+        //   屏幕共享按业务定价 0.40 元/分钟；中途切换只影响之后的秒数，
+        //   分段累计可避免中途开关摄像头/共享导致整段通话被反向重算。
+        var rate = V.sharing ? RATE_SCREEN : (V.camOn ? RATE_VIDEO : RATE_VOICE);
+        if (V.sharing) V.shareSec = (V.shareSec || 0) + delta;
         V.costYuan = (V.costYuan || 0) + delta * rate / 60;
         V.durationSec = sec;
         // 旧记录字段仍是整数分（不改余额/历史存储语义），展示用更精确的元。
@@ -1579,6 +1915,8 @@
         V.ws = null;
         stopPlayback();
         cleanupAudio();
+        stopScreenShare(false);
+        setTorch(false);
         stopCamera();
         // 挂断时收口最后一个流式气泡，避免空行写入通话记录。
         flushLiveTurns();
@@ -1899,6 +2237,8 @@
         $('dscVcSwitchTop').addEventListener('click', switchCamera);
         $('dscVcMuteBtn').addEventListener('click', function () { setMic(!V.micOn); });
         $('dscVcIntBtn').addEventListener('click', interrupt);
+        $('dscVcTorchBtn').addEventListener('click', function () { toggleTorch(); });
+        $('dscVcShareBtn').addEventListener('click', function () { toggleScreenShare(); });
         $('dscVcHistBtn').addEventListener('click', openHistory);
         $('dscVcHistIcon').addEventListener('click', openHistory);
         $('dscVcHistClose').addEventListener('click', closeHistory);
@@ -1915,20 +2255,23 @@
         });
 
         document.addEventListener('visibilitychange', function () {
-            if (!V.open || !V.camOn) return;
+            if (!V.open || !activeVideoStream()) return;
             if (document.hidden) {
                 if (V.camTimer) { clearInterval(V.camTimer); V.camTimer = null; }
             } else {
-                var tracks = V.camStream ? V.camStream.getVideoTracks() : [];
+                var stream = activeVideoStream();
+                var tracks = stream ? stream.getVideoTracks() : [];
                 var alive = tracks.length > 0 && tracks.every(function (t) { return t.readyState === 'live'; });
                 if (!alive) {
-                    // 部分手机切后台会直接回收摄像头轨，必须重新取流，不能只重挂旧 srcObject。
-                    tryCamera(V.camFacing || 'environment', true);
+                    // 部分手机切后台会直接回收摄像头轨/屏幕轨，必须重新取流，
+                    // 不能只重挂旧 srcObject。
+                    if (V.sharing) stopScreenShare(true);
+                    else tryCamera(V.camFacing || 'environment', true);
                     return;
                 }
                 var v = $('dscVcVideo');
-                if (v && V.camStream) {
-                    v.srcObject = V.camStream;
+                if (v && stream) {
+                    v.srcObject = stream;
                     try { v.play(); } catch (e) {}
                 }
                 if (V.active && !V.camTimer) startFrameTimer();
