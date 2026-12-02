@@ -1243,6 +1243,9 @@ I18N.add('ja', {
     "检测到语音，确认中…": "音声を検出、確認中…",
     "持续人声，已打断播报": "継続した発話を検出し、再生を中断しました",
     "等待同声传译 SessionStarted 超时": "同時通訳の SessionStarted 待機がタイムアウトしました",
+    "スーパー検索": "スーパー検索",
+    "🌐 スーパー検索をオンにしました": "🌐 スーパー検索をオンにしました",
+    "🌐 スーパー検索をオフにしました": "🌐 スーパー検索をオフにしました",
 });
 I18N.add('zh', {
     "播报与抢话": "播报与抢话",
@@ -1253,6 +1256,9 @@ I18N.add('zh', {
     "检测到语音，确认中…": "检测到语音，确认中…",
     "持续人声，已打断播报": "持续人声，已打断播报",
     "等待同声传译 SessionStarted 超时": "等待同声传译 SessionStarted 超时",
+    "スーパー検索": "超级智能搜索",
+    "🌐 スーパー検索をオンにしました": "🌐 已开启超级智能搜索",
+    "🌐 スーパー検索をオフにしました": "🌐 已关闭超级智能搜索",
 });
 I18N.add('en', {
     "播报与抢话": "Playback & interruption",
@@ -1263,6 +1269,9 @@ I18N.add('en', {
     "检测到语音，确认中…": "Speech detected; confirming…",
     "持续人声，已打断播报": "Sustained speech detected; playback interrupted",
     "等待同声传译 SessionStarted 超时": "Timed out waiting for interpretation SessionStarted",
+    "スーパー検索": "Super smart search",
+    "🌐 スーパー検索をオンにしました": "🌐 Super smart search enabled",
+    "🌐 スーパー検索をオフにしました": "🌐 Super smart search disabled",
 });
 I18N.add('ko', {
     "播报与抢话": "재생 및 끼어들기",
@@ -1273,6 +1282,9 @@ I18N.add('ko', {
     "检测到语音，确认中…": "음성 감지됨, 확인 중…",
     "持续人声，已打断播报": "지속적인 발화가 감지되어 재생을 중단했습니다",
     "等待同声传译 SessionStarted 超时": "동시통역 SessionStarted 대기 시간이 초과되었습니다",
+    "スーパー検索": "슈퍼 스마트 검색",
+    "🌐 スーパー検索をオンにしました": "🌐 슈퍼 스마트 검색을 켰습니다",
+    "🌐 スーパー検索をオフにしました": "🌐 슈퍼 스마트 검색을 껐습니다",
 });
 I18N.add('ru', {
     "播报与抢话": "Воспроизведение и перебивание",
@@ -1283,6 +1295,9 @@ I18N.add('ru', {
     "检测到语音，确认中…": "Речь обнаружена, подтверждение…",
     "持续人声，已打断播报": "Обнаружена продолжительная речь, воспроизведение прервано",
     "等待同声传译 SessionStarted 超时": "Истекло время ожидания SessionStarted синхроперевода",
+    "スーパー検索": "Суперумный поиск",
+    "🌐 スーパー検索をオンにしました": "🌐 Суперумный поиск включён",
+    "🌐 スーパー検索をオフにしました": "🌐 Суперумный поиск выключен",
 });
 I18N.add('fr', {
     "播报与抢话": "Lecture et interruption",
@@ -1293,4 +1308,7 @@ I18N.add('fr', {
     "检测到语音，确认中…": "Parole détectée, confirmation…",
     "持续人声，已打断播报": "Parole soutenue détectée, lecture interrompue",
     "等待同声传译 SessionStarted 超时": "Délai d'attente de SessionStarted dépassé",
+    "スーパー検索": "Recherche super intelligente",
+    "🌐 スーパー検索をオンにしました": "🌐 Recherche super intelligente activée",
+    "🌐 スーパー検索をオフにしました": "🌐 Recherche super intelligente désactivée",
 });

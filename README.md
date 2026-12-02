@@ -16,12 +16,12 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 本次版本重点
 
-- **同传稳定性专项重构**：采集升级为真实 `AudioWorklet`（旧 WebView 自动回退 `ScriptProcessor`）；断线与握手缓存只保留**最新 2 秒**，所有上行音频按官方建议合成 80ms/2560B 包并经统一 FIFO 节流发送；新增 12 秒 `SessionStarted` 超时，结束前强制排空尾音。播放队列轻度积压以 1.06 倍速平滑追回，只有超过 1.5 秒才整体清空，杜绝新旧译文叠播。
-- **三种播报与抢话模式**：默认“连续播报”在译文播放期间向 ASR 发送等长静音并保留 180ms 回声尾部，防止自己的译文触发 VAD；“智能抢话”要求持续人声超过自适应阈值 160ms 才打断并补发句首；“耳机模式”关闭软件回声门控。真实 Chromium 音频图验证已通过：Worklet 持续非零出帧、播放期上行归零、播放后恢复、断线重连、音频先于 `finish`。故障注入验证 5 秒缓存只补发第 150～249 帧（最新 2 秒），上游无应答时 12.04 秒可恢复超时。
-- **智能搜索 → 强制搜索**：以前联网开关只是“允许联网”，到底搜不搜还要过一遍意图判定，问候、闲聊、写代码、翻译都会被拦下来。现在改成：**只要联网开关打开，本轮必定先检索一次**，DeepSeek 维度与豆包维度完全一致，不再有“这个不用搜”的例外。意图判定退位为“只决定搜什么类型”——`web`（文搜文）、`image`（文搜图）、`visual`（带图图搜图，识别/找相似），不再决定搜不搜。总开关在 `search_intent.dart` 的 `DS_FORCE_WEB_SEARCH`，置 `false` 可退回旧的按需行为。
-- **强制搜索的兜底（不堵死对话）**：强制之后每条消息都会走检索，所以原先“豆包搜索 Key 未配置 → 400”“检索失败 → 502”的硬错误必须撤掉——否则用户一旦没填 Key，之后每句话都发不出去。现在 Key 缺失只记日志、本轮降级为普通回答；检索失败把失败原因写进上下文，让模型如实说明“本次未能联网核对”，对话继续。豆包维度不再回退到 DeepSeek 搜索，这条底线保留。
-- **工具模式也强制搜**：豆包维度启用抖音百科插件时，第 0 轮只给 `web_search` 并强制调用（`forceWikiSearch` 由“有前缀”扩展为“开联网即强制”）；DeepSeek 维度的工具模式在 `apiUrl == DS_API_URL` 且本轮未预检索时，先由服务端 `buildWebSearchContext` 搜一次，把结果作为 system 上下文注入，避免模型“想了想不搜、凭记忆答”。
-- **智能搜索大幅升级**：以前只有说出“搜索 / 查一下”才会联网，“帮我找一下 / 帮我找找 / 帮我查询 / 推荐几个 / 哪里能买”全被当成普通聊天。现在建了六语搜索动词表（找一下 / 找找 / 帮我找 / 搜一下 / 查询 / 检索 / find / look for / 探して / 찾아 / найди / cherche …），命中即检索；并把检索拆成三种类型：**web（文搜文）、image（文搜图）、visual（图搜图）**。带图说“找相似 / 同款 / 这是哪 / 这是什么”走 visual，说“帮我找一下相似的图片”走 image；新增推荐 / 评测 / 教程 / 旅游攻略 / 价格这类必须外部信息的事实域。创作、代码、翻译、问候、纯定义仍然不搜，避免乱烧额度。判定逻辑集中在 `search_intent.dart`（`dbSearchModeIntent`），旧接口 `dbWebSearchIntent` 保持兼容。
+- **同传漏读/不读专项修复**：默认“连续播报”不再把整段播报期的真实人声全部替换为静音；低能量回声仍被抑制，持续人声达到自适应条件后会停止译文并连弱句首一起补发。已接收译文不再因播放积压而删除，1.08～1.16 倍速平滑追回，解决“整句漏读甚至不读”。23 个 AST 语种名称显式适配中/英/日/韩/俄/法六种界面语言，切换 UI 语言即时重建下拉，中文界面不再残留 Deutsch/Türkçe 等原名。
+- **同传底层稳定性**：采集使用真实 `AudioWorklet`（旧 WebView 回退 `ScriptProcessor`）；断线与握手缓存只保留最新 2 秒，上行按 80ms/2560B 包经 FIFO 节流发送；12 秒 `SessionStarted` 超时、尾音先排空再结束。真实 Chromium 验证默认模式低能量回声静音、持续人声恢复、两段大积压音频均保留、断线重连和 finish 顺序。
+- **超级智能搜索（意图触发，不再逐条强搜）**：DeepSeek 与豆包维度共用同一套六语意图判定。明确“帮我找一下 / 帮我找找 / 查询 / 检索 / 凭什么 / 为什么 / 拿出证据 / 给出依据 / 来源 / 引用”、实时事实、推荐评测等触发搜索；问候、纯定义、创作、代码、普通翻译不搜，也不因“有附件”就自动搜索。总开关为 `DS_SUPER_SEARCH`，旧 `DS_FORCE_WEB_SEARCH` 仅保留兼容并固定为 `false`。
+- **搜索维度能力边界**：两个维度都支持网页检索；**文搜图 `image`、图搜图 `visual` 仍是豆包维度特有**。带图说“找相似/同款/帮我找找”走 visual，无图说“文字搜索图片/找几张图”走 image；DeepSeek 收到同类意图只执行自己的网页搜索，不调用豆包原生图片搜索。
+- **每次请求最多预检索一次**：主流程按搜索维度而不是模型通道执行，新增 `searchPrehandled/superSearchHandled` 阻止流式工具、非流式工具和旧前缀兜底重复搜索。Key 缺失或上游失败不堵死对话，会明确要求模型如实说明未能联网核对；工具模式仍可在检索后继续 fetch 正文。
+- **回归证据**：`tool/search_intent_test.dart` 覆盖 32 项，包括六语找图、明确查找、证据依据、排除闲聊/定义/创作，以及 DeepSeek 不得越权图片搜索；`tool/ast_frontend_test.js` 覆盖 12 项，包括默认模式持续人声、弱句首补发、大积压不取消音频、23 语种×6 界面语言。
 - **多语言全面复查**：五语 DOM 全量扫描（登录页 + 已登录 + 17 个预渲染面板 + 26 个动态面板 + `placeholder/title/aria-label/alt/data-tip`）残留 **0**；584 个 CJK key × 5 语词典覆盖 **0 缺失**（六语各 2280 条完全对齐）；补掉 relay 模型名 `[抗截断]gemini-3.8-flash（Gemini Flash）` 的六语映射。`missingReport` 剩余项均为 `＋` 符号、会话标题与英文模型 ID，属专有名词/用户数据，不翻译。
 - **插件配图在前端不显示**：后端日志里「插件配图 1/3 → URL」明明成功，界面却一片空白。根因是豆包图片搜索返回的签名 CDN（`p11-volcsearch-d-sign.byteimg.com`）把 URL 绑定到**签发搜索请求时的出口 IP**，而取图只走 `DIRECT`：搜索走系统代理、取图走直连，出口 IP 一变签名立刻 403，`<img>` 就退化成插件占位图标。现在取图先走与搜索完全相同的 `globalHTTPClient`，失败再退直连；并且**配图前先自取一次校验**，只有真正拿到字节的地址才写进卡片（取到的字节进 6 小时缓存，前端加载直接命中，不再多打一次上游）。
 - **刷新后卡片与配图全部消失（真凶）**：`/api/ds-chat/messages` 的出口 `_msgWithReasoningPreview()` 在重建 `DsMessage` 时漏传 `sources`，消息一离开流式状态，引用卡片和配图就再也回不到前端 —— 用户看到的就是「刚生成时有图，刷新/切会话后一片空白」。已补 `sources: m.sources`；同时修好 `parseDsMessageLine()` 读第 10 字段时多找一个 `|` 导致 sources 永远读空的问题，并把 sources 以 base64 写进 `.sts` 第 10 字段（纯 ASCII，不破坏旧数据行格式；续写正文时原样保留）。
@@ -124,14 +124,14 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，最小 Protobuf wire-format 编解码（不引入第三方 Pub 依赖），字段号**全部来自官方 proto 自动生成的常量**（见下条），不再手抄。
 - **协议真源**：`third_party/volc_ast/protos/` 是随仓库版本控制的官方 `.proto`；`tool/gen_ast_proto.dart` 直接解析它生成 `lib/src/gen/ast_proto.dart`（`AstF` 字段号 / `AstEvent` 事件码 / `AstW` wire type）。改 proto 后跑 `dart tool/gen_ast_proto.dart`，CI 用 `--check` 校验同步；生成物已入仓，运行期不需要 protoc、Python 或联网。
 - **回调与取消**：`151 SessionCanceled` 与 `153 SessionFailed` 同级处理（官方 Demo 语义），被上游取消会显式失败并触发前端重连，不再出现「界面显示同传中、实际已断流」。
-- **回声自打断抑制**：建会话即开 `TranslateRequest.denoise`。默认“连续播报”在译文播放期间发送等长静音，并在播放结束后保留 180ms 尾部，不让喇叭回声触发上游 VAD；“智能抢话”用自适应底噪阈值 + 160ms 持续人声确认，短噪声不会误打断，确认后补发候选句首；“耳机模式”完全关闭软件门控。选择持久化到 `dsc_ast_echo`。
+- **回声与防漏读**：建会话即开 `TranslateRequest.denoise`。默认“连续播报”和“智能抢话”都使用自适应底噪阈值 + 持续人声确认：短回声发送等长静音，持续人声会停止译文并补发包含弱句首的候选语音，不再无条件吞掉播报期整句话；“耳机模式”关闭软件门控。选择持久化到 `dsc_ast_echo`。
 - **音色与语种**：只有目标语种为 `zh`/`en`/`zhen` 才允许公版音色播报；`ja`/`ko`/`fr`/`de`/`es`/`pt`/`id` 等目标语种自动不传 `speaker_id` 并置 `is_custom_speaker=true`，走官方「复刻说话人本音」路径。
 - **鉴权**：默认 `X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。Key 填 `APPID|AccessToken`（竖线分隔）时自动改用官方 Demo 鉴权头 `X-Api-App-Key` + `X-Api-Access-Key`，两种控制台凭据形态均兼容。
 - **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`、静音 `250`（静默吞掉）。
-- **音频**：上行 16kHz/16bit/单声道，首包也统一按 80ms/2560B 合包；握手缓存和实时发送队列均只保留最新 2 秒，建连补发与实时音频经统一 FIFO 按 15ms/包节流，FinishSession 严格排在全部尾音之后。前端优先用 `AudioWorklet` 输出 10ms 帧，旧 WebView 回退 512 帧 `ScriptProcessor`。S2S 下行 24kHz PCM（官方默认 32float）；轻度播放积压按 1.06 倍速平滑追回，超过 1.5 秒才取消旧音频，避免只改时钟造成叠播。
+- **音频**：上行 16kHz/16bit/单声道，首包也统一按 80ms/2560B 合包；握手缓存和实时发送队列均只保留最新 2 秒，建连补发与实时音频经统一 FIFO 按 15ms/包节流，FinishSession 严格排在全部尾音之后。前端优先用 `AudioWorklet` 输出 10ms 帧，旧 WebView 回退 512 帧 `ScriptProcessor`。S2S 下行 24kHz PCM（官方默认 32float）；播放积压只按 1.08～1.16 倍速平滑追回，**不再取消任何已接收的排队音频**，避免整句漏读。
 - **语种**：S2T 20 外语 + 2 方言（粤语、上海话）；S2S 8 种（中/英/日/法/德/西/葡/印尼）；另支持官方特殊值 `zhen` 中英反转互译（源和目标同时选「中英互译」，逐句自动判定中↔英方向）。S2S 官方要求源或目标至少一个是中文/英语，前端与后端都会校验。
 - **入口**：豆包工具栏 →「豆包同声传译」。六语界面、字幕双栏、开始/结束、后台恢复。
-- **可复现验证**：`node tool/ast_frontend_test.js` 覆盖 8 项前端回归；`dart analyze` 全仓零问题；同传 35 个 `T()` 文案的六语覆盖零缺失。真实 Chromium + 模拟麦克风验证 AudioWorklet 出帧、播放期静音、恢复、重连和结束顺序；真实 Kewe WebSocket + 官方 Protobuf 模拟上游验证 ready/字幕/TTS/finished、80ms 包、最新 2 秒缓存和 12 秒握手超时。模拟验证不替代真实火山账号与手机外放验收。
+- **可复现验证**：`node tool/ast_frontend_test.js` 覆盖 12 项前端回归；`dart run tool/search_intent_test.dart` 覆盖 32 项搜索意图；`dart analyze` 全仓零问题；同传 35 个 `T()` 文案的六语覆盖零缺失。真实 Chromium + 模拟麦克风验证默认模式回声/持续人声、大积压不删音频、六语语种切换和结束顺序；真实 Kewe WebSocket + 官方 Protobuf 模拟上游验证 ready/字幕/TTS/finished、80ms 包、最新 2 秒缓存和 12 秒握手超时。模拟验证不替代真实火山账号与手机外放验收。
 - **官方文档**：[同声传译 2.0 API 接入文档](https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation2-0-api-access-documentation?lang=zh)。
 
 ## 通话语言与后台运行

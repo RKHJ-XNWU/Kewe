@@ -59,8 +59,7 @@
         lastAudioAt: 0,
         pendingChunks: [],
         pendingFlushTimer: null,
-        // 回声抑制不是固定阈值封麦：持续 160ms 的明显人声才确认抢话，
-        // 并把确认前的候选语音一并上行，避免吞掉句首。
+        // 两种软件回声模式都保留持续人声，阈值与确认时长不同。
         echoFloor: 0.008,
         noiseFloor: 0.004,
         bargeMs: 0,
@@ -69,7 +68,37 @@
         bargeUntil: 0,
         echoMode: 'stable',
         droppedPending: 0,
-        bgAnchor: null
+        bgAnchor: null,
+        langObserver: null
+    };
+
+    // 顺序固定为 zh / en / ja / ko / ru / fr。选择器只显示当前 UI 语言
+    // 的语种名 + 语种码，中文界面不会再被 Deutsch / Türkçe 等原名难住。
+    var AST_UI_LANGS = ['zh', 'en', 'ja', 'ko', 'ru', 'fr'];
+    var AST_LANG_NAMES = {
+        'zh': ['中文', 'Chinese', '中国語', '중국어', 'Китайский', 'Chinois'],
+        'en': ['英语', 'English', '英語', '영어', 'Английский', 'Anglais'],
+        'ja': ['日语', 'Japanese', '日本語', '일본어', 'Японский', 'Japonais'],
+        'ko': ['韩语', 'Korean', '韓国語', '한국어', 'Корейский', 'Coréen'],
+        'fr': ['法语', 'French', 'フランス語', '프랑스어', 'Французский', 'Français'],
+        'ru': ['俄语', 'Russian', 'ロシア語', '러시아어', 'Русский', 'Russe'],
+        'de': ['德语', 'German', 'ドイツ語', '독일어', 'Немецкий', 'Allemand'],
+        'es': ['西班牙语', 'Spanish', 'スペイン語', '스페인어', 'Испанский', 'Espagnol'],
+        'pt': ['葡萄牙语', 'Portuguese', 'ポルトガル語', '포르투갈어', 'Португальский', 'Portugais'],
+        'id': ['印尼语', 'Indonesian', 'インドネシア語', '인도네시아어', 'Индонезийский', 'Indonésien'],
+        'it': ['意大利语', 'Italian', 'イタリア語', '이탈리아어', 'Итальянский', 'Italien'],
+        'ar': ['阿拉伯语', 'Arabic', 'アラビア語', '아랍어', 'Арабский', 'Arabe'],
+        'tr': ['土耳其语', 'Turkish', 'トルコ語', '터키어', 'Турецкий', 'Turc'],
+        'ms': ['马来语', 'Malay', 'マレー語', '말레이어', 'Малайский', 'Malais'],
+        'vi': ['越南语', 'Vietnamese', 'ベトナム語', '베트남어', 'Вьетнамский', 'Vietnamien'],
+        'th': ['泰语', 'Thai', 'タイ語', '태국어', 'Тайский', 'Thaï'],
+        'nl': ['荷兰语', 'Dutch', 'オランダ語', '네덜란드어', 'Нидерландский', 'Néerlandais'],
+        'ro': ['罗马尼亚语', 'Romanian', 'ルーマニア語', '루마니아어', 'Румынский', 'Roumain'],
+        'pl': ['波兰语', 'Polish', 'ポーランド語', '폴리시어', 'Польский', 'Polonais'],
+        'cs': ['捷克语', 'Czech', 'チェコ語', '체코어', 'Чешский', 'Tchèque'],
+        'yue-CN': ['粤语', 'Cantonese', '広東語', '광둥어', 'Кантонский', 'Cantonais'],
+        'sh-CN': ['上海话', 'Shanghainese', '上海語', '상하이어', 'Шанхайский', 'Shanghaïen'],
+        'zhen': ['中英互译（自动）', 'Chinese ↔ English (auto)', '中国語 ↔ 英語（自動）', '중국어 ↔ 영어(자동)', 'Китайский ↔ английский (авто)', 'Chinois ↔ anglais (auto)']
     };
 
     function $(id) { return document.getElementById(id); }
@@ -99,12 +128,20 @@
         return m;
     }
 
+    function localizedLangName(code) {
+        var names = AST_LANG_NAMES[code];
+        if (!names) return code;
+        var ui = 'zh';
+        try {
+            ui = window.I18N && window.I18N.getLang ? window.I18N.getLang() : 'zh';
+        } catch (e) {}
+        var idx = AST_UI_LANGS.indexOf(ui);
+        return names[idx >= 0 ? idx : 0] || names[0];
+    }
+
     function langLabel(code) {
         code = String(code || '');
-        for (var i = 0; i < (V.langs || []).length; i++) {
-            if (V.langs[i].code === code) return V.langs[i].label || code;
-        }
-        return code;
+        return localizedLangName(code) || code;
     }
 
     function esc(s) {
@@ -160,19 +197,18 @@
         return out;
     }
 
-    // 播放译文时的回声具有突发性，真正的抢话则有持续性。
-    // 低能量直接当回声；超过自适应阈值的短噪声只进入候选区，不上行；
-    // 连续 160ms 才停止本地播报并放行，候选帧一起补发，句首不会丢。
+    // 播报期不能再无条件封麦：那会把用户同时说出的整句话永久吞掉。
+    // 默认 stable 与 smart 都保留真实候选语音，只有达到持续人声条件才打断；
+    // 触发后连候选区里的低能量句首一起补发，短回声/噪声仍发送等长静音。
     function filterEcho(frame, now) {
         var rms = rmsOf(frame);
         var frameMs = frame.length * 1000 / 16000;
         var playing = V.playUntilWall > now;
+        var stable = V.echoMode === 'stable';
+        var tail = !playing && stable && V.playUntilWall > 0 &&
+            now < V.playUntilWall + 180;
         if (V.echoMode === 'off') return frame;
-        if (!playing && V.echoMode === 'stable' && V.playUntilWall > 0 &&
-            now < V.playUntilWall + 180) {
-            return new Float32Array(frame.length);
-        }
-        if (!playing) {
+        if (!playing && !tail) {
             V.bargeMs = 0;
             V.bargeFrames = [];
             if (V.barging && now >= V.bargeUntil) V.barging = false;
@@ -181,37 +217,40 @@
             }
             return frame;
         }
-        if (V.echoMode === 'stable') return new Float32Array(frame.length);
         if (V.barging && now < V.bargeUntil) {
             if (rms > 0.012) V.bargeUntil = now + 700;
             return frame;
         }
         V.barging = false;
-        var threshold = Math.max(0.045, V.echoFloor * 2.8, V.noiseFloor * 5);
-        threshold = Math.min(0.11, threshold);
+
+        // 所有候选帧都保留，而不只保留高能量帧：爆破音之间的轻声、
+        // 句首弱音也属于原话，触发抢话时必须一并补回。
+        V.bargeFrames.push(frame);
+        var candidateSamples = V.bargeFrames.reduce(function (n, f) { return n + f.length; }, 0);
+        while (candidateSamples > 6400 && V.bargeFrames.length > 1) {
+            candidateSamples -= V.bargeFrames.shift().length; // 最多 400ms
+        }
+        var threshold = Math.max(stable ? 0.035 : 0.025,
+            V.echoFloor * (stable ? 2.6 : 2.2),
+            V.noiseFloor * (stable ? 4.5 : 4));
+        threshold = Math.min(stable ? 0.085 : 0.065, threshold);
         if (rms >= threshold) {
             V.bargeMs += frameMs;
-            V.bargeFrames.push(frame);
-            var joined = joinFrames(V.bargeFrames);
-            while (joined.length > 6400) { // 最多保留 400ms 候选语音
-                V.bargeFrames.shift();
-                joined = joinFrames(V.bargeFrames);
-            }
-            if (V.bargeMs >= 160) {
-                stopAudio();
-                V.barging = true;
-                V.bargeUntil = now + 700;
-                V.bargeMs = 0;
-                var speech = joinFrames(V.bargeFrames);
-                V.bargeFrames = [];
-                setStatus(T('检测到你说话，已停止译文播报'), 'ok');
-                return speech;
-            }
         } else {
             // 只学习“明显不是抢话”的回声，避免把用户声音学成新的底噪。
             V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.06) * 0.04);
-            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 2);
-            if (!V.bargeMs) V.bargeFrames = [];
+            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 1.5);
+        }
+        var needMs = stable ? 170 : 130;
+        if (V.bargeMs >= needMs) {
+            stopAudio();
+            V.barging = true;
+            V.bargeUntil = now + 700;
+            V.bargeMs = 0;
+            var speech = joinFrames(V.bargeFrames);
+            V.bargeFrames = [];
+            setStatus(T('检测到你说话，已停止译文播报'), 'ok');
+            return speech;
         }
         return new Float32Array(frame.length);
     }
@@ -295,6 +334,13 @@
         flushCurrent(kind);
     }
 
+    function playbackRateFor(backlog) {
+        // 只调速、不删音频：积压越大越不能靠清空队列“解决”，否则整句不读。
+        if (backlog > 1.0) return 1.16;
+        if (backlog > 0.45) return 1.08;
+        return 1;
+    }
+
     function playPcm(b64, rate, bits) {
         if (!V.playCtx || !b64) return;
         try {
@@ -320,17 +366,11 @@
             src.buffer = buf;
             src.connect(V.playCtx.destination);
             var now = V.playCtx.currentTime;
-            // 旧实现超过 350ms 就把 nextTime 拉回现在，却不取消已经排期的
-            // source：新旧音频叠在一起，听起来就是乱码/截断。只有积压失控
-            // 时才整体清空；轻度积压用 1.06 倍速平滑追回，不硬切音频。
+            // 已接收的译文一帧也不能因为积压而删除：轻度/中度积压通过
+            // 1.08～1.16 倍速平滑追回，保证长句和后续句子都会完整播报。
             var backlog = Math.max(0, V.nextTime - now);
-            if (backlog > 1.5) {
-                stopAudio();
-                now = V.playCtx.currentTime;
-                backlog = 0;
-            }
             if (V.nextTime < now + 0.035) V.nextTime = now + 0.035;
-            var playRate = backlog > 0.45 ? 1.06 : 1;
+            var playRate = playbackRateFor(backlog);
             try { src.playbackRate.value = playRate; } catch (e) {}
             try { src.start(V.nextTime); } catch (e) { return; }
             V.nextTime += buf.duration / playRate;
@@ -413,9 +453,9 @@
             opts.forEach(function (x) {
                 var o = document.createElement('option');
                 o.value = x.code;
-                // 语种名的本地化交给 i18n 的 DOM 翻译层（translateTree 的部分匹配），
-                // 这里不要重复翻译，避免双重处理。
-                o.textContent = x.label + ' (' + x.code + ')';
+                // 显式使用当前 UI 语言的名称；不要再依赖 DOM 部分匹配翻译，
+                // 否则 Deutsch/Türkçe 等母语名会在中文界面原样残留。
+                o.textContent = localizedLangName(x.code) + ' (' + x.code + ')';
                 sel.appendChild(o);
             });
             // 优先保留当前选择，其次恢复上次保存的选择；两者都不合法才回退。
@@ -491,6 +531,20 @@
         });
         ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
         loadLangs();
+        // 六语切换后立刻重建语种名称，保留当前源/目标选择。
+        if (!V.langObserver && window.MutationObserver && document.documentElement) {
+            V.langObserver = new window.MutationObserver(function () {
+                if (!V.open) return;
+                rebuildLangs();
+                if (V.active && V.ready) {
+                    setStatus(T('同传中 · {0} → {1}', langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
+                }
+            });
+            V.langObserver.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ['data-dsc-lang']
+            });
+        }
     }
 
     async function loadLangs() {
@@ -1037,7 +1091,11 @@
             queuePending: queuePending,
             drainPendingNow: drainPendingNow,
             onAudioFrame: onAudioFrame,
-            playPcm: playPcm
+            playPcm: playPcm,
+            playbackRateFor: playbackRateFor,
+            localizedLangName: localizedLangName,
+            langNames: AST_LANG_NAMES,
+            uiLangs: AST_UI_LANGS
         }
     };
 })();

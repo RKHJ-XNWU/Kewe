@@ -9025,12 +9025,7 @@
             state.webSearch = !state.webSearch;
             updateToolUI();
             saveToolState();
-            var isDbDim = (typeof dscDimKey === 'function' && dscDimKey() === 'db');
-            if (isDbDim) {
-                toast(dscT(state.webSearch ? '🌐 豆包搜索をオンにしました' : '🌐 豆包搜索をオフにしました'), 'info');
-            } else {
-                toast(dscT(state.webSearch ? '🌐 ウェブ検索をオンにしました' : '🌐 ウェブ検索をオフにしました'), 'info');
-            }
+            toast(dscT(state.webSearch ? '🌐 スーパー検索をオンにしました' : '🌐 スーパー検索をオフにしました'), 'info');
         });
 
         bind('dscDeepThinkBtn', 'click', function () {

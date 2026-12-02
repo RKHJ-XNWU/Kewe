@@ -128,6 +128,9 @@ Future<void> handleDsChatSendStream(
   /// 否则每一句普通聊天都会先跑一轮检索，首包被拖到数秒之后，
   /// 表现就是「豆包模式不是流式、非常慢」。
   bool webSearch = false,
+
+  /// 主流程已按维度执行过超级智能搜索，禁止在工具流中再次预检索。
+  bool searchPrehandled = false,
   ModelRouteDecision? route,
   String apiUrl = DS_API_URL,
 
@@ -350,7 +353,8 @@ Future<void> handleDsChatSendStream(
     //   模型可以继续调用其他 function tools。
     // preSources 非空说明上层 handleDsChatSend 已经检索过（同一请求），
     // 这里不再重复检索：重复会双倍消耗搜索额度并拖慢首包。
-    if ((webSearch || forcedSources.isNotEmpty) &&
+    if (!searchPrehandled &&
+        (webSearch || forcedSources.isNotEmpty) &&
         apiUrl == DS_API_URL &&
         preSources.isEmpty) {
       try {
@@ -421,7 +425,7 @@ Future<void> handleDsChatSendStream(
             level: reasoningLevel,
           ),
           mediaParts: mediaParts,
-          // 强制搜索：只要开了联网，第 0 轮就只给 web_search 并强制调用。
+          // 超级智能搜索：命中检索意图后，第 0 轮只给 web_search 并调用。
           forceWikiSearch: webSearch || forcedSources.isNotEmpty,
           onSources: (list) {
             mergeSources(list);
@@ -630,8 +634,9 @@ Future<void> handleDsChatSendStream(
           level: reasoningLevel,
         ),
         mediaParts: mediaParts,
-        // 强制搜索：开联网即第 0 轮强制检索。
-        forceSearch: webSearch || forcedSources.isNotEmpty,
+        // 已在主流程预检索时只保留工具能力，不强制第 0 轮再搜一次。
+        forceSearch:
+            (webSearch || forcedSources.isNotEmpty) && !searchPrehandled,
         onSources: (list) {
           mergeSources(list);
           final pg = dbSourcePluginOf(dbEffectiveSources(forcedSources));
@@ -1282,22 +1287,23 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //    显式信源前缀 / 插件视为用户已明确要求，必须检索。
   //    ★ 2026-11-24 严重修复：抖音百科信源非空时，无条件强制联网。
   //      否则「百科总开关开着、联网按钮开着，但插件仍被判定不联网」。
-  // ★ 本轮是否真的带了图片：带图时“找相似 / 这是哪 / 这是什么”要走
-  //   图搜图（visual），不能再当普通文字检索。
+  // ★★ 超级智能搜索总闸：两个维度共用“是否搜”的意图判定。
+  //    不再因“有附件”就自动检索，也不再每条消息强制消耗额度。
+  //    显式信源 / 插件视为用户明确要求，仍然必须检索。
   final hasImageAttachment = dsHasImageAttachment(fileIDs);
-  final searchIntent = dbWebSearchIntent(content,
+  final searchIntent = dbSearchModeIntent(content,
       forced: forcedSources.isNotEmpty, hasImage: hasImageAttachment);
   final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
           dbWikiSourcesNow.isNotEmpty ||
-          (webSearch && (searchIntent.need || fileIDs.isNotEmpty)));
+          (webSearch && searchIntent.need));
   if (dbWikiSourcesNow.isNotEmpty) {
-    logp('🧭 智能搜索：抖音百科插件启用，强制联网'
+    logp('🧭 超级智能搜索：抖音百科插件启用，按指定信源检索'
         '（信源=${dbWikiSourcesNow.join(",")}）');
   } else if (webSearch && !effectiveWebSearch) {
-    logp('🧭 智能搜索：跳过联网（${searchIntent.reason}）');
+    logp('🧭 超级智能搜索：本轮跳过联网（${searchIntent.reason}）');
   } else if (effectiveWebSearch) {
-    logp('🧭 强制搜索：本轮必定检索（${searchIntent.reason}）');
+    logp('🧭 超级智能搜索：识别到检索意图（${searchIntent.reason}）');
   }
 
   // ========== 小说模式分流 ==========
@@ -1494,20 +1500,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //      web_search / fetch（两者均为 DeepSeek 官方实现，豆包模式同样复用）；
   //   ③ 纯搜索模式（工具关闭）→ 豆包走豆包搜索 Global 预检索，DeepSeek 走官方搜索。
   //   这样「工具模式」和「联网搜索」两个按钮可以同时打开，不会互相强制关闭。
-  var dbNativeSearch = false;
-  if (effectiveWebSearch) {
-    final wikiOn = dbWikiPluginUsableNow;
-    if (wikiOn) {
-      // 插件与 function tools 并存；同名 function 已在混用通道内剔除。
-      logp('🔍 豆包模式：联网内容插件 + 工具模式并存');
-    } else if (useDoubao) {
-      dbNativeSearch = true;
-      logp('🔍 豆包模式：启用联网搜索（工具模式时改走 web_search/fetch 工具）');
-    } else {
-      final ctx = await buildWebSearchContext(content);
-      if (ctx.isNotEmpty) userPrompt += ctx;
-    }
+  // 普通检索统一在下方按“搜索维度”执行一次；不能按模型通道再搜一遍。
+  if (effectiveWebSearch && dbWikiPluginUsableNow) {
+    logp('🔍 超级智能搜索：联网内容插件 + 工具模式并存');
   }
+  var superSearchHandled = false;
   if (userPrompt.trim().isEmpty) userPrompt = '请查看上传的文件。';
 
   // ★★ 豆包维度：搜索只走「豆包搜索 Global 版」，绝不落到 DeepSeek / 方舟
@@ -1522,6 +1519,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   Uint8List? dbQueryImage;
   if (effectiveWebSearch &&
       chatDim == DS_DIM_DB &&
+      searchIntent.mode == 'visual' &&
       fileCtx.imageFileIds.isNotEmpty) {
     final meta = getDsFileMeta(fileCtx.imageFileIds.first);
     if (meta != null && meta.relPath.isNotEmpty) {
@@ -1537,27 +1535,30 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       }
     }
   }
-  // ★ 三种类型：visual（带图找相似/识别）/ image（文搜图）/ web
-  final dbSearchMode = dbSearchModeOfQuery(content,
-      hasImage: hasImageAttachment);
+  // 三种意图统一来自超级智能搜索判定，不再另跑一套关键词规则。
+  final dbSearchMode = searchIntent.mode;
 
-  // ★★ 强制搜索（2026-12-03 用户要求）：
-  //   DeepSeek 维度与豆包维度一致 —— 只要联网开关打开，本轮必定先检索一次。
-  //   工具模式也不再跳过：先把结果搜回来注入本轮上下文，模型再决定是否
-  //   继续调用其他工具，避免「模型想了想不搜，凭记忆答」。
+  // ★★ 超级智能搜索：两个维度共用意图，只按意图触发一次。
+  //   豆包维度支持 web/image/visual；DeepSeek 维度只走自己的网页搜索，
+  //   文搜图、图搜图仍是豆包维度特有，不跨维度调用。
   if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow) {
+    superSearchHandled = true;
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
     final queryImage = dbQueryImage;
-    final searchType = queryImage != null
-        ? 'visual'
-        : (dbSearchMode == 'image' ? 'image' : 'web');
+    final searchType = superSearchTypeForDimension(
+      doubaoDimension: true,
+      mode: queryImage != null ? 'visual' : dbSearchMode,
+    );
     final searchQuery = content.trim().isEmpty
-        ? (searchType == 'visual' ? '同款图片' : '图片')
+        ? (searchType == 'visual'
+            ? '同款图片'
+            : (searchType == 'image' ? '图片' : '相关内容'))
         : content.trim();
     if (searchKey.isEmpty) {
-      // 强制搜索下不能把对话堵死：Key 没配就降级为普通回答，只记日志。
-      logp('⚠️ 强制搜索：豆包搜索 Key 未配置，本轮降级为普通回答'
+      logp('⚠️ 超级智能搜索：豆包搜索 Key 未配置，本轮降级为普通回答'
           '（设置 → 豆包設定 → 豆包搜索 API Key）');
+      userPrompt += '\n\n【超级智能搜索未执行：豆包搜索 API Key 未配置。'
+          '请明确告知用户本次未能联网核对，不要虚构搜索结果。】';
     } else {
       final sr = await dbGlobalSearch(
         apiKey: searchKey,
@@ -1568,8 +1569,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         maxSnippetLength: 800,
       );
       if (!sr.ok) {
-        // 上游偶发失败也不能中断对话：降级继续，并如实标注检索失败。
-        logp('⚠️ 强制搜索失败（$searchType）：${sr.error}'
+        logp('⚠️ 超级智能搜索失败（$searchType）：${sr.error}'
             '${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
         userPrompt += '\n\n【本轮联网检索失败：${sr.error}。'
             '请用已有知识回答，并明确告知用户本次未能联网核对。】';
@@ -1582,12 +1582,32 @@ Future<void> handleDsChatSend(HttpRequest req) async {
               '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
         }
         doubaoSearchHandled = true;
-        logp('🔍 豆包搜索 Global 版（强制）：type=$searchType '
+        logp('🔍 豆包搜索 Global 版（超级智能）：type=$searchType '
             'docs=${sr.docs.length}/${sr.total} request_id=${sr.requestId}');
       }
     }
-  } else if (effectiveWebSearch && chatDim != DS_DIM_DB) {
-    logp('🔍 非豆包维度：搜索保持该维度原有通道（强制搜索已开启）');
+  } else if (effectiveWebSearch &&
+      chatDim != DS_DIM_DB &&
+      !dbWikiPluginUsableNow) {
+    superSearchHandled = true;
+    final searchType = superSearchTypeForDimension(
+      doubaoDimension: false,
+      mode: dbSearchMode,
+    );
+    try {
+      final ctx = await buildWebSearchContext(content);
+      if (ctx.isNotEmpty) userPrompt += ctx;
+      if (dbSearchMode == 'image' || dbSearchMode == 'visual') {
+        userPrompt += '\n\n【搜索维度说明】文搜图/图搜图是豆包维度特有功能；'
+            '当前 DeepSeek 维度已按相同用户意图执行网页搜索，'
+            '不得声称调用了豆包原生图片搜索。';
+      }
+      logp('🔍 DeepSeek 超级智能搜索：type=$searchType，原始意图=$dbSearchMode');
+    } catch (e) {
+      logp('⚠️ DeepSeek 超级智能搜索失败: $e');
+      userPrompt += '\n\n【本轮 DeepSeek 网页检索失败：$e。'
+          '请明确告知用户本次未能联网核对。】';
+    }
   }
 
   if (longTextMode) {
@@ -1756,25 +1776,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     logp('🧠 媒体/工具思考状态: ${deepThink ? 'enabled' : 'disabled'}'
         '，保留 reasoning_effort=${dbExtraBody['reasoning_effort'] ?? '未设置'}');
   }
-  // ★ 最终决定联网方式：工具模式与 web_search_options 互斥。
-  //   工具模式开着时不附加 web_search_options（避免方舟拒绝），
-  //   改由模型通过 web_search / fetch 工具联网；工具模式关闭时才用原生搜索。
-  if (dbNativeSearch && useTools) {
-    dbNativeSearch = false;
-    logp('🌐 工具模式 + 联网搜索并存：通过 web_search/fetch 工具联网（不附加 web_search_options）');
-  }
+  // 超级智能搜索已在上方按维度完成；这里不再附加另一套原生搜索，
+  // 避免一次用户请求重复检索、重复计费。工具模式仍可继续 fetch 网页正文。
   if (doubaoSearchHandled) {
-    // 豆包搜索已经在本轮预检索并注入；不能再附加方舟 web_search_options，
-    // 否则会重复检索、重复计费，也违背「豆包维度只用豆包搜索」。
-    dbNativeSearch = false;
-    logp('🌐 豆包搜索 Global 已接管本轮检索（不再附加 web_search_options）');
-  }
-  if (dbNativeSearch) {
-    dbExtraBody = <String, dynamic>{
-      ...dbExtraBody,
-      'web_search_options': dbWebSearchOptions(searchType: 'mandatory'),
-    };
-    logp('🌐 启用豆包原生搜索（web_search_options=mandatory，无需工具模式，每月 2 万次免费额度）');
+    logp('🌐 豆包搜索 Global 已接管本轮检索（不附加 web_search_options）');
   }
 
   // DeepSeek 通道不具备音视频理解能力，如实告知而不是假装已读
@@ -1848,7 +1853,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         ? dbIntentSystemRule(dbIntent, uiLang)
         : dbIntentFallbackSearchRule(dbIntent, uiLang);
     if (rule.isNotEmpty) sysParts.add(rule);
-    if (!useDoubao) {
+    if (!useDoubao && !superSearchHandled) {
       final sCfg = getDbConfig();
       final sKey = sCfg.doubaoSearchApiKey.trim();
       if (sKey.isEmpty) {
@@ -1974,6 +1979,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     await handleDsChatSendStream(req, callKey, model, apiMessages, maxTokens,
         temperature, rounds, sessionID, content, fileIDs, useTools,
         webSearch: effectiveWebSearch,
+        searchPrehandled: superSearchHandled,
         route: route,
         apiUrl: callUrl,
         extraBody: dbExtraBody,
@@ -2009,7 +2015,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       ...apiMessages,
     ];
     // 非流式工具模式同样不能吞掉非豆包前缀：先检索，再交给模型。
-    if (forcedSources.isNotEmpty && callUrl == DS_API_URL) {
+    if (!superSearchHandled &&
+        forcedSources.isNotEmpty &&
+        callUrl == DS_API_URL) {
       try {
         final prefixCtx = await buildWebSearchContext(content);
         if (prefixCtx.trim().isNotEmpty) {
@@ -2135,8 +2143,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
           level: level,
         ),
         mediaParts: dbMediaParts,
-        // 强制搜索：开联网即第 0 轮强制检索。
-        forceSearch: webSearch || forcedSources.isNotEmpty,
+        // 已在主流程预检索时只保留工具能力，不强制第 0 轮再搜一次。
+        forceSearch:
+            (webSearch || forcedSources.isNotEmpty) && !superSearchHandled,
       );
       reply = cb.toString();
       reasoning = rb.toString();

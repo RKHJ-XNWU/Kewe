@@ -80,9 +80,12 @@ test('sustained speech triggers once and replays the sentence onset', () => {
     V.noiseFloor = 0.004;
     V.sources = [];
     let out;
-    for (let i = 0; i < 16; i++) out = T.filterEcho(frame(0.12), 1000 + i * 10);
+    for (let i = 0; i < 16; i++) {
+        const candidate = T.filterEcho(frame(0.12), 1000 + i * 10);
+        if (V.barging) { out = candidate; break; }
+    }
     assert.strictEqual(V.barging, true);
-    assert.strictEqual(out.length, 16 * 160);
+    assert.strictEqual(out.length, 13 * 160);
     assert(out.every(v => Math.abs(v - 0.12) < 1e-6));
     assert.strictEqual(V.playUntilWall, 0);
 });
@@ -110,6 +113,89 @@ test('finish drains every queued audio packet before finish can be sent', () => 
     assert.deepStrictEqual(sent, ['a1', 'a2', 'a3']);
     assert.strictEqual(V.pendingChunks.length, 0);
     V.ws = null;
+});
+
+test('default continuous mode preserves sustained speech instead of muting it', () => {
+    V.echoMode = 'stable';
+    V.playUntilWall = 10000;
+    V.bargeMs = 0;
+    V.bargeFrames = [];
+    V.barging = false;
+    V.echoFloor = 0.008;
+    V.noiseFloor = 0.004;
+    V.sources = [];
+    let out;
+    for (let i = 0; i < 17; i++) {
+        const candidate = T.filterEcho(frame(0.12), 1000 + i * 10);
+        if (V.barging) { out = candidate; break; }
+    }
+    assert.strictEqual(V.barging, true);
+    assert.strictEqual(out.length, 17 * 160);
+    assert(out.every(v => Math.abs(v - 0.12) < 1e-6));
+});
+
+test('barge-in replay includes quiet onset and loud speech together', () => {
+    V.echoMode = 'smart';
+    V.playUntilWall = 10000;
+    V.bargeMs = 0;
+    V.bargeFrames = [];
+    V.barging = false;
+    V.echoFloor = 0.008;
+    V.noiseFloor = 0.004;
+    V.sources = [];
+    let out;
+    for (let i = 0; i < 5; i++) assert(isSilent(T.filterEcho(frame(0.005), 1000 + i * 10)));
+    for (let i = 0; i < 13; i++) {
+        const candidate = T.filterEcho(frame(0.12), 1050 + i * 10);
+        if (V.barging) { out = candidate; break; }
+    }
+    assert.strictEqual(out.length, 18 * 160);
+    assert(Math.abs(out[0] - 0.005) < 1e-6);
+    assert(Math.abs(out[out.length - 1] - 0.12) < 1e-6);
+});
+
+test('large playback backlog never cancels queued audio', () => {
+    assert.strictEqual(T.playbackRateFor(0.2), 1);
+    assert.strictEqual(T.playbackRateFor(0.5), 1.08);
+    assert.strictEqual(T.playbackRateFor(5), 1.16);
+    let oldStopped = false;
+    const oldSource = { stop() { oldStopped = true; } };
+    let newSource;
+    V.sources = [oldSource];
+    V.nextTime = 15;
+    V.playUntilWall = Date.now() + 5000;
+    V.playCtx = {
+        currentTime: 10,
+        destination: {},
+        createBuffer() { return { duration: 1, getChannelData() { return new Float32Array(1); } }; },
+        createBufferSource() {
+            newSource = { connect() {}, start() {}, stop() {}, playbackRate: { value: 1 } };
+            return newSource;
+        }
+    };
+    const pcm = Buffer.alloc(4); pcm.writeFloatLE(0.1, 0);
+    T.playPcm(pcm.toString('base64'), 24000, 32);
+    assert.strictEqual(oldStopped, false);
+    assert.strictEqual(V.sources[0], oldSource);
+    assert.strictEqual(newSource.playbackRate.value, 1.16);
+    V.sources = [];
+    V.playCtx = null;
+});
+
+test('all 23 AST language names are localized in six UI languages', () => {
+    const codes = Object.keys(T.langNames);
+    assert.strictEqual(codes.length, 23);
+    assert.strictEqual(T.uiLangs.length, 6);
+    for (const code of codes) {
+        const names = T.langNames[code];
+        assert.strictEqual(names.length, 6, code);
+        for (let i = 0; i < T.uiLangs.length; i++) {
+            window.I18N = { getLang() { return T.uiLangs[i]; } };
+            assert.strictEqual(T.localizedLangName(code), names[i]);
+            assert(names[i].trim().length > 0);
+        }
+    }
+    delete window.I18N;
 });
 
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

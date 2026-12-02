@@ -1,31 +1,23 @@
 // ============================================================
-// search_intent.dart —— 智能搜索判定（不是“每条消息都搜”）
+// search_intent.dart —— 超级智能搜索：统一判定“什么时候搜、搜什么、怎么搜”。
 //
-// 用户点开「联网搜索」只代表允许联网，不代表强制每条消息都烧额度。
-// 这里在服务端统一判定：只有消息确实需要实时 / 外部信息时才检索。
-// 纯问候、定义、闲聊、代码解释、创作等内部知识可答的内容一律跳过。
-//
-// ★ 2026-12-03 大幅重写（用户要求“大幅提升智能搜索的智能程度”）：
-//   · 六语「搜索动词」表：找一下 / 找找 / 帮我找 / 查询 / 搜一下 /
-//     find / look for / 探して / 찾아 / найди / cherche 一律视为
-//     “用户明确要检索”，不再需要用户说出“搜索”两个字；
-//   · 区分三种检索类型：web（文搜文）、image（文搜图）、visual（图搜图）。
-//     带图 + “找相似 / 同款 / 这是哪 / 这是什么” → visual；
-//     “帮我找一下相似的图片” → image；
-//   · 新增推荐 / 评测 / 教程 / 价格这类“必须外部信息”的事实域；
-//   · 保留负向抑制：创作、代码、翻译、问候、纯定义一律不搜。
+// DeepSeek 维度与豆包维度共用同一套意图判定：明确查找 / 查询 / 为什么 /
+// 凭什么 / 证据依据来源必须检索；新闻、价格、推荐等外部信息也需要检索；
+// 问候、身份、纯创作、纯代码、普通翻译不浪费搜索额度。
+// 能力边界：web 两个维度都有；image（文搜图）和 visual（图搜图）只属于
+// 豆包维度，DeepSeek 不得越权调用豆包原生图片搜索。
+// 判定全部走确定性规则，不额外调用模型、不增加一次模型 API 往返。
 // ============================================================
 
 import 'doubao_search.dart';
 
-/// ★ 强制搜索总开关（2026-12-03 用户要求）。
-///
-/// DeepSeek 维度与豆包维度一视同仁：只要「联网搜索」开关打开，本轮
-/// **一律先检索一次**，不再由智能判定把消息拦下来。智能判定从此只负责
-/// 「搜什么类型」（web / image / visual），不再负责「搜不搜」。
-///
-/// 关掉它即可回到旧的“按需检索”行为（纯问候、创作、代码不搜）。
-const bool DS_FORCE_WEB_SEARCH = true;
+/// 超级智能搜索总开关：启用统一意图判定，而不是无条件搜索每条消息。
+const bool DS_SUPER_SEARCH = true;
+
+/// 旧常量仅保留源码兼容；强制搜索策略已被意图触发式超级智能搜索取代。
+@Deprecated(
+    'Use DS_SUPER_SEARCH; searches are intent-triggered, not unconditional')
+const bool DS_FORCE_WEB_SEARCH = false;
 
 /// 强正信号：用户明确在要求“去外面找东西”（六语）。
 ///
@@ -35,6 +27,7 @@ final RegExp _searchVerbRe = RegExp(
   // —— 中文：找系 ——
   r'找一下|找一找|找找|帮我找|帮忙找|给我找|替我找|帮找|寻找|寻一下|'
   r'找一张|找几张|找张|找点|找份|找一份|找些|找几个|找一段|'
+  r'找一些|找一点|找一个|找一款|找一种|找一本|找一部|找个|找下|'
   // —— 中文：搜系 ——
   r'搜一下|搜一搜|搜搜|搜搜看|搜索|搜个|搜点|'
   // —— 中文：查系 ——
@@ -68,13 +61,17 @@ final RegExp _searchVerbRe = RegExp(
   caseSensitive: false,
 );
 
-/// 来源 / 依据 / 引用：用户要“出处”，即使问题本身简单也必须查。
+/// 原因质疑 / 来源依据 / 事实核验：必须拿外部证据，不能只凭模型记忆。
 final RegExp _sourceRe = RegExp(
+  r'为什么|为何|凭什么|有何依据|依据是什么|证据是什么|来源是什么|'
+  r'拿出证据|给出依据|拿出依据|证明一下|怎么证明|拿什么证明|'
+  r'事实核查|核实一下|查证|验证一下|真的假的|是真是假|'
   r'来源|依据|出处|引用|证据|原文|报道|参考(资料|文献)?|资料|文献|链接|'
-  r'根拠|出典|情報源|証拠|ソース|'
-  r'출처|근거|원문|'
-  r'источник|ссылк|доказательств|'
-  r'source|citation|reference|evidence|proof|link',
+  r'なぜ|どうして|根拠|出典|情報源|証拠|ソース|裏付け|検証|ファクトチェック|'
+  r'왜|근거|증거|출처|원문|검증|팩트|'
+  r'почему|источник|ссылк|доказательств|докаж|проверь|факт|'
+  r'pourquoi|preuve|prouve|justifie|source|citation|reference|evidence|proof|'
+  r'link|why|prove|fact[- ]?check|verify|substantiate|back\s+up',
   caseSensitive: false,
 );
 
@@ -251,16 +248,8 @@ final RegExp _urlRe = RegExp(r'https?://|www\.', caseSensitive: false);
   }
   final low = text.toLowerCase();
 
-  // 0) 强制搜索：联网开关已开 → 本轮一律先检索。
-  //    这里只判“搜哪种”，不再判“搜不搜”。
-  if (DS_FORCE_WEB_SEARCH) {
-    final m = _imageModeOf(text, hasImage: hasImage);
-    return (
-      need: true,
-      mode: m.isEmpty ? 'web' : m,
-      reason: '强制搜索：联网开关已开，本轮一律先检索',
-    );
-  }
+  // 0) 超级智能搜索只决定“是否搜、搜什么”，不无条件检索每条消息。
+  //    DS_FORCE_WEB_SEARCH 已废弃并固定为 false，保留仅为旧源码兼容。
 
   // 1) 链接：用户给了 URL，默认需要抓取/核对。
   if (_urlRe.hasMatch(low)) {
@@ -339,10 +328,22 @@ String _imageModeOf(String text, {required bool hasImage}) {
   if (dbIsImageGenIntent(text)) return '';
   final low = text.toLowerCase();
   if (hasImage && _visualRe.hasMatch(low)) return 'visual';
+  // 带图 + 明确查找（“帮我找找/找一下”）也是图搜图，不再漏回 web。
+  if (hasImage && _searchVerbRe.hasMatch(low)) return 'visual';
   // 带图 + “这张图 / 图里 / 图中” → 用户在问这张图本身，走图搜图。
   if (hasImage && _thisImageRe.hasMatch(low)) return 'visual';
   for (final w in _imageWords) {
     if (low.contains(w)) return 'image';
   }
   return '';
+}
+
+/// 维度能力隔离：原生文搜图/图搜图只属于豆包维度。
+/// DeepSeek 维度复用相同意图判定，但最终只走自己的网页搜索。
+String superSearchTypeForDimension({
+  required bool doubaoDimension,
+  required String mode,
+}) {
+  if (doubaoDimension && (mode == 'image' || mode == 'visual')) return mode;
+  return 'web';
 }
