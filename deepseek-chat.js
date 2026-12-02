@@ -1562,21 +1562,21 @@
 
         var html = '<span class="dsc-usage-chip" title="' + dscT('この返信の実際の token 消費量：モデル API が返す usage（課金基準）による値であり、ローカル推定ではありません') + '">';
         html += '<span class="ic">⛁</span>';
-        html += '<span>' + dscT('入力') + ' <b>' + fmtTokNum(prompt) + '</b></span>';
+        html += '<span>' + dscT('stat_input') + ' <b>' + fmtTokNum(prompt) + '</b></span>';
         html += '<span class="dsc-usage-sep">·</span>';
-        html += '<span>' + dscT('キャッシュ命中') + ' <b class="dsc-usage-hit">' + fmtTokNum(hit) + '</b></span>';
+        html += '<span>' + dscT('stat_cache_hit') + ' <b class="dsc-usage-hit">' + fmtTokNum(hit) + '</b></span>';
         html += '<span class="dsc-usage-sep">·</span>';
-        html += '<span>' + dscT('未命中') + ' <b class="dsc-usage-miss">' + fmtTokNum(miss) + '</b></span>';
+        html += '<span>' + dscT('stat_miss') + ' <b class="dsc-usage-miss">' + fmtTokNum(miss) + '</b></span>';
         html += '<span class="dsc-usage-sep">·</span>';
-        html += '<span>' + dscT('出力') + ' <b class="dsc-usage-out">' + fmtTokNum(outTok) + '</b></span>';
+        html += '<span>' + dscT('stat_output') + ' <b class="dsc-usage-out">' + fmtTokNum(outTok) + '</b></span>';
         if (audioTok > 0) {
             html += '<span class="dsc-usage-sep">·</span>';
             html += '<span>' + dscT('音声入力') + ' <b class="dsc-usage-audio">' + fmtTokNum(audioTok) + '</b></span>';
         }
         html += '<span class="dsc-usage-sep">·</span>';
-        html += '<span>' + dscT('合計') + ' <b>' + fmtTokNum(total) + '</b></span>';
+        html += '<span>' + dscT('stat_total') + ' <b>' + fmtTokNum(total) + '</b></span>';
         if (calls > 1) {
-            html += '<span class="dsc-usage-sep">·</span><span>' + calls + ' ' + dscT('回呼び出し') + '</span>';
+            html += '<span class="dsc-usage-sep">·</span><span>' + calls + ' ' + dscT('stat_calls') + '</span>';
         }
         html += '</span>';
         return html;
@@ -1804,13 +1804,13 @@
 
     function dscFmtCost(cost) {
         if (cost == null || isNaN(cost)) return '';
-        if (cost === 0) return '0 元';
+        if (cost === 0) return '0 ' + dscT('cost_currency_yuan');
         // 単価は「元 / 100 万 tokens」のため 1 回の翻訳は 0.00x 元台。
         // 丸めで有効数字が落ちないよう、金額帯ごとに表示桁を広げる
-        if (cost < 0.0001) return cost.toFixed(8) + ' 元';
-        if (cost < 0.01) return cost.toFixed(6) + ' 元';
-        if (cost < 1) return cost.toFixed(4) + ' 元';
-        return cost.toFixed(2) + ' 元';
+        if (cost < 0.0001) return cost.toFixed(8) + ' ' + dscT('cost_currency_yuan');
+        if (cost < 0.01) return cost.toFixed(6) + ' ' + dscT('cost_currency_yuan');
+        if (cost < 1) return cost.toFixed(4) + ' ' + dscT('cost_currency_yuan');
+        return cost.toFixed(2) + ' ' + dscT('cost_currency_yuan');
     }
     
     function dscCostChipHtml(u, model) {
@@ -1820,8 +1820,8 @@
         var tagTxt = r.perRequest
             ? dscT('リクエストごとの課金')
             : (r.tiered
-                ? (r.tierLabel || dscT('統一単価'))
-                : (r.flat ? dscT('統一単価') : (r.peak ? dscT('ピーク') : dscT('アイドル'))));
+                ? (r.tierLabel || dscT('cost_flat_rate'))
+                : (r.flat ? dscT('cost_flat_rate') : (r.peak ? dscT('ピーク') : dscT('アイドル'))));
         var tip;
         if (r.perRequest) {
             tip = dscT('固定価格（リクエストごとの課金）：') + r.perRequest + ' ' + dscT('元/リクエスト') +
@@ -1863,7 +1863,7 @@
             tip += ' · ' + dscT('音声入力') + ' ' + fmtTokNum(r.audio);
         }
         var costTxt = r.tiered
-            ? (r.cost.toFixed(6) + ' 元')
+            ? (r.cost.toFixed(6) + ' ' + dscT('cost_currency_yuan'))
             : dscFmtCost(r.cost);
         return '<span class="dsc-cost-chip" title="' + escapeHtml(tip) + '">' +
             '<span class="ic">💰</span>' +
@@ -3409,7 +3409,7 @@
                 '<div class="dsc-think-panel">' +
                 '<div class="dsc-think-header">' +
                 '<span class="icon">🧠</span>' +
-                '<span class="label">' + dscT('推論過程とツール呼び出しの記録') + '</span>' +
+                '<span class="label">' + dscT('msg_reasoning_card_title') + '</span>' +
                 '<span class="arrow">›</span>' +
                 '</div>' +
                 '<div class="dsc-think-body">' + escapeHtml(m.reasoning) + loadFullBtn + '</div>' +
@@ -3418,13 +3418,13 @@
 
         var copyBtnHtml = '';
         if (typeof idx === 'number') {
-            copyBtnHtml = '<button class="dsc-msg-copy-btn" data-idx="' + idx + '" title="' + dscT('このメッセージをコピー') + '">📋 ' + dscT('コピー') + '</button>';
+            copyBtnHtml = '<button class="dsc-msg-copy-btn" data-idx="' + idx + '" title="' + dscT('このメッセージをコピー') + '">📋 ' + dscT('msg_action_copy') + '</button>';
         }
         // ★ 翻訳ボタン（AI の返信のみ／コピーボタンの直前）と翻訳結果ブロック
         var translateBtnHtml = '';
         var translationHtml = '';
         if (!isUser && typeof idx === 'number') {
-            translateBtnHtml = '<button class="dsc-msg-translate-btn" data-idx="' + idx + '" title="' + dscT('この返信を中国語に翻訳') + '">🌐 ' + dscT('翻訳') + '</button>';
+            translateBtnHtml = '<button class="dsc-msg-translate-btn" data-idx="' + idx + '" title="' + dscT('この返信を中国語に翻訳') + '">🌐 ' + dscT('msg_action_translate') + '</button>';
             if (m._translation) {
                 translationHtml = '<div class="dsc-msg-translation">' + dscTransBoxHtml(m) + '</div>';
             } else {
@@ -3433,7 +3433,7 @@
         }
         var speakBtnHtml = '';
         if (!isUser && typeof idx === 'number') {
-            speakBtnHtml = '<button class="dsc-msg-speak-btn" data-idx="' + idx + '" title="' + dscT('このメッセージを読み上げ') + '">' + dscT('🔊 読み上げ') + '</button>';
+            speakBtnHtml = '<button class="dsc-msg-speak-btn" data-idx="' + idx + '" title="' + dscT('このメッセージを読み上げ') + '">' + '🔊 ' + dscT('msg_action_speak') + '</button>';
         }
 
         var usageHtml = (!isUser && m.usage) ? dsUsageBlockHtml(m.usage, m.model || state.currentModel) : '';
@@ -4175,7 +4175,7 @@
                 if (toolModeActive) {
                     thinkLabel.textContent = dscT('🤖 思考チェーンとツール呼び出しの記録（全 ' + toolRound + ' ラウンド）');
                 } else {
-                    thinkLabel.textContent = dscT('推論過程とツール呼び出しの記録');
+                    thinkLabel.textContent = dscT('msg_reasoning_card_title');
                 }
             }
             // ★ ツールモード：終了後も思考チェーンを展開したまま表示。通常モードでは折りたたむ
@@ -4254,8 +4254,8 @@
                 '<span class="dsc-msg-time">' + formatTime(aiMessage.createdAt) + '</span>' +
                 thinkTimeHtml +
                 streamTranslateHtml +
-                '<button class="dsc-msg-copy-btn" data-idx="' + idx + '" title="このメッセージをコピー">📋 コピー</button>' +
-                '<button class="dsc-msg-speak-btn" data-idx="' + idx + '" title="' + dscT('このメッセージを読み上げ') + '">' + dscT('🔊 読み上げ') + '</button>';
+                '<button class="dsc-msg-copy-btn" data-idx="' + idx + '" title="' + dscT('このメッセージをコピー') + '">📋 ' + dscT('msg_action_copy') + '</button>' +
+                '<button class="dsc-msg-speak-btn" data-idx="' + idx + '" title="' + dscT('このメッセージを読み上げ') + '">' + '🔊 ' + dscT('msg_action_speak') + '</button>';
         }
 
         aiMsgEl.dataset.idx = String(idx);
@@ -4430,8 +4430,8 @@
         var btn = document.createElement('button');
         btn.className = 'dsc-msg-continue-btn';
         btn.setAttribute('data-idx', String(lastAi));
-        btn.setAttribute('title', '生成を続ける');
-        btn.textContent = dscT('▶ 生成を続ける');
+        btn.setAttribute('title', dscT('msg_continue_generation'));
+        btn.textContent = '▶ ' + dscT('msg_continue_generation');
         meta.appendChild(btn);
     }
 
@@ -7732,7 +7732,7 @@
         if (!playList.length) throw new Error(dscT('音声合成に失敗しました'));
         if (_ttsAborted(gen)) return;
 
-        if (btnElement) btnElement.textContent = (total > 1 ? ('▶ ' + dscT('status_playing')) : '⏸ ' + dscT('status_playing'));
+        if (btnElement) btnElement.textContent = (total > 1 ? ('▶ ' + dscT('msg_speak_playing')) : '⏸ ' + dscT('msg_speak_playing'));
 
         for (var qi = 0; qi < playList.length; qi++) {
             if (_ttsAborted(gen)) return;
@@ -9305,38 +9305,14 @@ function highlightInElement(root, keyword) {
   if (window.__dscSpeakStateL10n) return;
   window.__dscSpeakStateL10n = true;
 
-  var MAP = {
-    ja: { playing: '再生中' },
-    zh: { playing: '播放中' },
-    en: { playing: 'Playing' },
-    fr: { playing: 'Lecture' },
-    ru: { playing: 'Воспроизведение' },
-    ko: { playing: '재생 중' }
-  };
-
-  function curLang() {
+  function target() {
     try {
-      if (window.I18N) {
-        if (typeof I18N.getLang === 'function') {
-          var a = String(I18N.getLang() || '');
-          if (a) return a.slice(0, 2).toLowerCase();
-        }
-        if (typeof I18N.lang === 'string' && I18N.lang) return I18N.lang.slice(0, 2).toLowerCase();
-        if (typeof I18N.current === 'string' && I18N.current) return I18N.current.slice(0, 2).toLowerCase();
+      if (window.I18N && typeof window.I18N.t === 'function') {
+        var v = window.I18N.t('msg_speak_playing');
+        if (v && v !== 'msg_speak_playing') return v;
       }
     } catch (e) {}
-    try {
-      var h = document.documentElement.getAttribute('lang') || '';
-      if (h) return h.slice(0, 2).toLowerCase();
-      var l = localStorage.getItem('dsc_lang') || localStorage.getItem('lang') || '';
-      if (l) return String(l).slice(0, 2).toLowerCase();
-    } catch (e) {}
-    return 'zh';
-  }
-
-  function target() {
-    var l = curLang();
-    return MAP[l] || MAP.zh;
+    return '播放中';
   }
 
   var SEL = '.dsc-trans-speak-btn,.dsc-speak-btn,.dsc-msg-speak-btn';
@@ -9345,11 +9321,11 @@ function highlightInElement(root, keyword) {
     if (!el || el.nodeType !== 1) return;
     var p = target();
     var t = el.textContent || '';
-    if (t.indexOf('再生中') >= 0) el.textContent = t.replace(/\u518d\u751f\u4e2d/g, p.playing);
+    if (t.indexOf('再生中') >= 0) el.textContent = t.replace(/\u518d\u751f\u4e2d/g, p);
     var ti = el.getAttribute('title');
-    if (ti && ti.indexOf('再生中') >= 0) el.setAttribute('title', ti.replace(/\u518d\u751f\u4e2d/g, p.playing));
+    if (ti && ti.indexOf('再生中') >= 0) el.setAttribute('title', ti.replace(/\u518d\u751f\u4e2d/g, p));
     var al = el.getAttribute('aria-label');
-    if (al && al.indexOf('再生中') >= 0) el.setAttribute('aria-label', al.replace(/\u518d\u751f\u4e2d/g, p.playing));
+    if (al && al.indexOf('再生中') >= 0) el.setAttribute('aria-label', al.replace(/\u518d\u751f\u4e2d/g, p));
   }
 
   function scan(root) {

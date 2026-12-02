@@ -850,6 +850,21 @@ I18N.add('ko',`
     ミステリー|미스터리
     ⏸ 再生中|⏸ 재생 중
     status_playing|재생 중
+    msg_action_translate|번역
+    msg_action_copy|복사
+    msg_action_speak|읽기
+    msg_speak_playing|재생 중
+    msg_continue_generation|계속 생성
+    msg_reasoning_card_title|사고 및 도구 호출 기록
+    stat_input|입력
+    stat_cache_hit|캐시 적중
+    stat_miss|미적중
+    stat_output|출력
+    stat_total|합계
+    stat_calls|회 호출
+    cost_currency_yuan|위안
+    cost_flat_rate|단가
+    input_placeholder|메시지를 입력하거나 길게 누르세요…
     📎 添付|📎 첨부
     ここにいます|여기 있어요
     始めましょう|시작해요

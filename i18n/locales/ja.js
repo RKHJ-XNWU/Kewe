@@ -850,6 +850,21 @@ I18N.add('ja',`
     ミステリー|ミステリー
     ⏸ 再生中|⏸ 再生中
     status_playing|再生中
+    msg_action_translate|翻訳
+    msg_action_copy|コピー
+    msg_action_speak|読み上げ
+    msg_speak_playing|再生中
+    msg_continue_generation|生成を続ける
+    msg_reasoning_card_title|思考・ツール呼び出しの記録
+    stat_input|入力
+    stat_cache_hit|キャッシュ命中
+    stat_miss|ミス
+    stat_output|出力
+    stat_total|合計
+    stat_calls|回の呼び出し
+    cost_currency_yuan|元
+    cost_flat_rate|一律料金
+    input_placeholder|メッセージを入力、または長押し…
     📎 添付|📎 添付
     ここにいます|ここにいます
     始めましょう|始めましょう

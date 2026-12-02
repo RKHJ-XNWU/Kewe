@@ -850,6 +850,21 @@ I18N.add('en',`
     ミステリー|Mystery
     ⏸ 再生中|⏸ Playing
     status_playing|Playing
+    msg_action_translate|Translate
+    msg_action_copy|Copy
+    msg_action_speak|Speak
+    msg_speak_playing|Playing
+    msg_continue_generation|Continue generating
+    msg_reasoning_card_title|Reasoning and tool calls
+    stat_input|Input
+    stat_cache_hit|Cache hit
+    stat_miss|Miss
+    stat_output|Output
+    stat_total|Total
+    stat_calls|calls
+    cost_currency_yuan|yuan
+    cost_flat_rate|Flat rate
+    input_placeholder|Send a message or hold…
     📎 添付|📎 Attach
     ここにいます|I'm here
     始めましょう|Let's start

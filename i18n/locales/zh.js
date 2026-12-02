@@ -850,6 +850,21 @@ I18N.add('zh',`
     ミステリー|悬疑
     ⏸ 再生中|⏸ 播放中
     status_playing|播放中
+    msg_action_translate|翻译
+    msg_action_copy|复制
+    msg_action_speak|朗读
+    msg_speak_playing|播放中
+    msg_continue_generation|继续生成
+    msg_reasoning_card_title|思考与工具调用记录
+    stat_input|输入
+    stat_cache_hit|缓存命中
+    stat_miss|未命中
+    stat_output|输出
+    stat_total|合计
+    stat_calls|次调用
+    cost_currency_yuan|元
+    cost_flat_rate|统一费率
+    input_placeholder|发送消息，或长按…
     📎 添付|📎 附件
     ここにいます|我在这里
     始めましょう|开始吧

@@ -850,6 +850,21 @@ I18N.add('ru',`
     ミステリー|Детектив
     ⏸ 再生中|⏸ Воспроизведение
     status_playing|Воспроизведение
+    msg_action_translate|Перевести
+    msg_action_copy|Копировать
+    msg_action_speak|Озвучить
+    msg_speak_playing|Воспроизведение
+    msg_continue_generation|Продолжи генерацию
+    msg_reasoning_card_title|Запись рассуждений и вызовов инструментов
+    stat_input|Ввод
+    stat_cache_hit|Попадание в кэш
+    stat_miss|Промах
+    stat_output|Вывод
+    stat_total|Итого
+    stat_calls|вызовов
+    cost_currency_yuan|юаней
+    cost_flat_rate|Единый тариф
+    input_placeholder|Отправьте сообщение или удерживайте…
     📎 添付|📎 Вложение
     ここにいます|Я здесь
     始めましょう|Давайте начнём
