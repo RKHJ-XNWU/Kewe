@@ -19,6 +19,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 本次版本重点
 
+- **下载图片没有格式后缀**：`/api/dl` 不再拿 URL 后缀当扩展名。字节系 CDN 用 `.image` / `.img` 之类**占位后缀**，旧实现会原样产出 `download.image`，手机相册和播放器都不认。现在扩展名按「文件头嗅探 → 上游 `Content-Type` → 上游 `Content-Disposition` 文件名 → URL 后缀（已过滤占位）」的优先级推导，并纠正矛盾后缀（`photo.png` 实际是 JPEG → `photo.jpg`）；`data:` URI 图片由前端按 MIME 补 `download` 值，灯箱与正文图一致。顺带修好两处代理缺陷：带账号密码的 HTTP 代理不再被简化成 `PROXY host:port`（丢认证导致 407），密码为空的畸形代理不再让所有请求抛 `Invalid proxy configuration` 而整体不可用。
 - **放大按钮修复**：灯箱 `z-index` 从 `99999` 提到 `100300`。旧值低于 `#deepseekChatApp`（`100000`），`display:flex` 其实已经生效却被整块聊天面板盖住，用户看到的就是「点放大完全没反应」。顺带补上打开时锁底层滚动，点图片 / 点背景 / 点关闭都能收起。
 - **多语言残差清零**：六语 DOM 全量扫描（含预渲染面板、placeholder/title/aria-label/alt）+ 774 个 `dscT` / `T` / `I18N.t` key 对 5 种目标语言做词典覆盖比对，残留 0 条；补齐 `DeepSeek チャット · モデル: `（带尾空格）与提示词 toast 短句两处形态差异词条。
 - **豆包搜索 Global 版**：豆包维度新增独立的“豆包搜索 API Key”（不是方舟 Key、不是 DeepSeek Key）。支持以文搜文 `web`、以文搜图 `image`、以图搜图 `visual`；官方价每月 500 次免费，超出 **0.020 元/次**（Global 版 web 搜索，按量日结）。豆包维度开启联网搜索后只走此通道，搜索失败会明确报错，**绝不静默回退到 DeepSeek 搜索**；抓取工具仍按原约定使用 DeepSeek 官方抓取，未改动。

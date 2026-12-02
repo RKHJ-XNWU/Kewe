@@ -2543,6 +2543,17 @@
         } catch (e) {}
     };
 
+    // data:image/png;base64,... → png（jpeg 归一成 jpg，svg+xml 归一成 svg）
+    function dscDataUriExt(u) {
+        var m = /^data:image\/([a-z0-9.+-]+)/i.exec(String(u || ''));
+        if (!m) return '';
+        var e = m[1].toLowerCase();
+        if (e === 'jpeg' || e === 'pjpeg') return 'jpg';
+        if (e === 'svg+xml') return 'svg';
+        if (e === 'x-icon' || e === 'vnd.microsoft.icon') return 'ico';
+        return e;
+    }
+
     function mdImageHtml(u, alt, title) {
         var proxied = dscImageProxyUrl(u);
         // ★ 生成的图片必须能「在聊天窗口里直接看、点开放大、一键下载」：
@@ -2558,6 +2569,13 @@
         var dl = isHttp
             ? dscDlUrl(raw, alt || 'image.jpg', false)
             : ((isRel || isData) ? raw : '');
+        // data: URI 下载时浏览器拿不到任何 Content-Disposition，
+        // 不指定 download 值就会存成无后缀的 “download”；这里按 MIME 补全。
+        var dlAttr = 'download';
+        if (isData) {
+            var dx = dscDataUriExt(raw) || 'png';
+            dlAttr = 'download="' + escapeHtml((alt || 'image') + '.' + dx) + '"';
+        }
         var zoom = (isHttp || isRel || isData) ? raw : '';
         return '<span class="dsc-md-fig">'
             + '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
@@ -2565,7 +2583,7 @@
             ' style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:8px 0;object-fit:contain" decoding="async" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">'
             + '<span class="dsc-md-figbar">'
             + (zoom ? '<button type="button" class="dsc-md-act" data-md-zoom="' + escapeHtml(zoom) + '" data-md-alt="' + escapeHtml(alt || 'image') + '">' + escapeHtml(dscT('放大')) + '</button>' : '')
-            + (dl ? '<a class="dsc-md-act" href="' + escapeHtml(dl) + '" download>' + escapeHtml(dscT('下载')) + '</a>' : '')
+            + (dl ? '<a class="dsc-md-act" href="' + escapeHtml(dl) + '" ' + dlAttr + '>' + escapeHtml(dscT('下载')) + '</a>' : '')
             + '</span></span>';
     }
 
@@ -3862,7 +3880,7 @@
             box.innerHTML = '<div class="dsc-lb-inner">'
                 + '<img class="dsc-lb-img" alt="">'
                 + '<div class="dsc-lb-bar">'
-                + '<a class="dsc-lb-btn" data-lb-dl target="_blank" rel="noopener noreferrer"></a>'
+                + '<a class="dsc-lb-btn" data-lb-dl download target="_blank" rel="noopener noreferrer"></a>'
                 + '<button type="button" class="dsc-lb-btn" data-lb-close></button>'
                 + '</div></div>';
             document.body.appendChild(box);
@@ -3893,9 +3911,19 @@
             : (/^https?:\/\//i.test(raw) ? '/api/dl?u=' + encodeURIComponent(raw) + '&inline=1' : raw);
         img.src = show;
         if (dl) {
-            dl.href = /^https?:\/\//i.test(raw)
-                ? dscDlUrl(raw, name || 'image.jpg', false)
-                : raw;
+            if (/^https?:\/\//i.test(raw)) {
+                // 远程图走后端 /api/dl：由服务端按 Content-Type 给出带后缀的文件名
+                dl.href = dscDlUrl(raw, name || 'image.jpg', false);
+                dl.setAttribute('download', '');
+            } else if (/^data:image\//i.test(raw)) {
+                // data URI 没有响应头可依，只能在前端按 MIME 拼文件名
+                dl.href = raw;
+                dl.setAttribute('download',
+                    (name || 'image') + '.' + (dscDataUriExt(raw) || 'png'));
+            } else {
+                dl.href = raw;
+                dl.setAttribute('download', '');
+            }
         }
         box.classList.add('on');
         document.body.classList.add('dsc-lb-open');

@@ -149,13 +149,26 @@ void _applyProxy(HttpClient client) {
   final p = detectProxy();
   final hp = p.httpProxy;
   if (hp != null) {
+    final pu = Uri.tryParse(hp);
+    // 代理认证信息必须保留：旧实现只取 host:port，需要账号密码的代理会 407。
+    // 但 userinfo 里密码为空（`http://user:@host:port`）时必须剥掉，
+    // 否则 Dart 在连接阶段抛 HttpException: Invalid proxy configuration，
+    // 把全部请求打死。
+    var auth = '';
+    if (pu != null) {
+      final ui = pu.userInfo;
+      final colon = ui.indexOf(':');
+      if (colon > 0 && colon < ui.length - 1) auth = '$ui@';
+    }
+    final target = (pu == null || pu.host.isEmpty) ? '' : '${pu.host}:${pu.port}';
     client.findProxy = (uri) {
       final host = uri.host.toLowerCase();
       // 本机回环地址永远直连，避免把 adb / 本地模拟上游 / 本地服务绕到远端代理。
       if (host == '127.0.0.1' || host == 'localhost' || host == '::1') {
         return 'DIRECT';
       }
-      return 'PROXY ${Uri.parse(hp).host}:${Uri.parse(hp).port}';
+      if (target.isEmpty) return 'DIRECT';
+      return 'PROXY $auth$target';
     };
     logp('🌐 使用 HTTP 代理: $hp');
   } else if (p.socks5Host != null) {
