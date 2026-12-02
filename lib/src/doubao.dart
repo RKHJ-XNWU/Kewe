@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'db_limits.dart';
+import 'call_languages.dart';
 import 'doubao_wiki.dart';
 import 'doubao_thinking.dart';
 import 'ds_crypto.dart';
@@ -541,6 +542,13 @@ class DbConfig {
   bool duplexWebsearch;
   /// 联网搜索 API Key（融合信息搜索，开启 enable_volc_websearch 后需配置）
   String duplexWebsearchApiKey;
+  /// 豆包搜索 Global 版 API Key（与方舟 Key、DeepSeek Key 完全独立）。
+  /// 仅豆包维度使用；每月 500 次免费，超出 0.020 元/次（官方）。
+  String doubaoSearchApiKey;
+  /// 同声传译 2.0 API Key（OpenSpeech 新版控制台 X-Api-Key）。
+  String astApiKey;
+  /// 同声传译资源 ID，官方固定值 volc.service_type.10053。
+  String astResourceId;
   /// 输出语速（speech_rate，[-50,100]，0 为默认）
   int duplexSpeechRate;
 
@@ -582,6 +590,9 @@ class DbConfig {
     this.duplexMusic = false,
     this.duplexWebsearch = false,
     this.duplexWebsearchApiKey = '',
+    this.doubaoSearchApiKey = '',
+    this.astApiKey = '',
+    this.astResourceId = 'volc.service_type.10053',
     this.duplexSpeechRate = 0,
     this.rtcAppId = '',
     this.rtcAccessKey = '',
@@ -621,6 +632,9 @@ class DbConfig {
         'duplexMusic': duplexMusic,
         'duplexWebsearch': duplexWebsearch,
         'duplexWebsearchApiKey': duplexWebsearchApiKey,
+        'doubaoSearchApiKey': doubaoSearchApiKey,
+        'astApiKey': astApiKey,
+        'astResourceId': astResourceId,
         'duplexSpeechRate': duplexSpeechRate,
         'rtcAppId': rtcAppId,
         'rtcAccessKey': rtcAccessKey,
@@ -660,6 +674,10 @@ class DbConfig {
         duplexMusic: mBool(j, 'duplexMusic'),
         duplexWebsearch: mBool(j, 'duplexWebsearch'),
         duplexWebsearchApiKey: mStr(j, 'duplexWebsearchApiKey'),
+        doubaoSearchApiKey: mStr(j, 'doubaoSearchApiKey'),
+        astApiKey: mStr(j, 'astApiKey'),
+        astResourceId: trimOr(
+            mStr(j, 'astResourceId'), 'volc.service_type.10053'),
         duplexSpeechRate: int.tryParse('${j['duplexSpeechRate'] ?? ''}') ?? 0,
         rtcAppId: mStr(j, 'rtcAppId'),
         rtcAccessKey: mStr(j, 'rtcAccessKey'),
@@ -2454,6 +2472,32 @@ Map<String, dynamic> _configJson() {
     'duplexMusic': cfg.duplexMusic,
     'duplexWebsearch': cfg.duplexWebsearch,
     'hasDuplexWebsearchKey': cfg.duplexWebsearchApiKey.trim().isNotEmpty,
+    'hasDoubaoSearchKey': cfg.doubaoSearchApiKey.trim().isNotEmpty,
+    'maskedDoubaoSearchKey': cfg.doubaoSearchApiKey.length > 8
+        ? '${cfg.doubaoSearchApiKey.substring(0, 4)}••••${cfg.doubaoSearchApiKey.substring(cfg.doubaoSearchApiKey.length - 4)}'
+        : (cfg.doubaoSearchApiKey.isNotEmpty ? '••••••••' : ''),
+    'hasAstKey': cfg.astApiKey.trim().isNotEmpty,
+    'maskedAstKey': cfg.astApiKey.length > 8
+        ? '${cfg.astApiKey.substring(0, 4)}••••${cfg.astApiKey.substring(cfg.astApiKey.length - 4)}'
+        : (cfg.astApiKey.isNotEmpty ? '••••••••' : ''),
+    'astResourceId': cfg.astResourceId,
+    'doubaoSearchFreeQuota': 500,
+    'doubaoSearchOveragePrice': 0.020,
+    'callLanguages': dbCallLanguages
+        .map((e) => <String, dynamic>{
+              'code': e.code,
+              'native': e.nativeName,
+              'zh': e.zhName,
+              'en': e.enName,
+            })
+        .toList(),
+    'astLanguages': dbAstLanguages
+        .map((e) => <String, dynamic>{
+              'code': e.code,
+              'label': e.label,
+              's2s': e.s2s,
+            })
+        .toList(),
     'duplexSpeechRate': cfg.duplexSpeechRate,
     'rtcAppId': cfg.rtcAppId,
     'rtcRoomId': cfg.rtcRoomId,
@@ -2541,6 +2585,17 @@ Future<void> handleDbConfig(HttpRequest req) async {
     duplexWebsearchApiKey: body.containsKey('duplexWebsearchApiKey')
         ? mStr(body, 'duplexWebsearchApiKey').trim()
         : old.duplexWebsearchApiKey,
+    doubaoSearchApiKey: body.containsKey('doubaoSearchApiKey') &&
+            mStr(body, 'doubaoSearchApiKey').trim().isNotEmpty
+        ? mStr(body, 'doubaoSearchApiKey').trim()
+        : old.doubaoSearchApiKey,
+    astApiKey: body.containsKey('astApiKey') &&
+            mStr(body, 'astApiKey').trim().isNotEmpty
+        ? mStr(body, 'astApiKey').trim()
+        : old.astApiKey,
+    astResourceId: body.containsKey('astResourceId')
+        ? trimOr(mStr(body, 'astResourceId'), old.astResourceId)
+        : old.astResourceId,
     duplexSpeechRate: body.containsKey('duplexSpeechRate')
         ? (int.tryParse('${body['duplexSpeechRate']}') ?? old.duplexSpeechRate)
         : old.duplexSpeechRate,

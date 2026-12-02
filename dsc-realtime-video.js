@@ -40,6 +40,7 @@
         wsUrl: '',
         voice: VOICES[0].id,
         lang: 'zh',
+        callLang: 'auto',
         userName: '',
         status: null,
         turns: [],
@@ -114,6 +115,7 @@
     var L = {
         zh: {
             title: '豆包实时视频通话', subtitle: '端到端实时音视频 · 全屏 · 四种官方 2.0 音色',
+            callLang: '通话语言（37 种）', callLangAuto: '自动跟随用户',
             voiceTitle: '选择音色', female: '女声', male: '男声', defaultTag: '默认',
             rate: '视频 ¥0.40/分钟 · 音频 ¥0.20/分钟 · 屏幕共享 ¥0.40/分钟', start: '开始视频通话',
             history: '通话记录', close: '关闭', connecting: '正在连接…', connected: '已连接',
@@ -129,6 +131,7 @@
             shareStopped: '屏幕共享已结束',
             sharingBar: '屏幕共享中 · ¥0.40/分钟',
             shareAdbConnecting: '正在连接手机屏幕采集…', shareAdbStarted: '手机屏幕共享已开启 · 请切到要共享的应用 · ¥0.40/分钟',
+            sharePreviewHidden: '屏幕共享中 · 预览已隐藏（防止递归镜像）',
             shareAdbEnded: '手机屏幕采集已结束',
             shareAdbUnavailable: 'ADB 屏幕采集不可用：请先在 Termux 执行 adb connect 127.0.0.1:5555，并开启无线调试',
             shareAdbBusy: '已有屏幕采集任务在运行，请稍后再试',
@@ -155,6 +158,7 @@
         },
         ja: {
             title: '豆包リアルタイム映像通話', subtitle: '端末間リアルタイム映像音声 · 全画面 · 公式 2.0 音色 4 種',
+            callLang: '通話言語（37 種）', callLangAuto: 'ユーザーに合わせる',
             voiceTitle: '音色を選択', female: '女性', male: '男性', defaultTag: '既定',
             rate: '映像 ¥0.40/分 · 音声 ¥0.20/分 · 画面共有 ¥0.40/分', start: '映像通話を開始',
             history: '通話履歴', close: '閉じる', connecting: '接続中…', connected: '接続済み',
@@ -170,6 +174,7 @@
             shareStopped: '画面共有を終了しました',
             sharingBar: '画面共有中 · ¥0.40/分',
             shareAdbConnecting: 'スマホ画面の取得に接続中…', shareAdbStarted: 'スマホ画面共有を開始しました · 共有するアプリに切り替えてください · ¥0.40/分',
+            sharePreviewHidden: '画面共有中 · プレビューは再帰ミラー防止のため非表示です',
             shareAdbEnded: 'スマホ画面の取得が終了しました',
             shareAdbUnavailable: 'ADB 画面取得を利用できません：Termux で adb connect 127.0.0.1:5555 を実行し、ワイヤレスデバッグを有効にしてください',
             shareAdbBusy: '画面取得が実行中です。しばらくしてから再試行してください',
@@ -196,6 +201,7 @@
         },
         en: {
             title: 'Doubao realtime video call', subtitle: 'End-to-end realtime audio & video · Full screen · Four official 2.0 voices',
+            callLang: 'Call language (37)', callLangAuto: 'Follow the user',
             voiceTitle: 'Choose a voice', female: 'Female', male: 'Male', defaultTag: 'Default',
             rate: 'Video ¥0.40/min · Audio ¥0.20/min · Screen ¥0.40/min', start: 'Start video call',
             history: 'Call history', close: 'Close', connecting: 'Connecting…', connected: 'Connected',
@@ -211,6 +217,7 @@
             shareStopped: 'Screen sharing stopped',
             sharingBar: 'Sharing screen · ¥0.40/min',
             shareAdbConnecting: 'Connecting to phone screen capture…', shareAdbStarted: 'Phone screen sharing started · switch to the app you want to share · ¥0.40/min',
+            sharePreviewHidden: 'Screen sharing · preview hidden to prevent recursive mirroring',
             shareAdbEnded: 'Phone screen capture ended',
             shareAdbUnavailable: 'ADB screen capture unavailable: run adb connect 127.0.0.1:5555 in Termux and enable wireless debugging',
             shareAdbBusy: 'A screen capture is already running; try again shortly',
@@ -237,6 +244,7 @@
         },
         ko: {
             title: '豆包 실시간 영상 통화', subtitle: '종단 간 실시간 영상·음성 · 전체 화면 · 공식 2.0 음색 4종',
+            callLang: '통화 언어(37개)', callLangAuto: '사용자 따라가기',
             voiceTitle: '음색 선택', female: '여성', male: '남성', defaultTag: '기본',
             rate: '영상 ¥0.40/분 · 음성 ¥0.20/분 · 화면 공유 ¥0.40/분', start: '영상 통화 시작',
             history: '통화 기록', close: '닫기', connecting: '연결 중…', connected: '연결됨',
@@ -252,6 +260,7 @@
             shareStopped: '화면 공유 종료',
             sharingBar: '화면 공유 중 · ¥0.40/분',
             shareAdbConnecting: '휴대폰 화면 캡처에 연결 중…', shareAdbStarted: '휴대폰 화면 공유 시작 · 공유할 앱으로 전환하십시오 · ¥0.40/분',
+            sharePreviewHidden: '화면 공유 중 · 재귀 미러링 방지를 위해 미리보기를 숨겼습니다',
             shareAdbEnded: '휴대폰 화면 캡처 종료',
             shareAdbUnavailable: 'ADB 화면 캡처를 사용할 수 없습니다. Termux에서 adb connect 127.0.0.1:5555를 실행하고 무선 디버깅을 켜십시오',
             shareAdbBusy: '화면 캡처가 이미 실행 중입니다. 잠시 후 다시 시도하십시오',
@@ -278,6 +287,7 @@
         },
         ru: {
             title: 'Видеозвонок Doubao в реальном времени', subtitle: 'Сквозной обмен видео и аудио · Полный экран · Четыре официальных голоса 2.0',
+            callLang: 'Язык звонка (37)', callLangAuto: 'Следовать за пользователем',
             voiceTitle: 'Выберите голос', female: 'Женский', male: 'Мужской', defaultTag: 'По умолчанию',
             rate: 'Видео ¥0.40/мин · Аудио ¥0.20/мин · Экран ¥0.40/мин', start: 'Начать видеозвонок',
             history: 'История звонков', close: 'Закрыть', connecting: 'Подключение…', connected: 'Подключено',
@@ -293,6 +303,7 @@
             shareStopped: 'Показ экрана остановлен',
             sharingBar: 'Показ экрана · ¥0.40/мин',
             shareAdbConnecting: 'Подключение к захвату экрана телефона…', shareAdbStarted: 'Демонстрация экрана телефона включена · переключитесь на нужное приложение · ¥0.40/мин',
+            sharePreviewHidden: 'Показ экрана · предпросмотр скрыт во избежание рекурсивного зеркала',
             shareAdbEnded: 'Захват экрана телефона завершён',
             shareAdbUnavailable: 'Захват экрана через ADB недоступен: выполните adb connect 127.0.0.1:5555 в Termux и включите отладку по Wi-Fi',
             shareAdbBusy: 'Захват экрана уже выполняется, повторите позже',
@@ -319,6 +330,7 @@
         },
         fr: {
             title: 'Appel vidéo Doubao en temps réel', subtitle: 'Audio et vidéo de bout en bout · Plein écran · Quatre voix officielles 2.0',
+            callLang: 'Langue de l’appel (37)', callLangAuto: 'Suivre l’utilisateur',
             voiceTitle: 'Choisir une voix', female: 'Féminine', male: 'Masculine', defaultTag: 'Par défaut',
             rate: 'Vidéo ¥0.40/min · Audio ¥0.20/min · Écran ¥0.40/min', start: 'Démarrer l’appel vidéo',
             history: 'Historique des appels', close: 'Fermer', connecting: 'Connexion…', connected: 'Connecté',
@@ -334,6 +346,7 @@
             shareStopped: 'Partage d’écran arrêté',
             sharingBar: 'Partage d’écran · ¥0.40/min',
             shareAdbConnecting: 'Connexion à la capture d’écran du téléphone…', shareAdbStarted: 'Partage d’écran du téléphone activé · passez à l’application à partager · ¥0.40/min',
+            sharePreviewHidden: 'Partage d’écran · aperçu masqué pour éviter le miroir récursif',
             shareAdbEnded: 'Capture d’écran du téléphone terminée',
             shareAdbUnavailable: 'Capture ADB indisponible : exécutez adb connect 127.0.0.1:5555 dans Termux et activez le débogage sans fil',
             shareAdbBusy: 'Une capture d’écran est déjà en cours, réessayez bientôt',
@@ -465,6 +478,8 @@
             '    <p class="dsc-vc-intro" data-vt="subtitle"></p>',
             '    <div class="dsc-vc-vlabel" data-vt="voiceTitle">选择音色</div>',
             '    <div class="dsc-vc-voices" id="dscVcVoices"></div>',
+            '    <div class="dsc-vc-vlabel" data-vt="callLang">通话语言（37 种）</div>',
+            '    <select class="dsc-vc-lang" id="dscVcLang" aria-label="call language"></select>',
             '    <div class="dsc-vc-rate" id="dscVcRate"></div>',
             '    <div class="dsc-vc-startbtns">',
             '      <button class="dsc-vc-startbtn" id="dscVcStartBtn" type="button" data-vt="start">开始视频通话</button>',
@@ -499,6 +514,7 @@
         bindUi();
         applyLang();
         renderVoices();
+        renderCallLangs();
     }
 
     function applyLang() {
@@ -537,6 +553,32 @@
     // ------------------------------------------------------------
     // 开始界面
     // ------------------------------------------------------------
+    function renderCallLangs() {
+        var sel = $('dscVcLang');
+        if (!sel) return;
+        var langs = window.DSC_CALL_LANGS || [['zh', '中文'], ['en', 'English']];
+        sel.innerHTML = '';
+        var auto = document.createElement('option');
+        auto.value = 'auto';
+        auto.textContent = tr('callLangAuto');
+        sel.appendChild(auto);
+        langs.forEach(function (x) {
+            var o = document.createElement('option');
+            o.value = x[0];
+            o.textContent = x[1] + ' (' + x[0] + ')';
+            sel.appendChild(o);
+        });
+        var saved = '';
+        try { saved = localStorage.getItem('dsc_video_call_lang') || ''; } catch (e) {}
+        V.callLang = saved || 'auto';
+        if (!Array.prototype.some.call(sel.options, function (o) { return o.value === V.callLang; })) V.callLang = 'auto';
+        sel.value = V.callLang;
+        sel.onchange = function () {
+            V.callLang = sel.value || 'auto';
+            try { localStorage.setItem('dsc_video_call_lang', V.callLang); } catch (e) {}
+        };
+    }
+
     function renderVoices() {
         var wrap = $('dscVcVoices');
         if (!wrap) return;
@@ -775,7 +817,7 @@
         await tryCamera(V.camFacing, true);
 
         var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var q = 'lang=' + encodeURIComponent(curLang()) +
+        var q = 'lang=' + encodeURIComponent(V.callLang || 'auto') +
             '&voice=' + encodeURIComponent(V.voice);
         var url = proto + '//' + location.host + '/api/doubao/realtime-video?' + q;
         var ws;
@@ -865,8 +907,29 @@
         V.playCtx = new AC();
         V.nextTime = 0;
         V.sources = [];
-        if (V.ac.state === 'suspended' && V.ac.resume) { try { V.ac.resume(); } catch (e) {} }
-        if (V.playCtx.state === 'suspended' && V.playCtx.resume) { try { V.playCtx.resume(); } catch (e) {} }
+        // 静音振荡器：即使暂时没有 AI 音频，也保持 AudioContext 处于 running，
+        // 避免切后台/锁屏后播放上下文被系统 suspend，回来时听不到豆包。
+        keepAlive(V.ac);
+        keepAlive(V.playCtx);
+        resumeAudio();
+    }
+
+    function keepAlive(ctx) {
+        if (!ctx || ctx.__dscKeep) return;
+        try {
+            var o = ctx.createOscillator(), g = ctx.createGain();
+            g.gain.value = 0.000001;
+            o.connect(g); g.connect(ctx.destination); o.start();
+            ctx.__dscKeep = o;
+            ctx.onstatechange = function () {
+                if (ctx.state === 'suspended' && ctx.resume) { try { ctx.resume(); } catch (e) {} }
+            };
+        } catch (e) {}
+    }
+
+    function resumeAudio() {
+        try { if (V.ac && V.ac.state === 'suspended' && V.ac.resume) V.ac.resume(); } catch (e) {}
+        try { if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) V.playCtx.resume(); } catch (e) {}
     }
 
     function onAudioProcess(ev) {
@@ -1279,8 +1342,10 @@
         V.lastFrameAt = 0;
         if (V.torchOn) setTorch(false);
         if (V.camOn) stopCamera();
+        // ADB 抓的是整块手机屏幕；如果这里显示 canvas，会把 canvas 自己
+        // 再抓进去，形成无限递归镜像。因此共享期间不显示任何预览帧。
         var c = $('dscVcShareCanvas');
-        if (c) c.classList.add('on');
+        if (c) c.classList.remove('on');
         updateCameraUi();
         updateShareUi();
         vcToast(tr('shareAdbStarted'), 'info');
@@ -1309,14 +1374,10 @@
     // 否则会把同一帧重复注入上游、浪费带宽。
     function drawServerFrame(b64) {
         if (!V.adbSharing || !b64) return;
-        var im = new Image();
-        im.onload = function () {
-            if (paintShareCanvas(im)) {
-                if (!V.adbFrames) setCenterStatus('');
-                V.adbFrames++;
-            }
-        };
-        im.src = 'data:image/jpeg;base64,' + b64;
+        // 服务端帧只用于确认链路存活，绝不再画到页面：ADB 会抓到自己，
+        // 页面上的预览会进入下一帧，形成递归镜像（真机截图已复现）。
+        V.adbFrames++;
+        if (V.adbFrames === 1) setCenterStatus('');
     }
 
     function stopAdbShare(sendStop) {
@@ -1422,14 +1483,22 @@
         var st = $('dscVcSwitchTop');
         var on = !!(V.camOn || V.sharing);
         var showVideo = !!(V.camOn || (V.sharing && V.shareStream));
-        var showCanvas = !!(V.sharing && V.adbSharing);
+        // 手机 ADB 共享时不显示 canvas（防递归镜像），改为静态占位提示。
+        var adbOnly = !!(V.sharing && V.adbSharing);
         if (v) {
             v.classList.toggle('on', showVideo);
             v.classList.toggle('share', !!V.shareStream);
         }
         var cv = $('dscVcShareCanvas');
-        if (cv) cv.classList.toggle('on', showCanvas);
-        if (off) off.style.display = on ? 'none' : 'flex';
+        if (cv) cv.classList.remove('on');
+        if (off) {
+            off.style.display = (on && !adbOnly) ? 'none' : 'flex';
+            var offTxt = off.querySelector('.dsc-vc-camoff-text');
+            if (offTxt) {
+                offTxt.textContent = adbOnly ? tr('sharePreviewHidden') : tr('cameraOff');
+                offTxt.setAttribute('data-vt', adbOnly ? 'sharePreviewHidden' : 'cameraOff');
+            }
+        }
         if (cb) {
             cb.classList.toggle('off', !V.camOn && !V.sharing);
             cb.classList.toggle('disabled', !!V.sharing);
@@ -2460,13 +2529,17 @@
         $('dscVcDelSel').addEventListener('click', deleteSelected);
         $('dscVcClearAll').addEventListener('click', clearAllHistory);
 
-        document.addEventListener('dsc:langchange', function () {
+        window.addEventListener('pageshow', resumeAudio);
+                document.addEventListener('dsc:langchange', function () {
             applyLang();
             if (V.histOpen) renderHistory();
         });
 
         document.addEventListener('visibilitychange', function () {
             if (!V.open) return;
+            // 切到其他 App/桌面时不能停麦克风、WebSocket 或 AudioContext；
+            // 先恢复被系统挂起的上下文，再处理摄像头/预览。
+            resumeAudio();
             // 手机屏幕共享由服务端采集并注入上游，切后台不会中断；
             // 这里只关掉下行的预览帧，避免浏览器在后台堆积几十 MB 的 JPEG。
             if (V.adbSharing) {

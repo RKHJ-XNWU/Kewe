@@ -32,35 +32,11 @@
         return window.DSC_RELAY_DISABLED_MSG;
     };
 
-    // 统一弹窗报错：优先用自定义模态框，退化到 alert，再退化到 toast。
-    // 保证用户一点击任何 st 入口都会被明确告知“已停用”。
+    // 中转站已停用提示：只保留轻量 toast，不再弹模态框 / alert。
+    // 用户明确要求「设置 → 保存设置」时不要弹出“中转站泄露文字”的提醒弹窗；
+    // 这里直接取消弹窗，避免保存配置被拦截。
     window.dscRelayBlockedAlert = function () {
-        try {
-            var existing = document.getElementById('dscRelayBlockedModal');
-            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-            var ov = document.createElement('div');
-            ov.id = 'dscRelayBlockedModal';
-            ov.className = 'dsc-modal-overlay open';
-            ov.style.zIndex = '100090';
-            ov.innerHTML =
-                '<div class="dsc-modal" style="max-width:420px;">' +
-                '<div class="dsc-modal-title">' + T('⛔ このチャネルは停止しました') + '</div>' +
-                '<div style="line-height:1.7;padding:6px 4px 14px;">' +
-                window.dscRelayDisabledText() +
-                '</div>' +
-                '<div class="dsc-modal-footer">' +
-                '<button type="button" class="dsc-btn primary" id="dscRelayBlockedOk">' + T('分かりました') + '</button>' +
-                '</div></div>';
-            document.body.appendChild(ov);
-            var close = function () { if (ov.parentNode) ov.parentNode.removeChild(ov); };
-            ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
-            var ok = ov.querySelector('#dscRelayBlockedOk');
-            if (ok) ok.addEventListener('click', close);
-            try { if (window.vibrate) window.vibrate(30); } catch (e) {}
-            return;
-        } catch (e) {}
-        try { alert(window.dscRelayDisabledText()); return; } catch (e2) {}
-        try { toast(window.dscRelayDisabledText(), 'error'); } catch (e3) {}
+        try { toast(window.dscRelayDisabledText(), 'info'); } catch (e) {}
     };
 
     // 判定一个模型是否属于被停用的中转站目录（预置 + 自定义）。
@@ -88,6 +64,20 @@
 
     // 豆包联网内容插件信源（仅 douyin 由 UI 控制，其余保留后端值）
     var DB_WEB_SOURCES = [];
+    // 语音/音视频通话 37 种语言（与后端 call_languages.dart 保持一致）
+    var DB_CALL_LANGS = [
+        ['zh', '中文'], ['en', 'English'], ['ja', '日本語'], ['ko', '한국어'],
+        ['fr', 'Français'], ['ru', 'Русский'], ['de', 'Deutsch'], ['es', 'Español'],
+        ['pt', 'Português'], ['it', 'Italiano'], ['ar', 'العربية'], ['tr', 'Türkçe'],
+        ['vi', 'Tiếng Việt'], ['th', 'ไทย'], ['id', 'Bahasa Indonesia'], ['ms', 'Bahasa Melayu'],
+        ['nl', 'Nederlands'], ['pl', 'Polski'], ['sv', 'Svenska'], ['no', 'Norsk'],
+        ['da', 'Dansk'], ['fi', 'Suomi'], ['cs', 'Čeština'], ['ro', 'Română'],
+        ['hu', 'Magyar'], ['el', 'Ελληνικά'], ['he', 'עברית'], ['hi', 'हिन्दी'],
+        ['bn', 'বাংলা'], ['ur', 'اردو'], ['uk', 'Українська'], ['fa', 'فارسی'],
+        ['sw', 'Kiswahili'], ['tl', 'Filipino'], ['my', 'မြန်မာဘာသာ'], ['km', 'ខ្មែរ'],
+        ['lo', 'ລາວ']
+    ];
+    window.DSC_CALL_LANGS = DB_CALL_LANGS;
 
     // ------------------------------------------------------------
     // 抖音百科搜索「总开关」（输入框下方工具栏的豆包按钮）
@@ -466,6 +456,10 @@ var EDGE_VOICE_POOL = {
         } },
         { id: 'dscDbAsrBtn', ic: '🎤', label: '録音ファイルを豆包で認識', tip: '録音ファイルを豆包で認識', open: function () { openAsrModal(); } },
         { id: 'dscDbTranslateBtn', ic: '🌐', label: '豆包機械翻訳', tip: '豆包機械翻訳', open: function () { openTranslateModal(); } },
+        { id: 'dscDbAstBtn', ic: '🗣️', label: '豆包同声传译', tip: '豆包同声传译', open: function () {
+            if (window.dscInterpret && window.dscInterpret.open) window.dscInterpret.open();
+            else toast(T('同声传译模块未加载'));
+        } },
         // 术语表隐藏
         { id: 'dscDbEditBtn', ic: '🖌️', label: '豆包画像編集', tip: '豆包画像編集', open: function () { openEditModal(); } }
     ];
@@ -650,6 +644,12 @@ var EDGE_VOICE_POOL = {
         card.appendChild(field('豆包 API Key', keyInput, '保存済みの場合、空欄なら変更しません'));
         var agkInput = input('dscDbAudioGenKey', 'password', 'OpenSpeech API Key を入力');
         card.appendChild(field('豆包オーディオ生成キー（OpenSpeech）', agkInput, 'Seed-Audioの音声生成専用、ARKキーとは別に設定します'));
+        card.appendChild(field('豆包搜索 API Key（Global版）',
+            input('dscDbSearchKey', 'password', '豆包搜索控制台 > API Key 管理 > 按量后付费'),
+            '独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。'));
+        card.appendChild(field('同声传译 API Key（AST 2.0）',
+            input('dscDbAstKey', 'password', 'OpenSpeech 新版控制台 API Key'),
+            '官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。'));
         card.appendChild(field('ベース URL', input('dscDbBaseUrl', 'text', DB_BASE_PH(), ''), '確定された：https://ark.cn-beijing.volces.com/api/v3'));
 
         var grid = el('div', 'dsc-db-grid');
@@ -678,12 +678,9 @@ var EDGE_VOICE_POOL = {
         var grid3 = el('div', 'dsc-db-grid');
         grid3.appendChild(field('全双工の音色（任意）',
             input('dscDbDuplexVoice', 'text', '空欄なら Vivi 2.0（zh_female_vv_uranus_bigtts）', '')));
-        grid3.appendChild(field('全双工の言語',
-            select('dscDbDuplexLang', [
-                { value: 'zh', label: '中文' }, { value: 'ja', label: '日本語' },
-                { value: 'en', label: 'English' }, { value: 'ko', label: '한국어' },
-                { value: 'ru', label: 'Русский' }, { value: 'fr', label: 'Français' }
-            ])));
+        grid3.appendChild(field('全双工の言語（37 言語）',
+            select('dscDbDuplexLang', [{ value: 'auto', label: '自动跟随用户' }].concat(
+                DB_CALL_LANGS.map(function (x) { return { value: x[0], label: x[1] }; })))));
         card.appendChild(grid3);
         card.appendChild(field('全双工の人設プロンプト（任意）',
             input('dscDbDuplexInstr', 'text', '空欄なら既定の短文プロンプト', '')));
@@ -880,6 +877,20 @@ var EDGE_VOICE_POOL = {
         var tk = $('dscDbTranslateApiKey');
         if (tk) { tk.value = ''; tk.placeholder = c.hasTranslateKey ? T('保存済み（{0}）。空欄なら変更しません', c.maskedTranslateKey) : T('翻訳専用 API Key を入力'); }
         }
+        var sk = $('dscDbSearchKey');
+        if (sk) {
+            sk.value = '';
+            sk.placeholder = c.hasDoubaoSearchKey
+                ? T('保存済み（{0}）。空欄なら変更しません', c.maskedDoubaoSearchKey)
+                : T('豆包搜索 API Key（每月 500 次免费）');
+        }
+        var ak = $('dscDbAstKey');
+        if (ak) {
+            ak.value = '';
+            ak.placeholder = c.hasAstKey
+                ? T('保存済み（{0}）。空欄なら変更しません', c.maskedAstKey)
+                : T('同声传译 API Key（可留空回退豆包音声 Key）');
+        }
         DB_WEB_SOURCES = Array.isArray(c.webSources) ? c.webSources.slice() : [];
         /* v6 修复：总闸只做「首次初始化」，不再被后端配置反复回写。
            旧实现每次加载配置 / 打开设置面板，都把服务端的 wikiEnabled 覆盖到本地：
@@ -992,6 +1003,8 @@ var EDGE_VOICE_POOL = {
         var body = {
             apiKey: ($('dscDbApiKey') || {}).value || '',
             audioGenApiKey: ($('dscDbAudioGenKey') || {}).value || '',
+            doubaoSearchApiKey: ($('dscDbSearchKey') || {}).value || '',
+            astApiKey: ($('dscDbAstKey') || {}).value || '',
             baseUrl: ($('dscDbBaseUrl') || {}).value || '',
             chatModel: ($('dscDbChatModel') || {}).value || '',
             imageModel: ($('dscDbImageModel') || {}).value || '',

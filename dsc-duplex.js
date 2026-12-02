@@ -489,9 +489,11 @@
             D.playCtx = new AC();
             D.nextTime = 0;
             D.sources = [];
-            // 确保两个 AudioContext 都处于 running 状态，否则 playPcm 静默无声（AI 不说话）
-            if (D.ctx && D.ctx.state === 'suspended' && D.ctx.resume) { try { D.ctx.resume(); } catch (e) {} }
-            if (D.playCtx && D.playCtx.state === 'suspended' && D.playCtx.resume) { try { D.playCtx.resume(); } catch (e) {} }
+            // 静音振荡器保持两个 AudioContext 常驻 running；切后台/回桌面时
+            // 不能停麦克风、WebSocket 或上下文，否则其他 App 里无法继续说话。
+            keepAlive(D.ctx);
+            keepAlive(D.playCtx);
+            resumeAudio();
         } catch (e) {
             uiBubble('sys', T('音声処理の初期化に失敗しました：{0}', e.message || e));
             cleanup();
@@ -565,6 +567,24 @@
                 }
             }
         };
+    }
+
+    function keepAlive(ctx) {
+        if (!ctx || ctx.__dscKeep) return;
+        try {
+            var o = ctx.createOscillator(), g = ctx.createGain();
+            g.gain.value = 0.000001;
+            o.connect(g); g.connect(ctx.destination); o.start();
+            ctx.__dscKeep = o;
+            ctx.onstatechange = function () {
+                if (ctx.state === 'suspended' && ctx.resume) { try { ctx.resume(); } catch (e) {} }
+            };
+        } catch (e) {}
+    }
+
+    function resumeAudio() {
+        try { if (D.ctx && D.ctx.state === 'suspended' && D.ctx.resume) D.ctx.resume(); } catch (e) {}
+        try { if (D.playCtx && D.playCtx.state === 'suspended' && D.playCtx.resume) D.playCtx.resume(); } catch (e) {}
     }
 
     function cleanup() {
@@ -806,6 +826,13 @@
             return { ok: false, error: m3 };
         }
     }
+
+    document.addEventListener('visibilitychange', function () {
+        if (D.active) resumeAudio();
+    });
+    window.addEventListener('pageshow', function () {
+        if (D.active) resumeAudio();
+    });
 
     window.dscRtc = {
         bind: bind,

@@ -98,3 +98,258 @@ I18N.add('fr', `
     云舟 2.0（中国語 + 30+ 言語）|Yunzhou 2.0 (chinois + 30+ langues)
     小天 2.0（中国語 + 30+ 言語）|Xiaotian 2.0 (chinois + 30+ langues)
 `);
+
+// ---- 同声传译 AST 2.0 / 37 语言通话入口（六语） ----
+I18N.add('zh', `
+    豆包同声传译|豆包同声传译
+    火山引擎 AST 2.0 · 实时语音转写与翻译|火山引擎 AST 2.0 · 实时语音转写与翻译
+    模式|模式
+    语音 → 语音|语音 → 语音
+    语音 → 文本|语音 → 文本
+    源语言|源语言
+    目标语言|目标语言
+    开始同传|开始同传
+    结束|结束
+    等待开始|等待开始
+    原文|原文
+    译文|译文
+    同传中 · {0} → {1}|同传中 · {0} → {1}
+    同传错误：{0}|同传错误：{0}
+    同传已结束|同传已结束
+    同传连接错误|同传连接错误
+    同传连接已断开|同传连接已断开
+    正在结束…|正在结束…
+    源语言与目标语言不能相同|源语言与目标语言不能相同
+    同声传译模块未加载|同声传译模块未加载
+    通话语言（37 种）|通话语言（37 种）
+    自动跟随用户|自动跟随用户
+`);
+I18N.add('ja', `
+    豆包同声传译|豆包同時通訳
+    火山引擎 AST 2.0 · 实时语音转写与翻译|Volcengine AST 2.0 · リアルタイム音声文字起こしと翻訳
+    模式|モード
+    语音 → 语音|音声 → 音声
+    语音 → 文本|音声 → テキスト
+    源语言|原言語
+    目标语言|目標言語
+    开始同传|同時通訳を開始
+    结束|終了
+    等待开始|開始待ち
+    原文|原文
+    译文|訳文
+    同传中 · {0} → {1}|同時通訳中 · {0} → {1}
+    同传错误：{0}|同時通訳エラー：{0}
+    同传已结束|同時通訳を終了しました
+    同传连接错误|同時通訳の接続エラー
+    同传连接已断开|同時通訳の接続が切断されました
+    正在结束…|終了処理中…
+    源语言与目标语言不能相同|原言語と目標言語は同じにできません
+    同声传译模块未加载|同時通訳モジュールが読み込まれていません
+    通话语言（37 种）|通話言語（37 種）
+    自动跟随用户|ユーザーに合わせる
+`);
+I18N.add('en', `
+    豆包同声传译|Doubao simultaneous interpretation
+    火山引擎 AST 2.0 · 实时语音转写与翻译|Volcengine AST 2.0 · realtime speech transcription and translation
+    模式|Mode
+    语音 → 语音|Speech → speech
+    语音 → 文本|Speech → text
+    源语言|Source language
+    目标语言|Target language
+    开始同传|Start interpreting
+    结束|Stop
+    等待开始|Waiting to start
+    原文|Source
+    译文|Translation
+    同传中 · {0} → {1}|Interpreting · {0} → {1}
+    同传错误：{0}|Interpretation error: {0}
+    同传已结束|Interpretation ended
+    同传连接错误|Interpretation connection error
+    同传连接已断开|Interpretation connection closed
+    正在结束…|Stopping…
+    源语言与目标语言不能相同|Source and target languages must differ
+    同声传译模块未加载|The interpretation module is not loaded
+    通话语言（37 种）|Call language (37)
+    自动跟随用户|Follow the user
+`);
+I18N.add('ko', `
+    豆包同声传译|두바오 동시 통역
+    火山引擎 AST 2.0 · 实时语音转写与翻译|Volcengine AST 2.0 · 실시간 음성 전사 및 번역
+    模式|모드
+    语音 → 语音|음성 → 음성
+    语音 → 文本|음성 → 텍스트
+    源语言|원본 언어
+    目标语言|대상 언어
+    开始同传|동시 통역 시작
+    结束|종료
+    等待开始|시작 대기
+    原文|원문
+    译文|번역
+    同传中 · {0} → {1}|통역 중 · {0} → {1}
+    同传错误：{0}|통역 오류: {0}
+    同传已结束|통역이 종료되었습니다
+    同传连接错误|통역 연결 오류
+    同传连接已断开|통역 연결이 끊어졌습니다
+    正在结束…|종료 중…
+    源语言与目标语言不能相同|원본 언어와 대상 언어는 같을 수 없습니다
+    同声传译模块未加载|동시 통역 모듈이 로드되지 않았습니다
+    通话语言（37 种）|통화 언어(37개)
+    自动跟随用户|사용자 따라가기
+`);
+I18N.add('ru', `
+    豆包同声传译|Синхронный перевод Doubao
+    火山引擎 AST 2.0 · 实时语音转写与翻译|Volcengine AST 2.0 · распознавание и перевод речи в реальном времени
+    模式|Режим
+    语音 → 语音|Речь → речь
+    语音 → 文本|Речь → текст
+    源语言|Исходный язык
+    目标语言|Целевой язык
+    开始同传|Начать перевод
+    结束|Остановить
+    等待开始|Ожидание запуска
+    原文|Оригинал
+    译文|Перевод
+    同传中 · {0} → {1}|Перевод · {0} → {1}
+    同传错误：{0}|Ошибка перевода: {0}
+    同传已结束|Перевод завершён
+    同传连接错误|Ошибка подключения перевода
+    同传连接已断开|Соединение перевода закрыто
+    正在结束…|Завершение…
+    源语言与目标语言不能相同|Исходный и целевой языки должны различаться
+    同声传译模块未加载|Модуль синхронного перевода не загружен
+    通话语言（37 种）|Язык звонка (37)
+    自动跟随用户|Следовать за пользователем
+`);
+I18N.add('fr', `
+    豆包同声传译|Interprétation simultanée Doubao
+    火山引擎 AST 2.0 · 实时语音转写与翻译|Volcengine AST 2.0 · transcription et traduction vocales en temps réel
+    模式|Mode
+    语音 → 语音|Voix → voix
+    语音 → 文本|Voix → texte
+    源语言|Langue source
+    目标语言|Langue cible
+    开始同传|Démarrer l’interprétation
+    结束|Arrêter
+    等待开始|En attente
+    原文|Source
+    译文|Traduction
+    同传中 · {0} → {1}|Interprétation · {0} → {1}
+    同传错误：{0}|Erreur d’interprétation : {0}
+    同传已结束|Interprétation terminée
+    同传连接错误|Erreur de connexion d’interprétation
+    同传连接已断开|Connexion d’interprétation fermée
+    正在结束…|Arrêt…
+    源语言与目标语言不能相同|Les langues source et cible doivent être différentes
+    同声传译模块未加载|Le module d’interprétation n’est pas chargé
+    通话语言（37 种）|Langue de l’appel (37)
+    自动跟随用户|Suivre l’utilisateur
+`);
+
+// ---- 豆包搜索 / 同传设置字段（六语） ----
+I18N.add('zh', `
+    豆包搜索 API Key（Global版）|豆包搜索 API Key（Global版）
+    同声传译 API Key（AST 2.0）|同声传译 API Key（AST 2.0）
+`);
+I18N.add('ja', `
+    豆包搜索 API Key（Global版）|豆包検索 API Key（Global版）
+    同声传译 API Key（AST 2.0）|同時通訳 API Key（AST 2.0）
+`);
+I18N.add('en', `
+    豆包搜索 API Key（Global版）|Doubao Search API Key (Global)
+    同声传译 API Key（AST 2.0）|Simultaneous interpretation API Key (AST 2.0)
+`);
+I18N.add('ko', `
+    豆包搜索 API Key（Global版）|두바오 검색 API Key(Global)
+    同声传译 API Key（AST 2.0）|동시 통역 API Key(AST 2.0)
+`);
+I18N.add('ru', `
+    豆包搜索 API Key（Global版）|API-ключ поиска Doubao (Global)
+    同声传译 API Key（AST 2.0）|API-ключ синхронного перевода (AST 2.0)
+`);
+I18N.add('fr', `
+    豆包搜索 API Key（Global版）|Clé API Doubao Search (Global)
+    同声传译 API Key（AST 2.0）|Clé API d’interprétation simultanée (AST 2.0)
+`);
+
+// ---- 豆包搜索按钮（六语） ----
+I18N.add('zh', `
+    豆包搜索|豆包搜索
+    豆包搜索 Global 版|豆包搜索 Global 版
+    🌐 豆包搜索をオンにしました|🌐 豆包搜索已开启
+    🌐 豆包搜索をオフにしました|🌐 豆包搜索已关闭
+`);
+I18N.add('ja', `
+    豆包搜索|豆包検索
+    豆包搜索 Global 版|豆包検索 Global 版
+    🌐 豆包搜索をオンにしました|🌐 豆包検索をオンにしました
+    🌐 豆包搜索をオフにしました|🌐 豆包検索をオフにしました
+`);
+I18N.add('en', `
+    豆包搜索|Doubao Search
+    豆包搜索 Global 版|Doubao Search Global
+    🌐 豆包搜索をオンにしました|🌐 Doubao Search enabled
+    🌐 豆包搜索をオフにしました|🌐 Doubao Search disabled
+`);
+I18N.add('ko', `
+    豆包搜索|두바오 검색
+    豆包搜索 Global 版|두바오 검색 Global
+    🌐 豆包搜索をオンにしました|🌐 두바오 검색 켜짐
+    🌐 豆包搜索をオフにしました|🌐 두바오 검색 꺼짐
+`);
+I18N.add('ru', `
+    豆包搜索|Поиск Doubao
+    豆包搜索 Global 版|Поиск Doubao Global
+    🌐 豆包搜索をオンにしました|🌐 Поиск Doubao включён
+    🌐 豆包搜索をオフにしました|🌐 Поиск Doubao выключен
+`);
+I18N.add('fr', `
+    豆包搜索|Recherche Doubao
+    豆包搜索 Global 版|Recherche Doubao Global
+    🌐 豆包搜索をオンにしました|🌐 Recherche Doubao activée
+    🌐 豆包搜索をオフにしました|🌐 Recherche Doubao désactivée
+`);
+
+// ---- 搜索 / 同传设置提示（六语） ----
+I18N.add('zh', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。
+    全双工の言語（37 言語）|全双工语言（37 种）
+    豆包搜索 API Key（每月 500 次免费）|豆包搜索 API Key（每月 500 次免费）
+`);
+I18N.add('ja', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|方舟/DeepSeek Key とは独立。毎月 500 回無料（Global/Custom 共通）、超過分は 0.020 元/回。豆包次元のネット検索はこの Key のみ使用。
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|公式 wss://openspeech.bytedance.com/api/v4/ast/v2/translate、リソース ID は volc.service_type.10053 固定。空欄なら豆包音声 API Key を使用。
+    全双工の言語（37 言語）|全二重の言語（37 言語）
+    豆包搜索 API Key（每月 500 次免费）|豆包検索 API Key（毎月 500 回無料）
+`);
+I18N.add('en', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Separate from the Ark/DeepSeek key. 500 free calls per month (shared by Global/Custom), then ¥0.020 per call. Doubao web search uses only this key.
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Official endpoint wss://openspeech.bytedance.com/api/v4/ast/v2/translate; resource ID is fixed to volc.service_type.10053. Leave blank to fall back to the Doubao voice API key.
+    全双工の言語（37 言語）|Full-duplex language (37 languages)
+    豆包搜索 API Key（每月 500 次免费）|Doubao Search API Key (500 free/month)
+`);
+I18N.add('ko', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Ark/DeepSeek Key와 별개입니다. 월 500회 무료(Global/Custom 공용), 초과 시 0.020위안/회. 두바오 웹 검색은 이 Key만 사용합니다.
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|공식 wss://openspeech.bytedance.com/api/v4/ast/v2/translate, 리소스 ID는 volc.service_type.10053 고정. 비워 두면 두바오 음성 API Key를 사용합니다.
+    全双工の言語（37 言語）|전이중 언어(37개)
+    豆包搜索 API Key（每月 500 次免费）|두바오 검색 API Key(월 500회 무료)
+`);
+I18N.add('ru', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Отдельно от ключа Ark/DeepSeek. 500 бесплатных вызовов в месяц (Global/Custom), далее 0,020 юаня за вызов. Поиск Doubao использует только этот ключ.
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Официальный wss://openspeech.bytedance.com/api/v4/ast/v2/translate; resource ID фиксирован: volc.service_type.10053. Пусто — используется ключ голосового API Doubao.
+    全双工の言語（37 言語）|Полнодуплексный язык (37 языков)
+    豆包搜索 API Key（每月 500 次免费）|API-ключ поиска Doubao (500 бесплатно/мес.)
+`);
+I18N.add('fr', `
+    独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Indépendant de la clé Ark/DeepSeek. 500 appels gratuits par mois (Global/Custom), puis 0,020 ¥ par appel. La recherche Doubao utilise uniquement cette clé.
+    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Point de terminaison officiel wss://openspeech.bytedance.com/api/v4/ast/v2/translate ; resource ID fixe volc.service_type.10053. Vide : utilise la clé API vocale Doubao.
+    全双工の言語（37 言語）|Langue full-duplex (37 langues)
+    豆包搜索 API Key（每月 500 次免费）|Clé API Doubao Search (500 gratuits/mois)
+`);
+// ---- 同传官方约束（六语） ----
+I18N.add('zh', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种`);
+I18N.add('ja', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|公式制約：S2T/S2S の源または目標に中国語/英語を含める必要があります。言語を変更してください`);
+I18N.add('en', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|Official constraint: S2T/S2S source or target must include Chinese/English. Change a language.`);
+I18N.add('ko', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|공식 제약: S2T/S2S의 원본 또는 대상에 중국어/영어가 포함되어야 합니다. 언어를 변경하세요.`);
+I18N.add('ru', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|Официальное ограничение: источник или цель S2T/S2S должны включать китайский/английский. Смените язык.`);
+I18N.add('fr', `官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种|Contrainte officielle : la source ou la cible S2T/S2S doit inclure le chinois/l’anglais. Changez de langue.`);

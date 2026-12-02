@@ -22,6 +22,8 @@ import 'package:kewe/src/cosplay.dart';
 import 'package:kewe/src/deepseek_api.dart';
 import 'package:kewe/src/devtools.dart';
 import 'package:kewe/src/doubao.dart';
+import 'package:kewe/src/doubao_search.dart';
+import 'package:kewe/src/doubao_ast.dart';
 import 'package:kewe/src/doubao_tools.dart';
 import 'package:kewe/src/doubao_realtime.dart';
 import 'package:kewe/src/realtime_screen.dart';
@@ -125,6 +127,7 @@ void registerRoutes() {
   // ---------- 豆包（火山方舟） ----------
   _register('/api/doubao/config', handleDbConfig);
   _register('/api/doubao/models', handleDbModels);
+  _register('/api/doubao/search', handleDbSearch);
   _register('/api/doubao/image', handleDbImage);
   _register('/api/doubao/image-edit', handleDbImageEdit);
   _register('/api/doubao/video', handleDbVideoCreate);
@@ -144,6 +147,7 @@ void registerRoutes() {
   _register('/api/doubao/realtime-video', handleDbRealtimeVideo);
   _register('/api/doubao/realtime-video/status', handleDbRealtimeVideoStatus);
   _register('/api/doubao/realtime-video/screen', handleRealtimeScreen);
+  _register('/api/doubao/interpret', handleDbAst);
   _register('/api/doubao/realtime-video/save', handleDbVideoRecordSave);
   _register('/api/doubao/realtime-video/list', handleDbVideoRecordList);
   _register('/api/doubao/realtime-video/delete', handleDbVideoRecordDelete);

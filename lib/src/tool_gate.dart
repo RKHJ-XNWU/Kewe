@@ -91,6 +91,8 @@ class DsToolGate {
   static String _activeSession = '';
   static bool _activeToolsOn = false;
   static bool _activeSearchOn = false;
+  /// 本请求所属维度（db / ds / st）。web_search 据此选择豆包搜索或 DeepSeek。
+  static String _activeDim = '';
   static int _activeSeq = 0;
   static const int _defaultLeaseMs = 30 * 60 * 1000;
   /// web_search 受「联网搜索」开关约束；fetch 属于工具模式自带抓取能力，
@@ -136,15 +138,18 @@ class DsToolGate {
 
   /// 启动一个请求租约。返回序号，可用于 [endRequest] 精确结束。
   static int beginRequest(String sessionId, bool toolsOn,
-      {int ttlMs = _defaultLeaseMs, bool searchOn = false}) {
+      {int ttlMs = _defaultLeaseMs,
+      bool searchOn = false,
+      String dim = ''}) {
     _activeSeq++;
     _activeSession = sessionId;
     _activeToolsOn = toolsOn;
     _activeSearchOn = searchOn;
+    _activeDim = dim.trim().toLowerCase();
     _activeUntilMs = DateTime.now().millisecondsSinceEpoch + ttlMs;
     logp('🔓 [TOOL-GATE] 请求开始: session=$sessionId '
         'tools=${toolsOn ? "ON" : "OFF"} search=${searchOn ? "ON" : "OFF"} '
-        'lease=${ttlMs}ms');
+        'dim=${_activeDim.isEmpty ? "?" : _activeDim} lease=${ttlMs}ms');
     return _activeSeq;
   }
 
@@ -156,6 +161,7 @@ class DsToolGate {
     _activeSession = '';
     _activeToolsOn = false;
     _activeSearchOn = false;
+    _activeDim = '';
     logp('🔒 [TOOL-GATE] 请求结束（此后工具执行一律拒绝）');
   }
 
@@ -164,6 +170,9 @@ class DsToolGate {
   /// web_search 也必须在执行层被拒绝，杜绝无脑乱搜与额度浪费。
   /// fetch 不在此列：它是工具模式下的显式抓取能力，开启工具模式即可使用。
   static bool get searchAllowed => hasActiveRequest && _activeSearchOn;
+
+  /// 当前请求维度（db / ds / st）。空串表示未知。
+  static String get activeDim => hasActiveRequest ? _activeDim : '';
 
   /// 续租：长时间工具调用期间保持租约有效。
   static void touchRequest() {

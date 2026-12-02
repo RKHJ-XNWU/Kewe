@@ -23,6 +23,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'call_languages.dart';
 import 'doubao.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
@@ -198,15 +199,30 @@ const Map<String, String> _dbVideoCallPrompt = <String, String>{
 ///   刻意不复用 dsLangSystemPrompt：那段是给文本聊天用的超长固定指令
 ///   （含「思考过程/表格/代码注释」等要求），塞进语音场景会让模型倾向长回答，
 ///   与低延迟全双工的目标直接冲突。
-String dbDuplexSystemPrompt(String lang) {
+String _callLangSuffix(String lang) {
+  final raw = lang.trim().toLowerCase();
+  if (raw.isEmpty || raw == 'auto') return '';
   final code = dsNormalizeLang(lang);
-  return _dbDuplexPrompt[code] ?? _dbDuplexPrompt['en']!;
+  return dbCallLangInstruction(raw, uiLang: code);
+}
+
+String dbDuplexSystemPrompt(String lang) {
+  final raw = lang.trim().toLowerCase();
+  final code = dsNormalizeLang(lang);
+  final base = _dbDuplexPrompt[code] ?? _dbDuplexPrompt['en']!;
+  // 6 种界面语言之外还有 31 种通话语言：基础提示用英文，再追加硬约束，
+  // 防止模型把德语/西班牙语/印地语等自动折叠成英语。
+  final extra = raw == 'auto' ? '' : dbCallLangInstruction(raw, uiLang: code);
+  return extra.isEmpty ? base : '$base$extra';
 }
 
 /// 实时音视频提示词：在语音版本上增加「看画面」的行为约束。
 String dbVideoSystemPrompt(String lang) {
+  final raw = lang.trim().toLowerCase();
   final code = dsNormalizeLang(lang);
-  return _dbVideoCallPrompt[code] ?? _dbVideoCallPrompt['en']!;
+  final base = _dbVideoCallPrompt[code] ?? _dbVideoCallPrompt['en']!;
+  final extra = raw == 'auto' ? '' : dbCallLangInstruction(raw, uiLang: code);
+  return extra.isEmpty ? base : '$base$extra';
 }
 
 // ------------------------------------------------------------
@@ -286,8 +302,9 @@ String dbPrepareUpstream(
     final custom = _str(instructions).isNotEmpty
         ? _str(instructions)
         : _str(cfg.duplexInstructions);
-    session['instructions'] =
-        custom.isNotEmpty ? custom : dbDuplexSystemPrompt(lang);
+    session['instructions'] = custom.isNotEmpty
+        ? custom + _callLangSuffix(lang)
+        : dbDuplexSystemPrompt(lang);
   }
 
   // ---- 专有能力（唱歌 / 联网）通过 extension.dialog.extra 透传 ----
@@ -374,8 +391,9 @@ String dbPrepareVideoUpstream(
     final custom = _str(instructions).isNotEmpty
         ? _str(instructions)
         : _str(cfg.duplexInstructions);
-    session['instructions'] =
-        custom.isNotEmpty ? custom : dbVideoSystemPrompt(lang);
+    session['instructions'] = custom.isNotEmpty
+        ? custom + _callLangSuffix(lang)
+        : dbVideoSystemPrompt(lang);
   }
 
   // 旧版前端若误把 extension 塞进 session，这里迁移到顶层，避免 1.3.0.0 忽略视频配置。
@@ -458,6 +476,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
       dbDuplexUrl,
       headers: auth,
     ).timeout(const Duration(seconds: 20));
+    remote.pingInterval = const Duration(seconds: 20);
   } catch (e) {
     final msg = '无法连接到端到端语音服务：${dbErrText(e)}';
     logp('❌ Seeduplex: $msg');
@@ -582,6 +601,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
       _dbRealtimeVideoUrl,
       headers: auth,
     ).timeout(const Duration(seconds: 20));
+    remote.pingInterval = const Duration(seconds: 20);
   } catch (e) {
     final msg = '无法连接到实时音视频服务：${dbErrText(e)}';
     logp('❌ RealtimeVideo: $msg');

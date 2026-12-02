@@ -7,11 +7,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'cosplay.dart';
 import 'db_limits.dart';
 import 'deepseek_api.dart';
 import 'doubao.dart';
+import 'doubao_search.dart';
 import 'doubao_video_ark.dart';
 import 'doubao_wiki.dart';
 import 'doubao_intent.dart';
@@ -1077,10 +1079,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //      否则「百科总开关开着、联网按钮开着，但插件仍被判定不联网」。
   final searchIntent =
       dbWebSearchIntent(content, forced: forcedSources.isNotEmpty);
-  final effectiveWebSearch = content.isNotEmpty &&
+  final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
           dbWikiSourcesNow.isNotEmpty ||
-          (webSearch && searchIntent.need));
+          (webSearch && (searchIntent.need || fileIDs.isNotEmpty)));
   if (dbWikiSourcesNow.isNotEmpty) {
     logp('🧭 智能搜索：抖音百科插件启用，强制联网'
         '（信源=${dbWikiSourcesNow.join(",")}）');
@@ -1214,9 +1216,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   DsToolGate.bind(sessionID);
   // ★ 请求租约：只有处在正在处理的聊天请求里，工具才可能被执行。
   //   请求外 / 租约过期后，任何残留绑定一律 fail-closed。
-  //   searchOn 对豆包同样放行：豆包工具模式通过 DeepSeek 官方搜索/抓取工具
-  //   联网，搜索按钮与工具按钮可以同时打开。
-  DsToolGate.beginRequest(sessionID, enableTools, searchOn: effectiveWebSearch);
+  //   searchOn 对豆包同样放行：豆包工具模式的 web_search 走豆包搜索 Global，
+  //   fetch 仍走 DeepSeek 官方抓取；搜索按钮与工具按钮可以同时打开。
+  DsToolGate.beginRequest(sessionID, enableTools,
+      searchOn: effectiveWebSearch, dim: chatDim);
   DsToolGate.syncMode(sessionID, enableTools);
 
   // ========== 豆包通道：音频 / 视频理解能力校验 ==========
@@ -1281,7 +1284,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //   ① 抖音百科（联网内容插件）开启 → Responses API 自带检索；
   //   ② 工具模式开启 → 不附加 web_search_options，由模型调用
   //      web_search / fetch（两者均为 DeepSeek 官方实现，豆包模式同样复用）；
-  //   ③ 纯搜索模式（工具关闭）→ 豆包走 web_search_options，DeepSeek 走官方搜索。
+  //   ③ 纯搜索模式（工具关闭）→ 豆包走豆包搜索 Global 预检索，DeepSeek 走官方搜索。
   //   这样「工具模式」和「联网搜索」两个按钮可以同时打开，不会互相强制关闭。
   var dbNativeSearch = false;
   if (effectiveWebSearch) {
@@ -1298,6 +1301,68 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     }
   }
   if (userPrompt.trim().isEmpty) userPrompt = '请查看上传的文件。';
+
+  // ★★ 豆包维度：搜索只走「豆包搜索 Global 版」，绝不落到 DeepSeek / 方舟
+  //    web_search_options / 其他检索通道。使用独立 API Key：
+  //      · 每月 500 次免费（Global/Custom 共用）
+  //      · 超出 0.020 元/次（官方按量日结）
+  //    有图 → visual（以图搜图）；无图但用户要图 → image（以文搜图）；
+  //    其余 → web（以文搜文）。搜索上下文直接注入本轮用户消息，并保留 URL。
+  var doubaoSearchHandled = false;
+  if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow && !enableTools) {
+    final searchKey = dbCfg.doubaoSearchApiKey.trim();
+    if (searchKey.isEmpty) {
+      await dsJSONErr(
+          res,
+          400,
+          '豆包维度已开启联网搜索，但「豆包搜索 API Key」未配置。'
+          '请在 设置 → 豆包設定 → 豆包搜索 API Key 填写（每月 500 次免费，'
+          '超出 0.020 元/次）。豆包维度不会回退到 DeepSeek 搜索。');
+      return;
+    }
+    Uint8List? queryImage;
+    if (fileCtx.imageFileIds.isNotEmpty) {
+      final meta = getDsFileMeta(fileCtx.imageFileIds.first);
+      if (meta != null && meta.relPath.isNotEmpty) {
+        try {
+          final f = File('$DSFilesBlobDir/${meta.relPath}');
+          if (f.existsSync()) {
+            final bytes = await f.readAsBytes();
+            // 官方限制图片 Base64 体积；超过 8MB 时不硬塞，退化为文搜。
+            if (bytes.length <= 8 * 1024 * 1024) queryImage = bytes;
+          }
+        } catch (e) {
+          logp('⚠️ 豆包图搜读取图片失败: $e');
+        }
+      }
+    }
+    final searchType = queryImage != null
+        ? 'visual'
+        : dbSearchModeOfQuery(content);
+    final searchQuery = content.trim().isEmpty
+        ? (searchType == 'visual' ? '同款图片' : '图片')
+        : content.trim();
+    final sr = await dbGlobalSearch(
+      apiKey: searchKey,
+      query: searchQuery,
+      searchType: searchType,
+      imageBytes: queryImage,
+      docCount: 10,
+      maxSnippetLength: 800,
+    );
+    if (!sr.ok) {
+      await dsJSONErr(res, 502,
+          '豆包搜索失败：${sr.error}${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
+      return;
+    }
+    final searchCtx = dbSearchContext(sr);
+    if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
+    doubaoSearchHandled = true;
+    logp('🔍 豆包搜索 Global 版：type=$searchType docs=${sr.docs.length}/'
+        '${sr.total} request_id=${sr.requestId}');
+  } else if (effectiveWebSearch && chatDim != DS_DIM_DB) {
+    logp('🔍 非豆包维度：搜索保持该维度原有通道');
+  }
 
   if (longTextMode) {
     final target = targetChars <= 0 ? DS_TARGET_CHARS_5M : targetChars;
@@ -1471,6 +1536,12 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   if (dbNativeSearch && useTools) {
     dbNativeSearch = false;
     logp('🌐 工具模式 + 联网搜索并存：通过 web_search/fetch 工具联网（不附加 web_search_options）');
+  }
+  if (doubaoSearchHandled) {
+    // 豆包搜索已经在本轮预检索并注入；不能再附加方舟 web_search_options，
+    // 否则会重复检索、重复计费，也违背「豆包维度只用豆包搜索」。
+    dbNativeSearch = false;
+    logp('🌐 豆包搜索 Global 已接管本轮检索（不再附加 web_search_options）');
   }
   if (dbNativeSearch) {
     dbExtraBody = <String, dynamic>{

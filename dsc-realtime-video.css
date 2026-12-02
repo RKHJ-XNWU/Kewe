@@ -261,12 +261,21 @@ html.dsc-vc-lock body {
     line-height: 1.5;
     animation: dscVcSubIn .18s ease-out;
 }
-/* 用户与豆包使用完全一致的气泡；仅靠 who 名称区分说话人 */
+/* 用户气泡与 AI 气泡必须有可识别差异（最新要求）：
+   仅靠 who 名称不够，真机上容易把 admin 的话看成豆包。
+   这里用约 20% 的明显视觉差异：靛蓝色底、左侧强调条、左下小圆角、
+   轻微右移；文字大小与可读性保持不变。 */
 .dsc-vc-sub.me {
     align-self: flex-start;
-    background: rgba(18,18,22,.74);
-    border-color: rgba(255,255,255,.11);
+    margin-left: 12px;
+    max-width: 88%;
+    background: linear-gradient(135deg, rgba(49, 46, 129, .58), rgba(30, 41, 99, .52));
+    border-color: rgba(129, 140, 248, .42);
+    border-left: 3px solid rgba(129, 140, 248, .9);
+    border-radius: 15px 15px 15px 5px;
+    box-shadow: 0 3px 14px rgba(30, 41, 99, .28);
 }
+.dsc-vc-sub.me .who { color: rgba(199, 210, 254, .92); }
 .dsc-vc-subs.has-live .dsc-vc-sub { animation: none; }
 @keyframes dscVcSubIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .dsc-vc-sub .who {
@@ -277,7 +286,7 @@ html.dsc-vc-lock body {
     line-height: 1.35;
     padding-top: 2px;
 }
-.dsc-vc-sub.me .who { color: rgba(255,255,255,.52); }
+.dsc-vc-sub.me .who { color: rgba(199,210,254,.95); }
 .dsc-vc-sub .txt {
     color: rgba(255,255,255,.94);
     word-break: break-word;
@@ -752,3 +761,20 @@ html.dsc-vc-lock body {
     .dsc-vc-startcard { max-width: 520px; }
     .dsc-vc-start { align-items: flex-start; }
 }
+
+/* 37 种通话语言选择器（视频通话开始页） */
+.dsc-vc-lang {
+    display: block;
+    width: 100%;
+    height: 42px;
+    margin: 2px 0 12px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.14);
+    background: rgba(255,255,255,.06);
+    color: #fff;
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+}
+.dsc-vc-lang option { background: #171a24; color: #fff; }

@@ -6,6 +6,16 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 本次版本重点
 
+- **豆包搜索 Global 版**：豆包维度新增独立的“豆包搜索 API Key”（不是方舟 Key、不是 DeepSeek Key）。支持以文搜文 `web`、以文搜图 `image`、以图搜图 `visual`；官方价每月 500 次免费，超出 **0.020 元/次**（Global 版 web 搜索，按量日结）。豆包维度开启联网搜索后只走此通道，搜索失败会明确报错，**绝不静默回退到 DeepSeek 搜索**；抓取工具仍按原约定使用 DeepSeek 官方抓取，未改动。
+- **火山引擎同声传译 AST 2.0**：新增 `wss://openspeech.bytedance.com/api/v4/ast/v2/translate` 接入，使用官方 `TranslateRequest/TranslateResponse` Protobuf、`X-Api-Key` / `X-Api-Resource-Id` 鉴权、StartSession → TaskRequest → FinishSession 事件序列；前端提供 S2T/S2S、22 个官方语种、原文/译文字幕与 24k 32float PCM 播放。
+- **37 种通话语言**：豆包语音通话与音视频通话内置 37 种语言清单（中文、英语、法语、俄语、日语、韩语、德语、西班牙语、葡萄牙语、意大利语、阿拉伯语、土耳其语、越南语、泰语、印尼语、马来语、荷兰语、波兰语、瑞典语、挪威语、丹麦语、芬兰语、捷克语、罗马尼亚语、匈牙利语、希腊语、希伯来语、印地语、孟加拉语、乌尔都语、乌克兰语、波斯语、斯瓦希里语、菲律宾语、缅甸语、高棉语、老挝语），提示词按所选语言硬约束，避免被模型折叠成英语；前端界面仍为六语。
+- **后台通话保活**：语音/音视频通话切出浏览器、回到桌面或切到其他 App 时，不停止麦克风、WebSocket 或 AudioContext；新增静音振荡器保持 AudioContext running、`visibilitychange/pageshow` 自动恢复、上游 WebSocket 20 秒心跳。手机屏幕共享仍由服务端 ADB 注入，后台不收预览帧。
+- **气泡区分**：音视频通话用户气泡改为靛蓝底、左侧 3px 强调条、左下 5px 小圆角、右移 12px；与 AI 气泡有约 20% 的明显视觉差异，避免把 admin 的话认成豆包。
+- **设置保存无弹窗**：中转站停用提示不再弹模态框/`alert`，设置保存时只保留轻量 toast 或静默，不再被“中转站泄露文字”弹窗打断。
+- **ffmpeg 修复**：`ffmpeg` 解析从“只看环境变量/PATH”改为逐级探测 Termux 绝对路径 `/data/data/com.termux/files/usr/bin/ffmpeg`、常见系统路径与 PATH；错误信息会列出所有探测路径，不再把“已安装但 PATH 不含 `$PREFIX/bin`”误报成缺少 ffmpeg。
+- **递归镜像修复**：手机 ADB 屏幕共享期间不再把服务端预览帧画到页面（ADB 会抓到页面自身，预览会形成无限套娃）；改为静态“预览已隐藏”提示。
+- **上下文回退修复**：此前“加载更早消息时回退到最晚消息”的问题已完美修复；现在加载更早历史只扩展上下文，不会把视图或请求上下文跳回最新消息。
+
 - 推理等级在高级模式下支持 **Lv.1-999 真实拖动**，保存后写入本地持久层，刷新、重启后仍按保存值生效；滑块不再回弹或锁定。
 - 豆包维度全部对话模型支持多轮反思（按推理等级执行 1-4 轮）；工具模式不进入反思循环，与 DeepSeek 行为一致。
 - 机器人模型按钮常驻显示当前模型名（如 `deepseek-flash`），无需点开选择器即可确认；切换模型后即时更新，完整名称保留在悬停提示中。
@@ -21,7 +31,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 新增实时上下文控制中心：顶栏紧凑指示器、动态占用环、消息数、字符数、剩余空间、当前模型和上游 usage 展示。
 - 全站视觉系统重构：统一色彩、排版、间距、圆角、阴影、卡片、按钮、表单、弹窗与交互动效。
 - 针对桌面、平板、手机和窄屏分别优化布局，支持安全区、动态视口和减少动画系统设置。
-- 中文、英语、日语、韩语、俄语、法语六语资源全部规范化：每种语言 **2042 个键**，键集合一致、无重复注册。
+- 中文、英语、日语、韩语、俄语、法语六语资源全部规范化：键集合一致、无重复注册；本次新增的搜索、同传、37 语言与提示文案已同步六语。
 - 新增可复现的六语、输出档位和 HTTP 冒烟测试工具。
 
 > 全站统一使用自定义十进制 K：**1K = 1000 tokens**。上下文窗口为 **1024K = 1,024,000 tokens**；输出档位为 **64K / 128K / 256K / 384K**。输出档位表示应用发送给上游的 `max_tokens` 请求上限，不代表上游一定返回该长度。用户自定义的角色扮演 32K、2.0-lite / 2.0-mini 上限 128K、2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving 上限 256K 规则优先（取档位与上限的较小值）；其余情况服务商自身的模型限制、额度和截断规则仍然有效。上下文占用估算不用于计费；真实用量只采用上游响应中的 usage 数据。
@@ -33,6 +43,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 | 对话 | 流式输出、深度思考、会话管理、历史消息、跨会话引用、消息搜索 |
 | 模型 | DeepSeek 官方接口、豆包 / 火山方舟、预设与自定义对话模型 |
 | 输出控制 | 四档全局最大输出、1024K 应用上下文窗口、实时上下文统计 |
+| 搜索 | 豆包搜索 Global 版（独立 API Key，文搜文/文搜图/图搜图，500 次/月免费） |
 | 多模态 | 图片、音频、视频理解与生成；具体能力取决于所配置的上游模型 |
 | 语音 | 语音识别、语音合成、实时语音相关模块 |
 | 翻译 | 消息翻译、机器翻译、术语表与六语界面 |
@@ -53,6 +64,39 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
   - [豆包端到端实时音视频（Seed-Realtime，含 `input_image_buffer.append`）](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
   - [豆包端到端实时语音接入必读（视频帧采集最佳实践）](https://docs.volcengine.com/docs/doubao-voice/access-must-read?lang=zh)
   - [火山引擎 RTC Web 端屏幕共享](https://docs.volcengine.com/docs/real-time-communication/web-screen-sharing?lang=zh)
+
+## 豆包搜索 Global 版
+
+豆包维度（`db`）与 DeepSeek 维度（`ds`）在搜索上硬隔离：
+
+| 维度 | 联网搜索通道 | Key |
+| --- | --- | --- |
+| 豆包 `db` | 豆包搜索 Global 版 `https://open.feedcoopapi.com/search_api/global_search` | 设置 → 豆包設定 → 豆包搜索 API Key |
+| DeepSeek `ds` | DeepSeek 官方搜索 | 原有 DeepSeek Key，行为不变 |
+
+- **以文搜文**：`SearchType=web`，返回网页标题、URL、Host、文本摘要与文中图片。
+- **以文搜图**：`SearchType=image`，返回图片结果与图片 URL。
+- **以图搜图**：`SearchType=visual`，支持 `ImageQuery.Url` 与 `ImageQuery.ImageBase64`；聊天中带图片且开启联网搜索时自动走视觉搜索。
+- **计费**：火山账号每月 500 次免费（Global/Custom 共用），超出 Global 版 web 搜索 **0.020 元/次**，按量日结。
+- **失败策略**：Key 缺失、鉴权失败、额度/参数错误均以明确错误返回；豆包维度不会回退到 DeepSeek 搜索，也不会偷偷附加方舟 `web_search_options` 造成双重计费。
+- **官方文档**：[融合信息搜索 Global 版](https://docs.volcengine.com/docs/networked-search/doubao-search-global-edition?lang=zh)、[产品介绍](https://docs.volcengine.com/docs/networked-search/online-search-product-introduction?lang=zh)。
+
+## 同声传译 AST 2.0
+
+- **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，手写最小 Protobuf wire-format（不引入第三方 Pub 依赖），完整覆盖 `TranslateRequest/TranslateResponse` 用到的字段。
+- **鉴权**：`X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。
+- **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`。
+- **音频**：上行 16kHz/16bit/单声道，20ms 一包；S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放。
+- **语种**：S2T 20 外语 + 2 方言（粤语、上海话）；S2S 8 种（中/英/日/法/德/西/葡/印尼）。S2S 官方要求源或目标至少一个是中文/英语，前端与后端都会校验。
+- **入口**：豆包工具栏 →「豆包同声传译」。六语界面、字幕双栏、开始/结束、后台恢复。
+- **官方文档**：[同声传译 2.0 API 接入文档](https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation2-0-api-access-documentation?lang=zh)。
+
+## 通话语言与后台运行
+
+- 语音通话（Seeduplex）与音视频通话（Seed-Realtime）共用 37 种语言目录；视频通话开始页可直接选语言，语音通话在设置中选择；`auto` 为跟随用户。
+- 通话中切到其他 App / 桌面不会主动停止麦克风、WebSocket 或 AudioContext；`visibilitychange` 与 `pageshow` 只做恢复，不销毁会话。
+- 静音振荡器让 AudioContext 在没有下行音频时也保持 running；Dart 代理与上游 WebSocket 设置 20 秒 ping，降低后台空闲断连概率。
+- 受 Android 浏览器后台冻结策略影响，极端省电模式/厂商杀后台仍可能由系统终止页面；这是浏览器进程限制，不是应用主动挂断。
 
 ## 技术栈
 

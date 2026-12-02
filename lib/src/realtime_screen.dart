@@ -49,10 +49,58 @@ void releaseAdbCaptureSlot() {
   _adbScreenBusy = false;
 }
 
+String _ffmpegTried = '';
+
+/// 解析 ffmpeg 可执行文件。
+///
+/// 真机根因：Termux 里 `pkg install ffmpeg` 后，Dart 进程的环境变量 PATH
+/// 可能不包含 `$PREFIX/bin`（尤其是从开机脚本/快捷方式启动时），导致
+/// `Process.start('ffmpeg')` 报 ENOENT，而用户明明已经安装。
+/// 因此这里按「显式覆盖 → Termux 绝对路径 → 系统路径 → PATH 目录 → 裸名」
+/// 逐级探测，并把探测过的路径写进错误信息，避免再出现无法定位的“缺少 ffmpeg”。
 String _resolveFfmpegBin() {
-  final v = Platform.environment['KEWE_FFMPEG_BIN']?.trim() ?? '';
-  return v.isEmpty ? 'ffmpeg' : v;
+  final tried = <String>[];
+  final override = (getEnv('KEWE_FFMPEG_BIN') ?? '').trim();
+  if (override.isNotEmpty) {
+    tried.add(override);
+    if (File(override).existsSync()) {
+      _ffmpegTried = tried.join(' | ');
+      return override;
+    }
+  }
+  const absoluteCandidates = <String>[
+    '/data/data/com.termux/files/usr/bin/ffmpeg',
+    '/data/data/com.termux/files/usr/local/bin/ffmpeg',
+    '/usr/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+    '/bin/ffmpeg',
+    '/system/bin/ffmpeg',
+  ];
+  for (final p in absoluteCandidates) {
+    tried.add(p);
+    if (File(p).existsSync()) {
+      _ffmpegTried = tried.join(' | ');
+      return p;
+    }
+  }
+  final path = (getEnv('PATH') ?? Platform.environment['PATH'] ?? '').trim();
+  for (final dir in path.split(':')) {
+    final d = dir.trim();
+    if (d.isEmpty) continue;
+    final p = '$d/ffmpeg';
+    tried.add(p);
+    if (File(p).existsSync()) {
+      _ffmpegTried = tried.join(' | ');
+      return p;
+    }
+  }
+  tried.add('ffmpeg (PATH 裸名)');
+  _ffmpegTried = tried.join(' | ');
+  return 'ffmpeg';
 }
+
+String ffmpegResolvedPath() => _resolveFfmpegBin();
+String ffmpegLookupTried() => _ffmpegTried;
 
 /// 读取 PNG 的 IHDR 宽高（大端序）。
 int _pngInt(Uint8List b, int at) =>
@@ -114,8 +162,11 @@ Future<Uint8List?> pngToJpeg720(Uint8List png) async {
         : 'ffmpeg 编码失败（退出码 ${r.code}）';
     if (r.timedOut) {
       _screenErr = 'ffmpeg 编码超时';
-    } else if (r.code == -1 && detail.isEmpty) {
-      _screenErr = '未找到 ffmpeg，请在 Termux 执行 pkg install ffmpeg';
+    } else if (r.code == -1) {
+      _screenErr = '未找到 ffmpeg（已探测：$_ffmpegTried）。'
+          '若已安装，请把 KEWE_FFMPEG_BIN 指向实际路径；'
+          'Termux 默认在 /data/data/com.termux/files/usr/bin/ffmpeg'
+          '${detail.isEmpty ? '' : '；系统错误：$detail'}';
     }
     return null;
   }

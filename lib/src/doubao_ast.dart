@@ -1,0 +1,605 @@
+// ============================================================
+// doubao_ast.dart —— 火山引擎「同声传译 AST 2.0」WebSocket 接入
+//
+// 100% 按官方文档实现：
+//   https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation2-0-api-access-documentation
+//   地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+//   鉴权：X-Api-Key + X-Api-Resource-Id: volc.service_type.10053
+//   协议：WebSocket 二进制 Protobuf（TranslateRequest / TranslateResponse）
+//   事件：StartSession=100, TaskRequest=200, FinishSession=102
+//         SessionStarted=150, SourceSubtitle*=650/651/652,
+//         TranslationSubtitle*=653/654/655, TTSResponse=352,
+//         UsageResponse=154, SessionFinished=152, SessionFailed=153
+//
+// 本项目不引入 protobuf 第三方包，因此这里手写最小 wire-format 编解码，
+// 只覆盖官方 proto 中用到的字段，避免额外依赖。
+//
+// 浏览器侧协议（本地 JSON，便于前端处理）：
+//   → {"type":"audio","audio":"<base64 PCM16 16k mono 20ms>"}
+//   → {"type":"finish"}
+//   ← {"type":"ready","sessionId":"..."}
+//   ← {"type":"subtitle","kind":"source|translation","event":651,"text":"..."}
+//   ← {"type":"audio","audio":"<base64 Float32 24k>","rate":24000,"bits":32}
+//   ← {"type":"error","message":"..."}
+//   ← {"type":"finished"}
+// ============================================================
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'doubao.dart';
+import 'globals.dart';
+import 'httpsrv.dart';
+
+const String dbAstDefaultUrl =
+    'wss://openspeech.bytedance.com/api/v4/ast/v2/translate';
+const String dbAstDefaultResource = 'volc.service_type.10053';
+
+// ------------------------------------------------------------
+// 最小 Protobuf 编码器
+// ------------------------------------------------------------
+void _varint(BytesBuilder b, int v) {
+  var x = v;
+  if (x < 0) x &= 0xffffffffffffffff;
+  while (x > 0x7f) {
+    b.addByte((x & 0x7f) | 0x80);
+    x >>= 7;
+  }
+  b.addByte(x);
+}
+
+void _tag(BytesBuilder b, int field, int wire) =>
+    _varint(b, (field << 3) | wire);
+
+void _pInt(BytesBuilder b, int field, int v) {
+  _tag(b, field, 0);
+  _varint(b, v);
+}
+
+void _pBool(BytesBuilder b, int field, bool v) => _pInt(b, field, v ? 1 : 0);
+
+void _pBytes(BytesBuilder b, int field, List<int> v) {
+  _tag(b, field, 2);
+  _varint(b, v.length);
+  b.add(v);
+}
+
+void _pStr(BytesBuilder b, int field, String v) =>
+    _pBytes(b, field, utf8.encode(v));
+
+void _pMsg(BytesBuilder b, int field, List<int> v) => _pBytes(b, field, v);
+
+Uint8List _reqMeta(String sessionId) {
+  final b = BytesBuilder(copy: false);
+  // RequestMeta.session_id = 6（官方文档 request_meta.session_id）
+  _pStr(b, 6, sessionId);
+  return b.takeBytes();
+}
+
+Uint8List _user(String uid, String did) {
+  final b = BytesBuilder(copy: false);
+  _pStr(b, 1, uid);
+  _pStr(b, 2, did);
+  _pStr(b, 3, Platform.operatingSystem);
+  return b.takeBytes();
+}
+
+Uint8List _audio({
+  required String format,
+  required int rate,
+  int bits = 16,
+  int channel = 1,
+  String codec = 'raw',
+  Uint8List? data,
+}) {
+  final b = BytesBuilder(copy: false);
+  _pStr(b, 4, format);
+  _pStr(b, 5, codec);
+  _pInt(b, 7, rate);
+  if (bits > 0) _pInt(b, 8, bits);
+  if (channel > 0) _pInt(b, 9, channel);
+  if (data != null && data.isNotEmpty) _pBytes(b, 14, data);
+  return b.takeBytes();
+}
+
+Uint8List _reqParams({
+  required String mode,
+  required String source,
+  required String target,
+  String speaker = '',
+  int speechRate = 0,
+  bool detect = false,
+  List<String> hotWords = const <String>[],
+}) {
+  final b = BytesBuilder(copy: false);
+  _pStr(b, 1, mode);
+  _pStr(b, 2, source);
+  _pStr(b, 3, target);
+  if (speaker.isNotEmpty) _pStr(b, 4, speaker);
+  if (speechRate != 0) _pInt(b, 5, speechRate);
+  if (detect) _pBool(b, 6, true);
+  if (hotWords.isNotEmpty) {
+    final c = BytesBuilder(copy: false);
+    for (final w in hotWords) {
+      if (w.trim().isEmpty) continue;
+      _pStr(c, 9, w.trim());
+    }
+    // ReqParams.corpus = 100（官方 proto）
+    _pMsg(b, 100, c.takeBytes());
+  }
+  return b.takeBytes();
+}
+
+Uint8List _translateRequest({
+  required String sessionId,
+  required int event,
+  required String mode,
+  required String source,
+  required String target,
+  Uint8List? audioData,
+  String speaker = '',
+  int speechRate = 0,
+  List<String> hotWords = const <String>[],
+}) {
+  final b = BytesBuilder(copy: false);
+  _pMsg(b, 1, _reqMeta(sessionId));
+  _pInt(b, 2, event);
+  _pMsg(b, 3, _user('kewe_web', 'kewe_termux'));
+  _pMsg(
+      b,
+      4,
+      _audio(
+        format: 'wav',
+        codec: 'raw',
+        rate: 16000,
+        bits: 16,
+        channel: 1,
+        data: audioData,
+      ));
+  if (mode == 's2s') {
+    _pMsg(b, 5, _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 0, channel: 0));
+  }
+  _pMsg(
+      b,
+      6,
+      _reqParams(
+        mode: mode,
+        source: source,
+        target: target,
+        speaker: speaker,
+        speechRate: speechRate,
+        hotWords: hotWords,
+      ));
+  return b.takeBytes();
+}
+
+// ------------------------------------------------------------
+// 最小 Protobuf 解码器
+// ------------------------------------------------------------
+class _PbReader {
+  final Uint8List b;
+  int i = 0;
+  _PbReader(this.b);
+
+  bool get has => i < b.length;
+
+  int varint() {
+    var shift = 0;
+    var out = 0;
+    while (i < b.length && shift <= 63) {
+      final x = b[i++];
+      out |= (x & 0x7f) << shift;
+      if ((x & 0x80) == 0) return out;
+      shift += 7;
+    }
+    return out;
+  }
+
+  Uint8List bytes(int n) {
+    final end = i + n;
+    if (end > b.length) {
+      final v = b.sublist(i);
+      i = b.length;
+      return v;
+    }
+    final v = b.sublist(i, end);
+    i = end;
+    return v;
+  }
+}
+
+/// field -> values。wire type 0 存 int，type 2 存 Uint8List。
+Map<int, List<Object>> _decode(Uint8List data) {
+  final out = <int, List<Object>>{};
+  final r = _PbReader(data);
+  while (r.has) {
+    final tag = r.varint();
+    if (tag == 0) break;
+    final field = tag >> 3;
+    final wire = tag & 7;
+    switch (wire) {
+      case 0:
+        out.putIfAbsent(field, () => <Object>[]).add(r.varint());
+        break;
+      case 1:
+        r.bytes(8);
+        break;
+      case 2:
+        final n = r.varint();
+        out.putIfAbsent(field, () => <Object>[]).add(r.bytes(n));
+        break;
+      case 5:
+        r.bytes(4);
+        break;
+      default:
+        return out;
+    }
+  }
+  return out;
+}
+
+int _i1(Map<int, List<Object>> m, int f, [int fallback = 0]) {
+  final v = m[f];
+  if (v == null || v.isEmpty) return fallback;
+  final x = v.first;
+  return x is int ? x : fallback;
+}
+
+String _s1(Map<int, List<Object>> m, int f) {
+  final v = m[f];
+  if (v == null || v.isEmpty) return '';
+  final x = v.first;
+  if (x is Uint8List) {
+    try {
+      return utf8.decode(x, allowMalformed: true);
+    } catch (_) {
+      return '';
+    }
+  }
+  return x is int ? '$x' : '';
+}
+
+Uint8List? _b1(Map<int, List<Object>> m, int f) {
+  final v = m[f];
+  if (v == null || v.isEmpty) return null;
+  final x = v.first;
+  return x is Uint8List ? x : null;
+}
+
+String _randomId() {
+  final r = Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  String h(int x) => x.toRadixString(16).padLeft(2, '0');
+  final s = b.map(h).join();
+  return '${s.substring(0, 8)}-${s.substring(8, 12)}-'
+      '${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
+}
+
+class _AstSession {
+  final WebSocket browser;
+  final String mode;
+  final String source;
+  final String target;
+  final String speaker;
+  final int rate;
+  final List<String> hotWords;
+  final String key;
+  final String resourceId;
+  final String sessionId = _randomId();
+  WebSocket? up;
+  bool ready = false;
+  bool closed = false;
+  final List<Uint8List> pending = <Uint8List>[];
+
+  _AstSession({
+    required this.browser,
+    required this.mode,
+    required this.source,
+    required this.target,
+    required this.speaker,
+    required this.rate,
+    required this.hotWords,
+    required this.key,
+    required this.resourceId,
+  });
+
+  void send(Map<String, dynamic> m) {
+    if (closed) return;
+    try {
+      browser.add(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  Future<void> fail(String msg) async {
+    if (closed) return;
+    send(<String, dynamic>{'type': 'error', 'message': msg});
+    await close();
+  }
+
+  Future<void> close() async {
+    if (closed) return;
+    closed = true;
+    try {
+      await up?.close();
+    } catch (_) {}
+    try {
+      await browser.close();
+    } catch (_) {}
+  }
+
+  void sendAudio(Uint8List pcm) {
+    if (closed) return;
+    if (!ready) {
+      if (pending.length < 50) pending.add(pcm);
+      return;
+    }
+    _sendEvent(200, pcm);
+  }
+
+  void _sendEvent(int event, Uint8List? audio) {
+    final ws = up;
+    if (ws == null) return;
+    try {
+      final msg = _translateRequest(
+        sessionId: sessionId,
+        event: event,
+        mode: mode,
+        source: source,
+        target: target,
+        audioData: audio,
+        speaker: speaker,
+        speechRate: rate,
+        hotWords: hotWords,
+      );
+      ws.add(msg);
+    } catch (e) {
+      unawaited(fail('发送同传音频失败：$e'));
+    }
+  }
+
+  Future<void> start() async {
+    final url = getEnv('KEWE_AST_UPSTREAM')?.trim().isNotEmpty == true
+        ? getEnv('KEWE_AST_UPSTREAM')!.trim()
+        : dbAstDefaultUrl;
+    final headers = <String, dynamic>{
+      'X-Api-Key': key,
+      'X-Api-Resource-Id': resourceId,
+      'X-Api-Connect-Id': _randomId(),
+    };
+    try {
+      up = await WebSocket.connect(
+        url,
+        headers: headers,
+        compression: CompressionOptions.compressionOff,
+      ).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      await fail('连接同声传译服务失败：$e');
+      return;
+    }
+
+    final ws = up!;
+    ws.pingInterval = const Duration(seconds: 20);
+    ws.listen(
+      (Object? data) async {
+        if (closed) return;
+        if (data is String) {
+          // 官方正常返回是二进制 protobuf；文本通常是网关错误。
+          if (data.trim().isNotEmpty) {
+            await fail('同声传译服务返回文本：${data.length > 400 ? data.substring(0, 400) : data}');
+          }
+          return;
+        }
+        if (data is! List<int>) return;
+        _onResponse(Uint8List.fromList(data));
+      },
+      onError: (Object e) => unawaited(fail('同声传译连接错误：$e')),
+      onDone: () {
+        if (!closed) {
+          send(<String, dynamic>{
+            'type': 'finished',
+            'reason': 'upstream_closed',
+          });
+          unawaited(close());
+        }
+      },
+      cancelOnError: false,
+    );
+
+    // 官方要求：建连后先发 StartSession，等 SessionStarted 后才能发音频。
+    _sendEvent(100, null);
+  }
+
+  void _onResponse(Uint8List raw) {
+    Map<int, List<Object>> m;
+    try {
+      m = _decode(raw);
+    } catch (e) {
+      unawaited(fail('解析同传响应失败：$e'));
+      return;
+    }
+    final event = _i1(m, 2);
+    final meta = _b1(m, 1);
+    var status = 0;
+    var message = '';
+    var billing = '';
+    if (meta != null) {
+      final mm = _decode(meta);
+      status = _i1(mm, 3);
+      message = _s1(mm, 4);
+      billing = _s1(mm, 5);
+    }
+    final text = _s1(m, 4);
+    final data = _b1(m, 3);
+    final detected = _s1(m, 10);
+
+    if (event == 150) {
+      ready = true;
+      send(<String, dynamic>{
+        'type': 'ready',
+        'sessionId': sessionId,
+        'mode': mode,
+        'source': source,
+        'target': target,
+      });
+      for (final p in pending) {
+        _sendEvent(200, p);
+      }
+      pending.clear();
+      return;
+    }
+    if (event == 153) {
+      unawaited(fail(message.isNotEmpty
+          ? '同声传译会话失败（$status）：$message'
+          : '同声传译会话失败（$status）'));
+      return;
+    }
+    if (event == 152) {
+      send(<String, dynamic>{'type': 'finished'});
+      unawaited(close());
+      return;
+    }
+    if (event == 650 || event == 651 || event == 652 ||
+        event == 653 || event == 654 || event == 655) {
+      final kind = (event == 650 || event == 651 || event == 652)
+          ? 'source'
+          : 'translation';
+      send(<String, dynamic>{
+        'type': 'subtitle',
+        'kind': kind,
+        'event': event,
+        if (text.isNotEmpty) 'text': text,
+        if (detected.isNotEmpty) 'detectedLanguage': detected,
+        if (status != 0) 'status': status,
+        if (message.isNotEmpty) 'message': message,
+      });
+      return;
+    }
+    if (event == 352 && data != null && data.isNotEmpty) {
+      send(<String, dynamic>{
+        'type': 'audio',
+        'audio': base64Encode(data),
+        'rate': 24000,
+        'bits': 32,
+      });
+      return;
+    }
+    if (event == 154) {
+      send(<String, dynamic>{
+        'type': 'usage',
+        'event': event,
+        if (billing.isNotEmpty) 'billing': billing,
+        if (data != null) 'raw': base64Encode(data),
+      });
+      return;
+    }
+    if (status != 0 && message.isNotEmpty) {
+      send(<String, dynamic>{
+        'type': 'error',
+        'event': event,
+        'status': status,
+        'message': message,
+      });
+    }
+  }
+}
+
+/// WebSocket 路由 /api/doubao/interpret
+Future<void> handleDbAst(HttpRequest req) async {
+  if (!WebSocketTransformer.isUpgradeRequest(req)) {
+    await errJson(req.response, 400, '该接口需要 WebSocket 连接');
+    return;
+  }
+  final cfg = getDbConfig();
+  final key = cfg.astApiKey.trim().isNotEmpty
+      ? cfg.astApiKey.trim()
+      : (cfg.duplexApiKey.trim().isNotEmpty
+          ? cfg.duplexApiKey.trim()
+          : cfg.audioGenApiKey.trim());
+  if (key.isEmpty) {
+    await errJson(req.response, 400,
+        '同声传译 API Key 未配置（设置 → 豆包設定 → 同声传译 API Key）');
+    return;
+  }
+  final q = req.uri.queryParameters;
+  var mode = (q['mode'] ?? 's2s').trim().toLowerCase();
+  if (mode != 's2s' && mode != 's2t') mode = 's2s';
+  final source = (q['source'] ?? 'zh').trim();
+  final target = (q['target'] ?? 'en').trim();
+  final speaker = (q['speaker'] ?? '').trim();
+  final rate = int.tryParse(q['rate'] ?? '') ?? 0;
+  final hotWords = (q['hotwords'] ?? '')
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+  if (source.isEmpty || target.isEmpty) {
+    await errJson(req.response, 400, 'source/target 不能为空');
+    return;
+  }
+  if (source != 'zh' && source != 'en' &&
+      target != 'zh' && target != 'en') {
+    await errJson(req.response, 400,
+        '官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
+    return;
+  }
+
+  WebSocket browser;
+  try {
+    browser = await WebSocketTransformer.upgrade(req);
+  } catch (e) {
+    logp('🗣️ 同传浏览器 WebSocket 升级失败: $e');
+    return;
+  }
+
+  final s = _AstSession(
+    browser: browser,
+    mode: mode,
+    source: source,
+    target: target,
+    speaker: speaker,
+    rate: rate,
+    hotWords: hotWords,
+    key: key,
+    resourceId: cfg.astResourceId.trim().isEmpty
+        ? dbAstDefaultResource
+        : cfg.astResourceId.trim(),
+  );
+
+  browser.listen(
+    (Object? data) {
+      if (s.closed) return;
+      if (data is! String) return;
+      Map<String, dynamic> m;
+      try {
+        m = (jsonDecode(data) as Map).map(
+            (Object? k, Object? v) => MapEntry<String, dynamic>('$k', v));
+      } catch (_) {
+        return;
+      }
+      final type = '${m['type'] ?? ''}';
+      if (type == 'audio') {
+        final b64 = '${m['audio'] ?? ''}';
+        if (b64.isEmpty) return;
+        try {
+          s.sendAudio(base64Decode(b64));
+        } catch (_) {}
+      } else if (type == 'finish' || type == 'stop') {
+        s._sendEvent(102, null);
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          if (!s.closed) unawaited(s.close());
+        });
+      }
+    },
+    onDone: () => unawaited(s.close()),
+    onError: (_) => unawaited(s.close()),
+    cancelOnError: false,
+  );
+
+  unawaited(s.start());
+  logp('🗣️ 同声传译已启动：$mode $source→$target');
+}

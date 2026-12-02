@@ -7065,6 +7065,13 @@
     }
     function updateSwitchBtn(btn, isOn) { if (btn) btn.classList.toggle('active', isOn); }
     function updateToolUI() {
+        var sb = $('dscWebSearchBtn');
+        if (sb) {
+            var isDbDim = (typeof dscDimKey === 'function' && dscDimKey() === 'db');
+            var lbl = sb.querySelector('.lbl');
+            if (lbl) lbl.textContent = isDbDim ? dscT('豆包搜索') : dscT('ウェブ');
+            sb.title = isDbDim ? dscT('豆包搜索 Global 版') : dscT('ウェブ検索');
+        }
         updateSwitchBtn($('dscWebSearchBtn'), state.webSearch);
         updateSwitchBtn($('dscDeepThinkBtn'), state.deepThink);
         updateSwitchBtn($('dscToolModeBtn'), state.enableTools);
@@ -8263,7 +8270,12 @@
             state.webSearch = !state.webSearch;
             updateToolUI();
             saveToolState();
-            toast(dscT(state.webSearch ? '🌐 ウェブ検索をオンにしました' : '🌐 ウェブ検索をオフにしました'), 'info');
+            var isDbDim = (typeof dscDimKey === 'function' && dscDimKey() === 'db');
+            if (isDbDim) {
+                toast(dscT(state.webSearch ? '🌐 豆包搜索をオンにしました' : '🌐 豆包搜索をオフにしました'), 'info');
+            } else {
+                toast(dscT(state.webSearch ? '🌐 ウェブ検索をオンにしました' : '🌐 ウェブ検索をオフにしました'), 'info');
+            }
         });
 
         bind('dscDeepThinkBtn', 'click', function () {

@@ -14,6 +14,8 @@ import 'dart:typed_data';
 
 import 'cosplay.dart';
 import 'ds_crypto.dart';
+import 'doubao.dart';
+import 'doubao_search.dart';
 import 'net.dart';
 import 'deepseek_api.dart';
 import 'globals.dart';
@@ -1224,11 +1226,13 @@ List<Map<String, dynamic>> buildDsTools() {
         objSchema({'url': str('链接'), 'description': str('描述')}, ['url'])),
     fnTool(
         'web_search',
-        'DeepSeek 官方网页搜索（返回结构化的搜索结果）。',
+        '联网搜索。豆包维度固定使用豆包搜索 Global 版（独立 API Key，'
+        '每月 500 次免费，超出 0.020 元/次）；DeepSeek 维度使用 DeepSeek 官方搜索。',
         objSchema({
           'query': str('搜索关键词（1～128 字）'),
           'count': integer('返回条数(1-50)'),
           'need_content': boolean('是否返回页面正文'),
+          'image_url': str('可选：图片 URL。传入时豆包维度走以图搜图 visual，不传则按 query 判定文搜文/文搜图。'),
         }, [
           'query'
         ])),
@@ -2515,6 +2519,28 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   if (query.isEmpty) return 'query 为必填项';
   final count = intArgDefault(args, 'count', 10);
   final needContent = mBool(args, 'need_content');
+  final imageUrl = mStr(args, 'image_url').trim();
+
+  // ★ 维度硬隔离：豆包维度只允许豆包搜索；DeepSeek 维度才走官方搜索。
+  //   不能用「配置了哪个 Key」来判断，否则在豆包维度切换模型后可能串到
+  //   DeepSeek 搜索，违背用户「豆包维度只调用豆包搜索」的明确要求。
+  if (DsToolGate.activeDim == 'db') {
+    final key = getDbConfig().doubaoSearchApiKey.trim();
+    if (key.isEmpty) {
+      return '豆包搜索 API Key 未配置（设置 → 豆包設定 → 豆包搜索 API Key）。'
+          '豆包维度不会回退到 DeepSeek 搜索。';
+    }
+    final r = await dbGlobalSearch(
+      apiKey: key,
+      query: query,
+      searchType: imageUrl.isNotEmpty ? 'visual' : dbSearchModeOfQuery(query),
+      imageUrl: imageUrl,
+      docCount: count,
+      maxSnippetLength: needContent ? 3000 : 1000,
+    );
+    return dbSearchToolText(r);
+  }
+
   final cfg = getDsConfig();
   if (cfg.apiKey.isEmpty) return '未配置 DeepSeek API Key';
   try {
