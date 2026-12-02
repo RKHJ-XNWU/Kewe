@@ -127,9 +127,18 @@
         if (!text) return cur;
         if (!cur) return text;
         if (text === cur) return text;
-        // 官方字幕既有“整句替换”，也有“增量追加”；两种都兼容。
+        // 官方字幕既有“整句替换”（累计式），也有“增量追加”（差分式），两种都兼容。
+        // 累计式：新文本以旧文本开头 → 整体替换。
         if (text.indexOf(cur) === 0) return text;
+        // 旧重发：旧文本以新文本开头 → 保持不变。
         if (cur.indexOf(text) === 0) return cur;
+        // 差分重叠：新文本开头与旧文本结尾重复（同一段被切成两个半句送来）→ 去重追加。
+        var maxK = Math.min(cur.length, text.length, 64);
+        for (var k = maxK; k > 0; k--) {
+            if (cur.slice(cur.length - k) === text.slice(0, k)) {
+                return cur + text.slice(k);
+            }
+        }
         return cur + text;
     }
 
@@ -341,7 +350,8 @@
                 { code: 'ja', label: '日本語', s2s: true },
                 { code: 'ko', label: '한국어', s2s: false },
                 { code: 'fr', label: 'Français', s2s: true },
-                { code: 'ru', label: 'Русский', s2s: false }
+                { code: 'ru', label: 'Русский', s2s: false },
+                { code: 'zhen', label: '中英互译（自动）', s2s: true }
             ];
         }
         if (!V.langs.length) V.langs = [{ code: 'zh', label: '中文', s2s: true }, { code: 'en', label: 'English', s2s: true }];
@@ -418,6 +428,8 @@
         // 之前接 0 增益节点会被 Chrome 优化成静音分支，回调在首包后停掉，
         // 表现就是“同传刚开始就断、后面的语音全丢”。这里恢复直连。
         V.proc.connect(ac.destination);
+        // 重建后重置回调基线，给新回调 3 秒到达窗口，避免看门狗立刻误判停滞。
+        V.lastAudioAt = Date.now();
         if (!V.playCtx || V.playCtx.state === 'closed') {
             stopBgAnchor();
             V.playCtx = new AC();
@@ -560,10 +572,16 @@
         if (!V.active || V.stopping || V.rebuildBusy) return;
         var track = V.stream && V.stream.getAudioTracks && V.stream.getAudioTracks()[0];
         var need = !V.ac || V.ac.state === 'closed' || !V.stream || !track || track.readyState === 'ended' || !V.proc;
-        if (!need) {
-            if (V.ac.state === 'suspended') resumeCtx();
-            return;
+        // 挂起的上下文先尝试恢复（比重建便宜），恢复后回调自然回流。
+        if (V.ac && V.ac.state === 'suspended') resumeCtx();
+        // ★ 音频回调停滞检测：安卓 Chrome 后台/焦点切换后 ScriptProcessor 可能
+        // 停止触发 onaudioprocess，而 track 仍 live、AudioContext 也没关——
+        // 表现就是“说两句后面全丢”。onaudioprocess 对静音也照常触发，
+        // 所以回调静默超过 3 秒就是真停滞，立即重建采集链恢复。
+        if (!need && V.lastAudioAt && Date.now() - V.lastAudioAt > 3000) {
+            need = true;
         }
+        if (!need) return;
         V.rebuildBusy = true;
         var oldStream = V.stream, oldAc = V.ac, oldSrc = V.src, oldProc = V.proc;
         try {
@@ -608,11 +626,17 @@
             localStorage.setItem('dsc_ast_src', source);
             localStorage.setItem('dsc_ast_tgt', target);
         } catch (e) {}
-        if (source !== 'zh' && source !== 'en' && target !== 'zh' && target !== 'en') {
+        // 官方特殊值 zhen（中英反转互译）：源和目标必须同时选「中英互译」。
+        var isZhen = source === 'zhen' || target === 'zhen';
+        if ((source === 'zhen') !== (target === 'zhen')) {
+            setStatus(T('中英反转互译需要源语言和目标语言都选择「中英互译」'), 'err');
+            return;
+        }
+        if (!isZhen && source !== 'zh' && source !== 'en' && target !== 'zh' && target !== 'en') {
             setStatus(T('官方约束：S2T/S2S 的源或目标必须包含中文/英语，请改语种'), 'err');
             return;
         }
-        if (source === target) {
+        if (!isZhen && source === target) {
             setStatus(T('源语言与目标语言不能相同'), 'err');
             return;
         }
@@ -732,7 +756,10 @@
         // 官方语音链路依靠 AudioContext 持续运行；切后台只恢复上下文，
         // 绝不停止麦克风/WebSocket，否则其他 App 里就无法继续说话。
         resumeCtx();
+        // 回前台时立刻体检一次音频链路：后台停滞的回调不会自己好，
+        // 趁刚回前台音频焦点恢复，3 秒停滞看门狗能马上把链路重建回来。
         if (!document.hidden) requestWake();
+        ensureAudio();
     });
     window.addEventListener('pageshow', resumeCtx);
 
@@ -740,6 +767,8 @@
         open: open,
         close: close,
         isActive: function () { return V.active; },
-        _debug: function () { return V; }
+        _debug: function () { return V; },
+        // 仅供自动化测试引用的内部函数（合并/字幕逻辑），不对外暴露业务能力。
+        _test: { mergeText: mergeText, pushHistory: pushHistory }
     };
 })();

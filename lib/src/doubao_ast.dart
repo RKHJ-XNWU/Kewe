@@ -284,6 +284,32 @@ String _randomId() {
       '${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
 }
 
+/// 鉴权双轨兼容（与官方文档/demo 完全对齐）：
+///  · 单密钥 → 简化鉴权 `X-Api-Key`（本项目播客等接口同款，真实 Key 已验证可用，
+///    保持字节级不变，绝不引入回归）。
+///  · `APPID|AccessToken` → 官方 demo 鉴权 `X-Api-App-Key` + `X-Api-Access-Key`
+///    （火山文档 6561/1756902 建连示例头），同时附带 X-Api-Key 兼容 BytePlus 简化鉴权。
+/// 仅把竖线 `|` 视为分隔符，避免单个 Key 里出现冒号/逗号被误拆。
+Map<String, String> astAuthHeaders(String key, String resourceId) {
+  final headers = <String, String>{
+    'X-Api-Resource-Id': resourceId,
+    'X-Api-Connect-Id': _randomId(),
+  };
+  final idx = key.indexOf('|');
+  if (idx > 0 && idx < key.length - 1) {
+    final appId = key.substring(0, idx).trim();
+    final access = key.substring(idx + 1).trim();
+    if (appId.isNotEmpty && access.isNotEmpty) {
+      headers['X-Api-App-Key'] = appId;
+      headers['X-Api-Access-Key'] = access;
+      headers['X-Api-Key'] = access;
+      return headers;
+    }
+  }
+  headers['X-Api-Key'] = key;
+  return headers;
+}
+
 class _AstSession {
   final WebSocket browser;
   final String mode;
@@ -298,8 +324,15 @@ class _AstSession {
   WebSocket? up;
   bool ready = false;
   bool closed = false;
+  bool _finished = false;
   final List<Uint8List> pending = <Uint8List>[];
   final BytesBuilder _audioBatch = BytesBuilder(copy: false);
+
+  /// 统一发送队列：音频包 + null 哨兵（=FinishSession）。
+  /// 一切上行数据（补发、实时、FinishSession）都走这一个 FIFO，
+  /// 由 _drainTick 按 15ms/包节流发出，严格保序、无突发。
+  final List<Uint8List?> _outQueue = <Uint8List?>[];
+  Timer? _drainTimer;
   Timer? _flushTimer;
   bool _sentFirstAudio = false;
 
@@ -334,7 +367,10 @@ class _AstSession {
     unawaited(releaseTermuxCallKeepAlive());
     _flushTimer?.cancel();
     _flushTimer = null;
+    _drainTimer?.cancel();
+    _drainTimer = null;
     _audioBatch.clear();
+    _outQueue.clear();
     try {
       await up?.close();
     } catch (_) {}
@@ -344,7 +380,7 @@ class _AstSession {
   }
 
   void sendAudio(Uint8List pcm) {
-    if (closed || pcm.isEmpty) return;
+    if (closed || _finished || pcm.isEmpty) return;
     if (!ready) {
       // 握手期间最多缓存 5 秒（250 × 20ms），避免用户一按开始就说话时
       // 开头被 1 秒的旧上限吃掉；连上后再按 80ms 切片补发。
@@ -353,7 +389,7 @@ class _AstSession {
     }
     // 官方建议 80ms 一包。首包立即发以压低首字延迟；之后按 80ms 合包，
     // 减少 20ms 小包带来的上游排队与抖动。
-    if (!_sentFirstAudio) {
+    if (!_sentFirstAudio && _outQueue.isEmpty) {
       _sentFirstAudio = true;
       _lastAudioFlush = DateTime.now();
       _sendEvent(200, pcm);
@@ -375,16 +411,47 @@ class _AstSession {
     _flushTimer = null;
     if (closed || !ready) return;
     final bytes = _audioBatch.takeBytes();
-    _lastAudioFlush = DateTime.now();
     if (bytes.isEmpty) return;
-    _sendEvent(200, bytes);
+    _lastAudioFlush = DateTime.now();
+    _outQueue.add(bytes);
+    _kickDrain();
+  }
+
+  /// 队列节流：每 15ms 发一包（2560B ≈ 80ms 音频，约 5 倍速追赶），
+  /// 既保证补发积压时不做一次性突发，又保证实时包严格按序不乱序。
+  void _kickDrain() {
+    if (closed || _drainTimer != null) return;
+    _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
+  }
+
+  void _drainTick() {
+    _drainTimer = null;
+    if (closed) return;
+    if (_outQueue.isEmpty) return;
+    final pkt = _outQueue.removeAt(0);
+    if (pkt == null) {
+      // FinishSession 哨兵：必须排在全部音频之后才能发。
+      _sendEvent(102, null);
+      return;
+    }
+    _sendEvent(200, pkt);
+    if (_outQueue.isNotEmpty) {
+      _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
+    }
   }
 
   /// 结束会话前把最后不足 80ms 的音频发出去，避免尾音被吞。
+  /// FinishSession(102) 必须严格排在所有音频之后，因此走队列哨兵。
   void finish() {
-    if (closed) return;
+    if (closed || _finished) return;
+    _finished = true;
     _flushAudio();
-    _sendEvent(102, null);
+    if (_outQueue.isEmpty && _drainTimer == null) {
+      _sendEvent(102, null);
+      return;
+    }
+    _outQueue.add(null);
+    _kickDrain();
   }
 
   void _sendEvent(int event, Uint8List? audio) {
@@ -412,11 +479,7 @@ class _AstSession {
     final url = getEnv('KEWE_AST_UPSTREAM')?.trim().isNotEmpty == true
         ? getEnv('KEWE_AST_UPSTREAM')!.trim()
         : dbAstDefaultUrl;
-    final headers = <String, dynamic>{
-      'X-Api-Key': key,
-      'X-Api-Resource-Id': resourceId,
-      'X-Api-Connect-Id': _randomId(),
-    };
+    final headers = astAuthHeaders(key, resourceId);
     try {
       up = await WebSocket.connect(
         url,
@@ -473,12 +536,16 @@ class _AstSession {
     final meta = _b1(m, 1);
     var status = 0;
     var message = '';
-    var billing = '';
+    var billingMs = 0;
     if (meta != null) {
       final mm = _decode(meta);
       status = _i1(mm, 3);
       message = _s1(mm, 4);
-      billing = _s1(mm, 5);
+      // Billing 是嵌套 message（不是字符串）：{ items=1, duration_msec=2, word_count=3 }
+      final billingRaw = _b1(mm, 5);
+      if (billingRaw != null) {
+        billingMs = _i1(_decode(billingRaw), 2);
+      }
     }
     final text = _s1(m, 4);
     final data = _b1(m, 3);
@@ -506,15 +573,21 @@ class _AstSession {
       pending.clear();
       final pendingBytes = merged.takeBytes();
       // 建连期间可能攒了 1 秒以上音频，绝不能一次性塞给上游：
-      // 官方建议 80ms 一包，过大的首包会被网关判非法/截断。
-      // 按 80ms（16k * 2byte * 0.08 = 2560B）切片发送。
+      // 官方建议 80ms 一包，突发连发会被网关判非法/丢包。
+      // 按 80ms（16k * 2byte * 0.08 = 2560B）切片入队，由 _drainTick
+      // 以 15ms/包节流补发（约 5 倍速追赶），且旧音频严格排在实时音频之前。
+      final replay = <Uint8List>[];
       for (var off = 0; off < pendingBytes.length; off += 2560) {
         final end = (off + 2560 < pendingBytes.length)
             ? off + 2560
             : pendingBytes.length;
-        _sendEvent(200, Uint8List.sublistView(pendingBytes, off, end));
+        replay.add(Uint8List.sublistView(pendingBytes, off, end));
+      }
+      if (replay.isNotEmpty) {
         _sentFirstAudio = true;
         _lastAudioFlush = DateTime.now();
+        _outQueue.insertAll(0, replay);
+        _kickDrain();
       }
       return;
     }
@@ -563,11 +636,14 @@ class _AstSession {
       send(<String, dynamic>{
         'type': 'usage',
         'event': event,
-        if (billing.isNotEmpty) 'billing': billing,
+        if (billingMs > 0) 'billingDurationMs': billingMs,
         if (data != null) 'raw': base64Encode(data),
       });
       return;
     }
+    // AudioMuted=250：VAD 静音事件（首次静音 2s 后、之后约每秒一次），
+    // 是正常的节律信号而不是错误，必须静默吞掉，绝不能弹给用户。
+    if (event == 250) return;
     // 官方成功码是 20000000，message 固定为 OK；绝不能把 OK 当错误弹给用户。
     if (!statusOk && message.isNotEmpty && message != 'OK') {
       send(<String, dynamic>{
@@ -635,7 +711,21 @@ Future<void> handleDbAst(HttpRequest req) async {
     await errJson(req.response, 400, 'S2S 模式不支持目标语种：$target');
     return;
   }
-  if (source != 'zh' && source != 'en' && target != 'zh' && target != 'en') {
+  // 官方特殊值 zhen（中英反转互译）：source 与 target 必须同时传 zhen。
+  final isZhen = source == 'zhen' || target == 'zhen';
+  if ((source == 'zhen') != (target == 'zhen')) {
+    await errJson(req.response, 400, '中英反转互译要求源和目标同时选择「中英互译」');
+    return;
+  }
+  if (!isZhen && source == target) {
+    await errJson(req.response, 400, '官方约束：源语种与目标语种不能相同');
+    return;
+  }
+  if (!isZhen &&
+      source != 'zh' &&
+      source != 'en' &&
+      target != 'zh' &&
+      target != 'en') {
     await errJson(req.response, 400, '官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
     return;
   }

@@ -134,4 +134,7 @@ const List<DbAstLang> dbAstLanguages = <DbAstLang>[
   DbAstLang('cs', 'Čeština'),
   DbAstLang('yue-CN', '粤语'),
   DbAstLang('sh-CN', '上海话'),
+  // 官方特殊值：中英反转互译（source_language 与 target_language 同传 zhen，
+  // 逐句自动判定中↔英方向，示例「你好，everyone」→「Hello，大家」）。
+  DbAstLang('zhen', '中英互译（自动）', s2s: true),
 ];

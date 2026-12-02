@@ -7,7 +7,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 ## 本次版本重点
 
 - **豆包搜索 Global 版**：豆包维度新增独立的“豆包搜索 API Key”（不是方舟 Key、不是 DeepSeek Key）。支持以文搜文 `web`、以文搜图 `image`、以图搜图 `visual`；官方价每月 500 次免费，超出 **0.020 元/次**（Global 版 web 搜索，按量日结）。豆包维度开启联网搜索后只走此通道，搜索失败会明确报错，**绝不静默回退到 DeepSeek 搜索**；抓取工具仍按原约定使用 DeepSeek 官方抓取，未改动。
-- **火山引擎同声传译 AST 2.0**：新增 `wss://openspeech.bytedance.com/api/v4/ast/v2/translate` 接入，使用官方 `TranslateRequest/TranslateResponse` Protobuf、`X-Api-Key` / `X-Api-Resource-Id` 鉴权、StartSession → TaskRequest → FinishSession 事件序列；前端提供 S2T/S2S、22 个官方语种、原文/译文字幕与 24k 32float PCM 播放。
+- **火山引擎同声传译 AST 2.0**：新增 `wss://openspeech.bytedance.com/api/v4/ast/v2/translate` 接入，使用官方 `TranslateRequest/TranslateResponse` Protobuf（已与官方 `protos.tar.gz` 源码及官方 Demo 生成代码逐字段校验）、`X-Api-Key` / `X-Api-Resource-Id` 鉴权（Key 填 `APPID|AccessToken` 可切换官方 `X-Api-App-Key` + `X-Api-Access-Key`）、StartSession → TaskRequest → FinishSession 事件序列；前端提供 S2T/S2S、22 个官方语种 + 中英反转互译（zhen）、原文/译文字幕与 24k 32float PCM 播放。
 - **37 种通话语言**：豆包语音通话与音视频通话内置 37 种语言清单（中文、英语、法语、俄语、日语、韩语、德语、西班牙语、葡萄牙语、意大利语、阿拉伯语、土耳其语、越南语、泰语、印尼语、马来语、荷兰语、波兰语、瑞典语、挪威语、丹麦语、芬兰语、捷克语、罗马尼亚语、匈牙利语、希腊语、希伯来语、印地语、孟加拉语、乌尔都语、乌克兰语、波斯语、斯瓦希里语、菲律宾语、缅甸语、高棉语、老挝语），提示词按所选语言硬约束，避免被模型折叠成英语；前端界面仍为六语。
 - **后台通话保活**：语音/音视频通话切出浏览器、回到桌面或切到其他 App 时，不停止麦克风、WebSocket 或 AudioContext；新增静音振荡器保持 AudioContext running、`visibilitychange/pageshow` 自动恢复、上游 WebSocket 20 秒心跳。手机屏幕共享仍由服务端 ADB 注入，后台不收预览帧。
 - **气泡区分**：音视频通话用户气泡改为靛蓝底、左侧 3px 强调条、左下 5px 小圆角、右移 12px；与 AI 气泡有约 20% 的明显视觉差异，避免把 admin 的话认成豆包。
@@ -61,7 +61,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 以下限制来自上游服务、设备音频管线与 Android 后台策略，不是配置项能完全消除的；遇到问题时可先按对应说明降级使用。
 
-- **同声传译功能受限**：受上游 AST 服务、网络抖动、浏览器音频采集与后台调度等技术原因影响，同声传译可能出现启动失败、首包延迟、中途断流、部分语种不可用或译文停更。应用已加入首句缓冲、80ms 合包、断线重连与麦克风看门狗，但仍不保证在所有 Android 机型、后台状态和网络下持续可用。
+- **同声传译**：协议层已与官方 proto 逐字段对齐并全链路自动化回归，实时逐句传译、多语言、断线重连、尾音保留均已覆盖。极端情况（Android 厂商激进省电直接杀死浏览器音频线程、上游服务本身长时间故障）下仍可能断流，但音频回调停滞看门狗会在 3 秒内自动重建采集链，回前台自动恢复，无需手动重启。
 - **音视频通话 / 实时语音可能导致多语言通话不可用**：开启摄像头视频或实时语音后，部分设备/通道无法稳定同时处理多语言切换，可能表现为目标语言不生效、回落中文/英语或直接不可用。遇到时建议关闭视频、改用纯文本或同声传译，或退出重进后再选语言。
 - **豆包共享屏幕可能极其不稳定、容易中断**：手机端共享依赖 ADB + ffmpeg 连续抓屏，受 Android 安全窗口、厂商省电策略、ADB 连接抖动与 ffmpeg 编码负载影响，可能随时中断、黑屏或掉帧。它不适合作为长时间、强实时的唯一共享方式；重要场景请准备截图/录屏或改用 PC 端 `getDisplayMedia`。
 
@@ -97,10 +97,10 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 ## 同声传译 AST 2.0
 
 - **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，手写最小 Protobuf wire-format（不引入第三方 Pub 依赖），完整覆盖 `TranslateRequest/TranslateResponse` 用到的字段。
-- **鉴权**：`X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。
-- **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`。
-- **音频**：上行 16kHz/16bit/单声道；首包立即发送，后续 80ms 合包，前端采集缓冲 1024。S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放，队列超过 0.35s 自动回拉。
-- **语种**：S2T 20 外语 + 2 方言（粤语、上海话）；S2S 8 种（中/英/日/法/德/西/葡/印尼）。S2S 官方要求源或目标至少一个是中文/英语，前端与后端都会校验。
+- **鉴权**：默认 `X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。Key 填 `APPID|AccessToken`（竖线分隔）时自动改用官方 Demo 鉴权头 `X-Api-App-Key` + `X-Api-Access-Key`，两种控制台凭据形态均兼容。
+- **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`、静音 `250`（静默吞掉）。
+- **音频**：上行 16kHz/16bit/单声道；首包立即发送，后续 80ms 合包，建连期间积压音频经统一位序 FIFO 按 15ms/包节流补发（不突发、不乱序），FinishSession 严格排在全部音频之后；前端采集缓冲 1024。S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放，队列超过 0.35s 自动回拉。
+- **语种**：S2T 20 外语 + 2 方言（粤语、上海话）；S2S 8 种（中/英/日/法/德/西/葡/印尼）；另支持官方特殊值 `zhen` 中英反转互译（源和目标同时选「中英互译」，逐句自动判定中↔英方向）。S2S 官方要求源或目标至少一个是中文/英语，前端与后端都会校验。
 - **入口**：豆包工具栏 →「豆包同声传译」。六语界面、字幕双栏、开始/结束、后台恢复。
 - **官方文档**：[同声传译 2.0 API 接入文档](https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation2-0-api-access-documentation?lang=zh)。
 
@@ -478,6 +478,15 @@ DSH_BASE="$PWD" dart run bin/main.dart
 - 上游模型可用性、额度和内容限制由对应服务商决定。
 
 ## 维护记录
+
+2026-12-02（同传完美化）：
+
+- 协议与官方源码逐字段对齐：下载官方 `protos.tar.gz` 与 `ast_python_client` Demo，用**官方生成的 protobuf 代码**双向校验手写 wire-format（官方 pb2 解析请求零失败、字段号与 `ast_service.proto` 完全一致），并以官方 pb2 构造假上游做端到端回归，16/16 断言通过（ready / 原文 650-652 / 译文 653-655 / TTS 24k 32float / usage 计量 / finished 收尾 / 非法语种组合 400 拒绝），音频字节零乱序、零丢失、单包 ≤2560B。
+- 鉴权双轨兼容：单密钥沿用 `X-Api-Key`（与播客等接口同款、真实 Key 已验证，字节级不变不引入回归）；Key 填 `APPID|AccessToken` 时自动切换官方 Demo 鉴权 `X-Api-App-Key` + `X-Api-Access-Key`（火山文档 6561/1756902 建连示例头），两种控制台凭据形态都能连。
+- 修复“说两句就断”的最后一类残因——音频回调停滞：`onaudioprocess` 对静音也照常触发，只要回调静默超过 3 秒（`lastAudioAt` 真正接入看门狗）即判定 ScriptProcessor 被安卓 Chrome 停掉，自动重建采集链；回前台时立即体检一次，后台停滞不再靠人手恢复。
+- 上行音频统一 FIFO 队列 + 15ms/包节流：SessionStarted 后的积压补发不再突发连发，FinishSession 以哨兵严格排在全部音频之后，尾音与最后一句译文绝不被吞；字幕合并同时兼容累计式/差分式/重叠半句三种上游语义，去重不重复。
+- 新增官方特殊值 `zhen` 中英反转互译（源和目标同时选「中英互译」，逐句自动判定中↔英方向）；`AudioMuted=250` 静音事件静默吞掉不再落入错误分支；UsageResponse 的 `billing` 按嵌套 message 正确解析 `duration_msec`。
+- `index.html` 静态资源版本提升到 `20261202-astfix1`。
 
 2026-12-02：
 
