@@ -2548,10 +2548,17 @@
         // ★ 生成的图片必须能「在聊天窗口里直接看、点开放大、一键下载」：
         //   旧实现只有一张 <img>，手机上长按才能另存，等于没有下载入口。
         var raw = String(u || '').trim();
-        var dl = /^https?:\/\//i.test(raw)
+        // ★ 三种来源都要能下载：
+        //   http(s) 远程图 → 走后端 /api/dl（跨域也能拿到文件名）；
+        //   同源相对路径（/uploads、/files、/api…）→ 直接用原路径，download 属性生效；
+        //   data:image/… 内联图 → 直接用 data URI 下载，不产生额外请求。
+        var isHttp = /^https?:\/\//i.test(raw);
+        var isRel = raw.charAt(0) === '/';
+        var isData = /^data:image\//i.test(raw);
+        var dl = isHttp
             ? dscDlUrl(raw, alt || 'image.jpg', false)
-            : (/^\/api\//.test(raw) ? raw : '');
-        var zoom = /^https?:\/\//i.test(raw) ? raw : (/^\/api\//.test(raw) ? raw : '');
+            : ((isRel || isData) ? raw : '');
+        var zoom = (isHttp || isRel || isData) ? raw : '';
         return '<span class="dsc-md-fig">'
             + '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
             (title ? ' title="' + escapeHtml(title) + '"' : '') +
@@ -3706,7 +3713,7 @@
         if (/^data:image\//i.test(raw)) return raw;
         // 后端已经代理过的相对路径（/api/...）必须原样使用：
         // 旧实现只认 http(s)，会把代理地址当成“没有图”而退回 SVG 占位。
-        if (/^\/api\//.test(raw)) return raw;
+        if (raw.charAt(0) === '/') return raw;
         if (/^https?:\/\//i.test(raw)) {
             return '/api/doubao/search/image?u=' + encodeURIComponent(raw);
         }
@@ -3920,12 +3927,16 @@
             var coverRaw = String(s.image || s.image_url || s.thumbnail || s.cover || '').trim();
             var coverSrc = '';
             if (coverRaw) {
-                coverSrc = /^\/api\//.test(coverRaw)
-                    ? coverRaw
-                    : (/^https?:\/\//i.test(coverRaw) ? '/api/dl?u=' + encodeURIComponent(coverRaw) + '&inline=1' : '');
+                if (coverRaw.charAt(0) === '/' || /^data:image\//i.test(coverRaw)) {
+                    coverSrc = coverRaw;
+                } else if (/^https?:\/\//i.test(coverRaw)) {
+                    coverSrc = '/api/dl?u=' + encodeURIComponent(coverRaw) + '&inline=1';
+                }
             } else if (poolUsed < pool.length) {
                 var pu = pool[poolUsed++];
-                coverSrc = /^\/api\//.test(pu) ? pu : '/api/dl?u=' + encodeURIComponent(pu) + '&inline=1';
+                coverSrc = (pu.charAt(0) === '/' || /^data:image\//i.test(pu))
+                    ? pu
+                    : '/api/dl?u=' + encodeURIComponent(pu) + '&inline=1';
                 s.image = pu;
             }
             var thumb = coverSrc || dscSrcThumb(s);
