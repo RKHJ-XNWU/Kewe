@@ -298,11 +298,35 @@ List<Map<String, dynamic>> dsExtractReferences(Object? raw) {
         '${r['summary'] ?? r['snippet'] ?? r['content'] ?? r['text'] ?? ''}'
             .trim();
     if (snippet.length > 400) snippet = snippet.substring(0, 400);
+    // ★ 引用卡片图片：方舟/网关返回的字段名不统一，全部宽松兼容。
+    //   image / image_url / thumbnail / cover 可能是字符串，也可能是 {url:...}。
+    String pickImage() {
+      for (final k in <String>[
+        'image',
+        'image_url',
+        'thumbnail',
+        'thumbnail_url',
+        'cover',
+        'cover_url',
+        'pic',
+        'img',
+      ]) {
+        final v = r[k];
+        if (v is String && v.trim().startsWith('http')) return v.trim();
+        if (v is Map) {
+          final u = '${v['url'] ?? v['image_url'] ?? v['src'] ?? ''}'.trim();
+          if (u.startsWith('http')) return u;
+        }
+      }
+      return '';
+    }
+
     out.add({
       'title': title,
       'url': url,
       'snippet': snippet,
       'source': '${r['site_name'] ?? r['source'] ?? ''}'.trim(),
+      'image': pickImage(),
     });
   }
   return out;
@@ -426,8 +450,8 @@ Future<
       logp('⚠️ 方舟拒绝了 stream_options。移除后重试');
       body.remove('stream_options');
       droppedStreamOpts = true;
-      resp = await sendOnce(body.containsKey('thinking') ||
-          body.containsKey('reasoning_effort'));
+      resp = await sendOnce(
+          body.containsKey('thinking') || body.containsKey('reasoning_effort'));
       continue;
     }
     if (!droppedThinking &&
@@ -668,8 +692,8 @@ Future<DsRawResponse> callDsChatAPIRaw(
     if (extraBody != null && extraBody.isNotEmpty) ...extraBody,
   };
   if (withTools) {
-    body['tools'] = dsResolveTools(model, apiUrl,
-        allowSearchTools: allowSearchTools);
+    body['tools'] =
+        dsResolveTools(model, apiUrl, allowSearchTools: allowSearchTools);
     body['tool_choice'] = 'auto';
   }
   final client = globalHTTPClient;
@@ -695,8 +719,7 @@ Future<DsRawResponse> callDsChatAPIRaw(
   }
 
   var rawResp = await postWithFallback();
-  var rawBytes =
-      await rawResp.fold<List<int>>([], (a, b) => a..addAll(b));
+  var rawBytes = await rawResp.fold<List<int>>([], (a, b) => a..addAll(b));
   var txt = utf8.decode(rawBytes, allowMalformed: true);
   // 400 多为 thinking / reasoning_effort 不被该上游接受：逐项降级重试。
   var droppedThinking = false;
@@ -1019,8 +1042,8 @@ Future<ToolStreamOutcome> callDsWithToolsStream(
   var mt = dsResolveMaxTokens(model, maxTokens);
   // 工具模式沿用调用方按推理等级算出的温度；Kimi 默认 1.0、Lv.900+ 仍为 0.0。
   temperature = dbEffectiveTemperature(model, temperature);
-  final tools = dsResolveTools(model, apiUrl,
-      allowSearchTools: allowSearchTools);
+  final tools =
+      dsResolveTools(model, apiUrl, allowSearchTools: allowSearchTools);
 
   final finalContent = StringBuffer();
   final finalReasoning = StringBuffer();
@@ -1333,8 +1356,7 @@ Future<String> callDsVisionAPI(String apiKey, String textPrompt,
     String imageBase64, String mime, int maxTokens, double temperature,
     {String model = '', String apiUrl = ''}) async {
   final mt = dsResolveMaxTokens(model, maxTokens);
-  var temp =
-      dbEffectiveTemperature(model, temperature < 0 ? 1.0 : temperature);
+  var temp = dbEffectiveTemperature(model, temperature < 0 ? 1.0 : temperature);
   final content = <Map<String, dynamic>>[];
   if (imageBase64.isNotEmpty) {
     content.add({

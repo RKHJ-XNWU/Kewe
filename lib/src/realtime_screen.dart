@@ -50,6 +50,8 @@ void releaseAdbCaptureSlot() {
 }
 
 String _ffmpegTried = '';
+String? _ffmpegCached;
+bool _ffmpegProbed = false;
 
 /// 解析 ffmpeg 可执行文件。
 ///
@@ -59,16 +61,22 @@ String _ffmpegTried = '';
 /// 因此这里按「显式覆盖 → Termux 绝对路径 → 系统路径 → PATH 目录 → 裸名」
 /// 逐级探测，并把探测过的路径写进错误信息，避免再出现无法定位的“缺少 ffmpeg”。
 String _resolveFfmpegBin() {
+  if (_ffmpegCached != null && _ffmpegCached!.isNotEmpty) return _ffmpegCached!;
+  if (_ffmpegProbed) return _ffmpegCached ?? 'ffmpeg';
+  _ffmpegProbed = true;
   final tried = <String>[];
   final override = (getEnv('KEWE_FFMPEG_BIN') ?? '').trim();
   if (override.isNotEmpty) {
     tried.add(override);
     if (File(override).existsSync()) {
+      _ffmpegCached = override;
       _ffmpegTried = tried.join(' | ');
       return override;
     }
   }
-  const absoluteCandidates = <String>[
+  final termuxPrefix = (getEnv('PREFIX') ?? '').trim();
+  final absoluteCandidates = <String>[
+    if (termuxPrefix.isNotEmpty) '$termuxPrefix/bin/ffmpeg',
     '/data/data/com.termux/files/usr/bin/ffmpeg',
     '/data/data/com.termux/files/usr/local/bin/ffmpeg',
     '/usr/bin/ffmpeg',
@@ -77,25 +85,39 @@ String _resolveFfmpegBin() {
     '/system/bin/ffmpeg',
   ];
   for (final p in absoluteCandidates) {
+    if (p.isEmpty || !File(p).existsSync()) continue;
     tried.add(p);
-    if (File(p).existsSync()) {
-      _ffmpegTried = tried.join(' | ');
-      return p;
-    }
+    _ffmpegCached = p;
+    _ffmpegTried = tried.join(' | ');
+    return p;
   }
   final path = (getEnv('PATH') ?? Platform.environment['PATH'] ?? '').trim();
   for (final dir in path.split(':')) {
     final d = dir.trim();
     if (d.isEmpty) continue;
     final p = '$d/ffmpeg';
+    if (!File(p).existsSync()) continue;
     tried.add(p);
-    if (File(p).existsSync()) {
-      _ffmpegTried = tried.join(' | ');
-      return p;
-    }
+    _ffmpegCached = p;
+    _ffmpegTried = tried.join(' | ');
+    return p;
   }
+  // 最后让系统 shell 再找一次：某些 Termux 启动方式下 Dart 读到的 PATH
+  // 与登录 shell 不同，`command -v` 可以兜住这一层差异。
+  try {
+    final r = Process.runSync(
+        '/bin/sh', const <String>['-c', 'command -v ffmpeg 2>/dev/null']);
+    final found = '${r.stdout}'.trim();
+    tried.add('shell: command -v ffmpeg -> ${found.isEmpty ? '(空)' : found}');
+    if (found.isNotEmpty) {
+      _ffmpegCached = found;
+      _ffmpegTried = tried.join(' | ');
+      return found;
+    }
+  } catch (_) {}
   tried.add('ffmpeg (PATH 裸名)');
   _ffmpegTried = tried.join(' | ');
+  _ffmpegCached = 'ffmpeg';
   return 'ffmpeg';
 }
 

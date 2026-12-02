@@ -912,7 +912,7 @@
         loadingOlder: false,
         keepScroll: false,
         // ★ 豆包モード：引用カードを最初から開いておくか（ヘッダで切替）
-        srcOpenAll: false,
+        srcOpenAll: true,
         pendingScrollTop: 0,
         pendingScrollHeight: 0,
         scrollTick: false,
@@ -3594,9 +3594,75 @@
     //   DeepSeek 通道ではバックエンドが 'sources' を送らないので、
     //   この UI は豆包モードでのみ現れる（要件：豆包モード限定）。
     // ============================================================
+    function dscPluginLabel(plugin) {
+        plugin = String(plugin || '');
+        if (plugin === 'moji') return '墨迹天气';
+        if (plugin === 'toutiao') return '头条图文';
+        if (plugin === 'douyin') return '抖音百科';
+        return '联网来源';
+    }
+
+    function dscPluginIcon(plugin) {
+        plugin = String(plugin || '');
+        if (plugin === 'moji') return '🌤️';
+        if (plugin === 'toutiao') return '📰';
+        if (plugin === 'douyin') return '📚';
+        return '🔗';
+    }
+
+    function dscPluginHome(plugin) {
+        plugin = String(plugin || '');
+        if (plugin === 'moji') return 'https://www.moji.com/';
+        if (plugin === 'toutiao') return 'https://www.toutiao.com/';
+        if (plugin === 'douyin') return 'https://www.douyin.com/';
+        return '';
+    }
+
+    /* 没有真实缩略图时的内联 SVG 封面：保证三类插件卡片一定有图。
+       不依赖外网、不会被 CORS 拦住，也不会出现破图。 */
+    function dscPluginSvg(plugin) {
+        var label = dscPluginLabel(plugin);
+        var color = plugin === 'moji' ? '#0ea5e9'
+            : (plugin === 'toutiao' ? '#ef4444' : (plugin === 'douyin' ? '#111827' : '#4f46e5'));
+        var soft = plugin === 'moji' ? '#e0f2fe'
+            : (plugin === 'toutiao' ? '#fee2e2' : (plugin === 'douyin' ? '#e5e7eb' : '#eef2ff'));
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">'
+            + '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+            + '<stop offset="0" stop-color="' + soft + '"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>'
+            + '<rect width="120" height="120" rx="18" fill="url(#g)"/>'
+            + '<circle cx="60" cy="48" r="24" fill="' + color + '" opacity=".13"/>'
+            + '<text x="60" y="55" text-anchor="middle" font-size="24">' + dscPluginIcon(plugin) + '</text>'
+            + '<text x="60" y="88" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="' + color + '">'
+            + label + '</text>'
+            + '<text x="60" y="104" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#94a3b8">KEWE PLUGIN</text>'
+            + '</svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function dscSrcThumb(item) {
+        item = item || {};
+        var raw = String(item.image || item.image_url || item.thumbnail || item.cover || '').trim();
+        if (/^data:image\//i.test(raw)) return raw;
+        if (/^https?:\/\//i.test(raw)) {
+            return '/api/doubao/search/image?u=' + encodeURIComponent(raw);
+        }
+        return dscPluginSvg(item.plugin || '');
+    }
+
+    function dscSrcSafeUrl(u) {
+        u = String(u || '').trim();
+        return /^https?:\/\//i.test(u) ? u : '';
+    }
+
     function dscBindSrcHost(host) {
         if (!host || host.dataset.srcBound === '1') return;
         host.dataset.srcBound = '1';
+        host.addEventListener('error', function (ev) {
+            var img = ev.target;
+            if (img && img.tagName === 'IMG' && img.dataset.fallback && img.src !== img.dataset.fallback) {
+                img.src = img.dataset.fallback;
+            }
+        }, true);
         host.addEventListener('click', function (ev) {
             var tn = ev.target;
             if (!tn || !tn.closest) return;
@@ -3607,11 +3673,113 @@
             }
             var card = tn.closest('.dsc-src-card');
             if (!card) return;
-            if (tn.tagName === 'A') return;   // リンクはそのまま開く
+            if (tn.closest('[data-src-copy]')) {
+                var snip = card.querySelector('.dsc-src-snip');
+                var text = snip ? snip.textContent : '';
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(text);
+                    } else {
+                        var ta = document.createElement('textarea');
+                        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+                        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+                    }
+                    if (window.toast) toast('摘要已复制', 'success');
+                } catch (e) { if (window.toast) toast('复制失败，请长按选择文本', 'info'); }
+                return;
+            }
+            if (tn.closest('[data-src-toggle]')) {
+                card.classList.toggle('open');
+                var btn = card.querySelector('[data-src-toggle]');
+                if (btn) {
+                    btn.textContent = card.classList.contains('open') ? '收起摘要' : '查看摘要';
+                    btn.setAttribute('aria-expanded', card.classList.contains('open') ? 'true' : 'false');
+                }
+                var oldExp = card.querySelector('.dsc-src-exp');
+                if (oldExp) oldExp.textContent = card.classList.contains('open') ? '－' : '＋';
+                return;
+            }
+            if (tn.tagName === 'A') return;
             card.classList.toggle('open');
-            var exp = card.querySelector('.dsc-src-exp');
-            if (exp) exp.textContent = card.classList.contains('open') ? '－' : '＋';
+            var oldExp2 = card.querySelector('.dsc-src-exp');
+            if (oldExp2) oldExp2.textContent = card.classList.contains('open') ? '－' : '＋';
         });
+    }
+
+    function dscRenderSrcCards(host, items) {
+        if (!host) return;
+        items = items || [];
+        if (!items.length) { host.style.display = 'none'; return; }
+        var openAll = !!state.srcOpenAll;
+        var plugin = String((items[0] && items[0].plugin) || host.dataset.plugin || '');
+        host.dataset.plugin = plugin;
+        var label = dscPluginLabel(plugin);
+        var headLabel = plugin ? label + ' · 交互卡片' : dscT('ネット検索ソース');
+        var html = '<div class="dsc-src-head" role="button" tabindex="0" aria-expanded="' + (openAll ? 'true' : 'false') + '">'
+            + '<span class="dsc-src-ic">' + dscPluginIcon(plugin) + '</span>'
+            + '<span class="dsc-src-tt">' + escapeHtml(headLabel) + ' · ' + items.length + '</span>'
+            + '<span class="dsc-src-arrow">' + (openAll ? '▾' : '▸') + '</span>'
+            + '</div><div class="dsc-src-list">';
+        for (var i = 0; i < items.length; i++) {
+            var s = items[i] || {};
+            var dom = '';
+            try { dom = new URL(s.url).hostname.replace(/^www\./, ''); }
+            catch (e) { dom = s.source || label; }
+            var snip = String(s.snippet || '');
+            var thumb = dscSrcThumb(s);
+            var fallback = dscPluginSvg(s.plugin || plugin);
+            var safeUrl = dscSrcSafeUrl(s.url);
+            var title = String(s.title || s.url || label);
+            var open = openAll || s.kind === 'plugin_result' || !snip;
+            var titleHtml = safeUrl
+                ? '<a class="dsc-src-title" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(title) + '</a>'
+                : '<span class="dsc-src-title">' + escapeHtml(title) + '</span>';
+            html += '<div class="dsc-src-card' + (open ? ' open' : '') + ' dsc-src-kind-' + escapeHtml(plugin) + '"'
+                + ' data-plugin="' + escapeHtml(plugin) + '">'
+                + '<div class="dsc-src-thumb-wrap"><img class="dsc-src-thumb" src="' + escapeHtml(thumb) + '"'
+                + ' data-fallback="' + escapeHtml(fallback) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></div>'
+                + '<div class="dsc-src-main">'
+                + '<div class="dsc-src-topline"><span class="dsc-src-badge">' + escapeHtml(label) + '</span>'
+                + '<span class="dsc-src-meta">' + escapeHtml(dom) + '</span></div>'
+                + titleHtml
+                + (snip ? '<div class="dsc-src-snip">' + escapeHtml(snip) + '</div>' : '')
+                + '<div class="dsc-src-actions">'
+                + (snip ? '<button type="button" class="dsc-src-act" data-src-toggle aria-expanded="' + (open ? 'true' : 'false') + '">'
+                    + (open ? '收起摘要' : '查看摘要') + '</button>' : '')
+                + (safeUrl ? '<a class="dsc-src-act dsc-src-open" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + (s.kind === 'plugin_result' ? '打开官网' : '打开原文') + '</a>' : '')
+                + (snip ? '<button type="button" class="dsc-src-act" data-src-copy>复制摘要</button>' : '')
+                + '</div>'
+                + '</div>'
+                + (snip ? '<span class="dsc-src-exp">' + (open ? '－' : '＋') + '</span>' : '')
+                + '</div>';
+        }
+        html += '</div>';
+        host.innerHTML = html;
+        host.style.display = '';
+        host.classList.toggle('collapsed', !openAll);
+    }
+
+    /* 插件返回没有 citations 时，仍然给出一张可交互的结果卡：
+       标题 + 摘要（模型刚生成的完整内容）+ 内联封面 + 复制/打开官网按钮。
+       保证墨迹天气、头条图文、抖音百科都不会只剩一段裸文本。 */
+    function dscEnsurePluginCard(aiMsgEl, t) {
+        if (!t || !t.srcPlugin) return;
+        if (t.srcItems && t.srcItems.length) return;
+        var text = String(t.contentBuf || '').trim();
+        if (!text) return;
+        var plugin = String(t.srcPlugin);
+        var label = dscPluginLabel(plugin);
+        if (!t.srcItems) t.srcItems = [];
+        t.srcItems.push({
+            title: label + ' · 本次结果',
+            url: dscPluginHome(plugin),
+            snippet: text.length > 1800 ? text.slice(0, 1800) + '…' : text,
+            source: label,
+            plugin: plugin,
+            kind: 'plugin_result',
+            image: ''
+        });
+        dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
     }
 
     function dscSrcHost(aiMsgEl, create) {
@@ -3629,39 +3797,6 @@
             dscBindSrcHost(host);
         }
         return host;
-    }
-
-    function dscRenderSrcCards(host, items) {
-        if (!host) return;
-        items = items || [];
-        if (!items.length) { host.style.display = 'none'; return; }
-        var openAll = !!state.srcOpenAll;
-        var html = '<div class="dsc-src-head" role="button" tabindex="0">' +
-            '<span class="dsc-src-ic">🔗</span>' +
-            '<span class="dsc-src-tt">' + dscT('ネット検索ソース') + ' · ' + items.length + '</span>' +
-            '<span class="dsc-src-arrow">' + (openAll ? '▾' : '▸') + '</span>' +
-            '</div><div class="dsc-src-list">';
-        for (var i = 0; i < items.length; i++) {
-            var s = items[i] || {};
-            var dom = '';
-            try { dom = new URL(s.url).hostname.replace(/^www\./, ''); }
-            catch (e) { dom = s.source || ''; }
-            var snip = s.snippet || '';
-            html += '<div class="dsc-src-card' + (openAll && snip ? ' open' : '') + '">' +
-                '<span class="dsc-src-idx">' + (i + 1) + '</span>' +
-                '<div class="dsc-src-main">' +
-                '<a class="dsc-src-title" href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer">' +
-                escapeHtml(s.title || s.url || '') + '</a>' +
-                '<span class="dsc-src-meta">' + escapeHtml(dom) + '</span>' +
-                (snip ? '<div class="dsc-src-snip">' + escapeHtml(snip) + '</div>' : '') +
-                '</div>' +
-                (snip ? '<span class="dsc-src-exp">' + (openAll ? '－' : '＋') + '</span>' : '') +
-                '</div>';
-        }
-        html += '</div>';
-        host.innerHTML = html;
-        host.style.display = '';
-        host.classList.toggle('collapsed', !openAll);
     }
 
     // ★ 思考チェーン本文の描画：単一のテキストノードを書き換える方式（O(1) ノード）
@@ -3909,6 +4044,24 @@
         t.allowReasoning = !!state.deepThink;
         t.contentBuf = '';
         t.contentShown = '';
+        // 记住本次请求命中的插件：即使没有任何 citations，也能在完成后
+        // 生成一张带图的可交互结果卡（墨迹天气 / 头条图文 / 抖音百科）。
+        t.srcPlugin = String((payload && payload.explicitPlugin) || '');
+        var __headText = String((payload && payload.content) || '');
+        if (!t.srcPlugin && /^(抖音百科(?:搜索)?|百科)[:：]/.test(__headText)) {
+            t.srcPlugin = 'douyin';
+        }
+        if (!t.srcPlugin && /^(墨迹天气|天气)[:：]/.test(__headText)) {
+            t.srcPlugin = 'moji';
+        }
+        if (!t.srcPlugin && /^(头条图文|头条)[:：]/.test(__headText)) {
+            t.srcPlugin = 'toutiao';
+        }
+        if (!t.srcPlugin) {
+            try {
+                if (localStorage.getItem('dsc_douyin_wiki_total') === '1') t.srcPlugin = 'douyin';
+            } catch (eP) {}
+        }
         t.reasoningBuf = '';
         t.reasoningShown = '';
         t.done = false;
@@ -4188,6 +4341,8 @@
                     } else if (currentEvent === 'sources') {
                         // ★ 豆包モード限定：引用カード（重複 URL は捨てる）
                         var srcList = (obj && obj.items) || [];
+                        var srcPlugin = String((obj && obj.plugin) || t.srcPlugin || '');
+                        if (srcPlugin) t.srcPlugin = srcPlugin;
                         if (srcList.length) {
                             if (!t.srcItems) t.srcItems = [];
                             if (!t.srcSeen) t.srcSeen = {};
@@ -4196,6 +4351,7 @@
                                 if (!oneSrc || !oneSrc.url) continue;
                                 if (t.srcSeen[oneSrc.url]) continue;
                                 t.srcSeen[oneSrc.url] = 1;
+                                oneSrc.plugin = oneSrc.plugin || srcPlugin;
                                 t.srcItems.push(oneSrc);
                             }
                             dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
@@ -4223,6 +4379,9 @@
             }
             wait();
         });
+
+        // 三类插件：没有引用也必须有一张带图的可交互卡片。
+        dscEnsurePluginCard(aiMsgEl, t);
 
         if (thinkPanel && t.reasoningBuf.trim() !== '') {
             if (thinkLabel) {

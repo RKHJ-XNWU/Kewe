@@ -1358,7 +1358,14 @@
         if (code === 'adb_unavailable') return tr('shareAdbUnavailable');
         if (code === 'busy') return tr('shareAdbBusy');
         if (code === 'not_ready') return tr('shareAdbNotReady');
-        if (/ffmpeg/i.test(msg)) return tr('shareFfmpegMissing');
+        // 只有后端明确给出 ffmpeg_missing 才提示安装。
+        // 编码失败 / PNG 解码失败 / 超时 / 输出无效都显示真实错误；
+        // 绝不再对整段错误文本做 /ffmpeg/i 匹配，否则“已安装”也会被误报。
+        if (code === 'ffmpeg_missing') return tr('shareFfmpegMissing');
+        // 兼容旧后端：只有完全没有 code 时，才用较窄的文本兜底。
+        if (!code && /^未找到 ffmpeg|ffmpeg.*(not found|No such file or directory|ENOENT)/i.test(msg)) {
+            return tr('shareFfmpegMissing');
+        }
         return tr('shareAdbFail', msg || code);
     }
 
@@ -2121,7 +2128,9 @@
     }
 
     function subNeedsExpand(text) {
-        return String(text || '').length > 110 || String(text || '').indexOf('\n') >= 0;
+        // 2026-12-02：完整字幕由外层容器统一滚动，不再用“展开/收起”控制截断。
+        // 返回 false 会让旧的展开按钮隐藏，避免用户误以为必须点一下才能看全文。
+        return false;
     }
 
     function syncSubRow(row, t) {
@@ -2188,7 +2197,7 @@
     function renderSubs() {
         var box = $('dscVcSubs');
         if (!box) return;
-        // 只保留最近 3 条，长消息默认 3 行；避免整屏被聊天记录占满。
+        // 只保留最近 3 条；长消息完整保留，由外层容器滚动，避免整屏被聊天记录占满。
         var recent = V.turns.slice(-3);
         var old = {};
         for (var i = 0; i < box.children.length; i++) {
@@ -2208,7 +2217,11 @@
             var txt = row.querySelector('.txt');
             // 不再截掉开头 180 字：那会让消息看起来从半句话开始。
             var shown = subDisplayText(t);
-            if (txt && txt.textContent !== shown) txt.textContent = shown;
+            if (txt) {
+                if (txt.textContent !== shown) txt.textContent = shown;
+                // 完整内容保留在气泡中，不再截断/省略；外层容器会自动滚到最新。
+                if (t.live) txt.scrollTop = txt.scrollHeight;
+            }
             syncSubRow(row, t);
             keep.push(row);
         });

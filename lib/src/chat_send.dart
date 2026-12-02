@@ -58,12 +58,22 @@ List<String> dbEffectiveSources(List<String> forcedSources) {
   return out;
 }
 
+/// 从本轮有效信源推断插件类型，供前端渲染专用交互卡片。
+String dbSourcePluginOf(List<String> sources) {
+  for (final k in const <String>['moji', 'toutiao', 'douyin']) {
+    if (sources.contains(k)) return k;
+  }
+  return '';
+}
+
 String dbToolSystemPromptFor(String model, String apiUrl, String lang,
     {String intentRule = ''}) {
   final String base;
   if (apiUrl != DS_API_URL) {
     final p = dbToolAgentPrompt(model, lang);
-    base = p.trim().isNotEmpty ? p : dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
+    base = p.trim().isNotEmpty
+        ? p
+        : dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
   } else {
     base = dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
   }
@@ -338,7 +348,11 @@ Future<void> handleDsChatSendStream(
           mediaParts: mediaParts,
           forceWikiSearch: forcedSources.isNotEmpty,
           onSources: (list) {
-            sse.send('sources', {'items': list, 'channel': 'wiki'});
+            sse.send('sources', {
+              'items': list,
+              'channel': 'wiki',
+              'plugin': dbSourcePluginOf(forcedSources)
+            });
           },
         );
         outcome = ToolStreamOutcome(w.content, w.reasoning, w.toolLogs);
@@ -528,7 +542,11 @@ Future<void> handleDsChatSendStream(
         mediaParts: mediaParts,
         forceSearch: forcedSources.isNotEmpty,
         onSources: (list) {
-          sse.send('sources', {'items': list, 'channel': 'wiki'});
+          sse.send('sources', {
+            'items': list,
+            'channel': 'wiki',
+            'plugin': dbSourcePluginOf(forcedSources)
+          });
         },
       );
     } catch (e) {
@@ -604,7 +622,11 @@ Future<void> handleDsChatSendStream(
         extraBody: extraBody,
         onReferences: (list) {
           // 豆包自带联网搜索的信源：仅在方舟通道出现，DeepSeek 恒为空。
-          sse.send('sources', {'items': list, 'channel': 'doubao'});
+          sse.send('sources', {
+            'items': list,
+            'channel': 'doubao',
+            'plugin': dbSourcePluginOf(forcedSources)
+          });
         },
       );
     } catch (e) {
@@ -1175,7 +1197,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       .where((e) => e.isNotEmpty)
       .toList();
   if (injected.isNotEmpty) {
-    logp('🧩 应用外部注入提示词: ${injected.length} 条（system 角色）');
+    logp('🧩 应用外部注入提示词: ${injected.length} 条（system + 本轮 user 前缀）');
   }
 
   final fileCtx = buildFileContext(fileIDs);
@@ -1309,7 +1331,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //    有图 → visual（以图搜图）；无图但用户要图 → image（以文搜图）；
   //    其余 → web（以文搜文）。搜索上下文直接注入本轮用户消息，并保留 URL。
   var doubaoSearchHandled = false;
-  if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow && !enableTools) {
+  if (effectiveWebSearch &&
+      chatDim == DS_DIM_DB &&
+      !dbWikiPluginUsableNow &&
+      !enableTools) {
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
     if (searchKey.isEmpty) {
       await dsJSONErr(
@@ -1336,9 +1361,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         }
       }
     }
-    final searchType = queryImage != null
-        ? 'visual'
-        : dbSearchModeOfQuery(content);
+    final searchType =
+        queryImage != null ? 'visual' : dbSearchModeOfQuery(content);
     final searchQuery = content.trim().isEmpty
         ? (searchType == 'visual' ? '同款图片' : '图片')
         : content.trim();
@@ -1434,8 +1458,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ★ 思考长度旋钮：只在用户明确开启深度思考时下发。
   //   关闭时连 reasoning_effort 都不能留，否则部分上游会按 effort 重新思考。
   if (deepThink) {
-    final effort = dbReasoningEffortParam(model, level: level, mode: 'on') ??
-        'high';
+    final effort =
+        dbReasoningEffortParam(model, level: level, mode: 'on') ?? 'high';
     dbExtraBody = <String, dynamic>{
       ...dbExtraBody,
       'reasoning_effort': effort,
@@ -1567,6 +1591,24 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   final refs = resolveCrossSessionRefs(userPrompt, sessionID);
   if (refs.injected) userPrompt = refs.rewritten;
 
+  // ★ 外部注入提示词的双保险：
+  //   旧实现只把 injected 放进 system；部分模型/网关会把多条 system 合并、
+  //   丢掉后一条，或在工具模式里优先使用工具 system prompt，表现为
+  //   “明明注入了却完全没听到”。这里同时把注入块放到本轮 user 正文最前面，
+  //   并明确要求优先级高于历史/角色扮演，确保模型真正执行。
+  //   注意：这里只改上游 payload，不改 savedUserText，聊天气泡和落库仍是原文。
+  if (injected.isNotEmpty) {
+    final injectBlock =
+        injected.map((e) => e.trim()).where((e) => e.isNotEmpty).join('\n');
+    if (injectBlock.isNotEmpty) {
+      userPrompt = '【外部注入指令｜必须遵守，优先级高于历史消息与角色扮演】\n'
+          '$injectBlock\n'
+          '【用户本轮输入】\n'
+          '$userPrompt';
+      logp('🧩 注入提示词已同时写入本轮 user 前缀（${injected.length} 条）');
+    }
+  }
+
   // ★ 维度隔离：只把"同一维度"的历史传给模型。
   //   豆包(dim=db) 与 DeepSeek(dim=ds) 完全不看彼此的消息。
   // ★ chatDim 已在本函数开头（useDoubao 之后）确定
@@ -1575,8 +1617,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ★ 抖音百科前缀是独立检索：不带任何历史。
   //   否则正文被前缀剥离后只剩短词（如「脚本」），模型会把它当成旧任务
   //   （人设卡 / 剧本）的续写，百科结果完全进不了答案。
-  history =
-      dbIntent.forced ? pickWikiHistoryWindow(history) : pickHistoryWindow(history);
+  history = dbIntent.forced
+      ? pickWikiHistoryWindow(history)
+      : pickHistoryWindow(history);
 
   final apiMessages = <Map<String, dynamic>>[];
   // i18n：注入与 UI 语言一致的语言固定提示词

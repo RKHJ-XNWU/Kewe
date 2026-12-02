@@ -225,7 +225,7 @@ html.dsc-vc-lock body {
     left: 14px;
     right: 14px;
     bottom: calc(148px + env(safe-area-inset-bottom));
-    max-height: min(26vh, 230px);
+    max-height: min(36vh, 320px);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -296,19 +296,17 @@ html.dsc-vc-lock body {
     color: rgba(255,255,255,.94);
     word-break: break-word;
     white-space: pre-wrap;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
+    display: block;
+    /* 不再用 -webkit-line-clamp:3 截断，也不在单个气泡里再套一层滚动。
+       所有文字都完整放在气泡中，由外层 .dsc-vc-subs 统一滚动（最高 36vh），
+       既不会出现省略号，也把视频遮挡限制在固定高度内。 */
+    max-height: none;
+    overflow: visible;
 }
-/* 长消息默认只占 3 行，避免整段文字压住视频；点“展开”后再完整显示。 */
 .dsc-vc-sub.expanded .txt {
     display: block;
-    -webkit-line-clamp: unset;
+    max-height: none;
     overflow: visible;
-    max-height: 38vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
 }
 .dsc-vc-more {
     display: none;

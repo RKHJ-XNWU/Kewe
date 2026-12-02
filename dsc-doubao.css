@@ -2213,3 +2213,93 @@
     }
     .dsc-db-modal { animation: none !important; }
 }
+
+/* ============================================================
+ * 插件交互卡片 v2（墨迹天气 / 头条图文 / 抖音百科）
+ *   必须有图 + 必须能交互：缩略图、查看摘要、复制摘要、打开原文
+ * ============================================================ */
+.dsc-src-cards[data-plugin="moji"] .dsc-src-head { background: linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 100%); border-bottom-color: #bae6fd; }
+.dsc-src-cards[data-plugin="moji"] .dsc-src-tt { color: #0369a1; }
+.dsc-src-cards[data-plugin="toutiao"] .dsc-src-head { background: linear-gradient(180deg, #fee2e2 0%, #fff1f2 100%); border-bottom-color: #fecdd3; }
+.dsc-src-cards[data-plugin="toutiao"] .dsc-src-tt { color: #b91c1c; }
+.dsc-src-cards[data-plugin="douyin"] .dsc-src-head { background: linear-gradient(180deg, #e5e7eb 0%, #f9fafb 100%); border-bottom-color: #d1d5db; }
+.dsc-src-cards[data-plugin="douyin"] .dsc-src-tt { color: #111827; }
+.dsc-src-cards[data-plugin="moji"] .dsc-src-card { border-color: #bae6fd; }
+.dsc-src-cards[data-plugin="toutiao"] .dsc-src-card { border-color: #fecdd3; }
+.dsc-src-cards[data-plugin="douyin"] .dsc-src-card { border-color: #d1d5db; }
+.dsc-src-list { max-height: 360px; }
+.dsc-src-card { align-items: stretch; gap: 9px; padding: 8px; }
+.dsc-src-thumb-wrap {
+    flex: 0 0 auto;
+    width: 68px;
+    height: 68px;
+    border-radius: 9px;
+    overflow: hidden;
+    background: #f8fafc;
+    border: 1px solid rgba(148,163,184,.18);
+}
+.dsc-src-thumb {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.dsc-src-topline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.dsc-src-badge {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: #eef2ff;
+    color: #4f46e5;
+    font-size: .6rem;
+    font-weight: 700;
+    line-height: 1.5;
+}
+.dsc-src-kind-moji .dsc-src-badge { background: #e0f2fe; color: #0369a1; }
+.dsc-src-kind-toutiao .dsc-src-badge { background: #fee2e2; color: #b91c1c; }
+.dsc-src-kind-douyin .dsc-src-badge { background: #e5e7eb; color: #111827; }
+.dsc-src-meta { flex: 1; min-width: 0; }
+.dsc-src-title { margin-top: 1px; }
+.dsc-src-snip {
+    max-height: 150px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overscroll-behavior: contain;
+}
+.dsc-src-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 5px;
+}
+.dsc-src-act {
+    appearance: none;
+    border: 1px solid #e0e7ff;
+    background: #f8faff;
+    color: #4f46e5;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: .66rem;
+    line-height: 1.2;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-tap-highlight-color: transparent;
+}
+.dsc-src-act:active { transform: scale(.96); background: #eef2ff; }
+.dsc-src-open { color: #0f766e; border-color: #ccfbf1; background: #f0fdfa; }
+.dsc-src-kind-moji .dsc-src-open { color: #0369a1; border-color: #bae6fd; background: #f0f9ff; }
+.dsc-src-kind-toutiao .dsc-src-open { color: #b91c1c; border-color: #fecdd3; background: #fff1f2; }
+.dsc-src-kind-douyin .dsc-src-open { color: #111827; border-color: #d1d5db; background: #f9fafb; }
+@media (max-width: 380px) {
+    .dsc-src-thumb-wrap { width: 58px; height: 58px; }
+    .dsc-src-title { font-size: .74rem; }
+}

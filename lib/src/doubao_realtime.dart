@@ -658,6 +658,14 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
     });
   }
 
+  /// 只把真正的“找不到可执行文件”映射成 ffmpeg_missing。
+  /// 编码失败、PNG 解码失败、超时都必须把真实原因回给前端，
+  /// 不能因为错误文本里带 ffmpeg 就误报“未安装”。
+  String screenErrorCode() {
+    final msg = screenEncodeError();
+    return msg.contains('未找到 ffmpeg') ? 'ffmpeg_missing' : 'capture_failed';
+  }
+
   Future<void> screenShareLoop() async {
     screenStarting = false;
     screenOn = true;
@@ -677,7 +685,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
         if (jpg == null) {
           fails++;
           if (fails == 1) {
-            sendScreenError('capture_failed', screenEncodeError());
+            sendScreenError(screenErrorCode(), screenEncodeError());
           }
           if (fails >= 3) {
             sendScreenError('capture_stopped', screenEncodeError());
