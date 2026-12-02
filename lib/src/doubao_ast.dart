@@ -353,10 +353,15 @@ class _AstSession {
   Timer? _startTimer;
   int _queuedAudioBytes = 0;
   int droppedStaleAudioBytes = 0;
+  DateTime _lastDrainAt = DateTime.now();
 
   /// 只保留最新 2 秒待上行音频。重连/卡顿时继续保留最旧音频，会让
   /// 用户一直听到“上几句话”的延迟翻译，也会让上游 VAD 错判当前说话人。
   static const int _maxBufferedAudioBytes = 16000 * 2 * 2;
+
+  /// 实时发送队列允许更多积压：这里丢一包就等于吞掉半句原话。
+  /// 断线重连缓存仍只保留 2 秒，避免重连后翻译已经过时的内容。
+  static const int _maxQueueAudioBytes = 16000 * 2 * 4;
   static const int _packetBytes = 16000 * 2 * 80 ~/ 1000;
 
   _AstSession({
@@ -430,7 +435,7 @@ class _AstSession {
     // 队列里可能存在 FinishSession 的 null 哨兵；结束阶段绝不为限长
     // 删除音频。正常运行时只丢最旧的语音，保留当前说话内容。
     while (!_finished &&
-        _queuedAudioBytes > _maxBufferedAudioBytes &&
+        _queuedAudioBytes > _maxQueueAudioBytes &&
         _outQueue.length > 1) {
       final idx = _outQueue.indexWhere((p) => p != null);
       if (idx < 0) break;
@@ -476,8 +481,9 @@ class _AstSession {
     _kickDrain();
   }
 
-  /// 队列节流：每 15ms 发一包（2560B ≈ 80ms 音频，约 5 倍速追赶），
-  /// 既保证补发积压时不做一次性突发，又保证实时包严格按序不乱序。
+  /// 队列节流：按真实经过时间补发，每包 80ms 音频。
+  /// 后台/低电量时 Dart 定时器可能被系统降频到 1 秒一次，旧实现
+  /// 每次只发一包会立刻积压并触发丢音频；现在按经过时间一次补齐。
   void _kickDrain() {
     if (closed || _drainTimer != null) return;
     _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
@@ -486,15 +492,23 @@ class _AstSession {
   void _drainTick() {
     _drainTimer = null;
     if (closed) return;
-    if (_outQueue.isEmpty) return;
-    final pkt = _outQueue.removeAt(0);
-    if (pkt == null) {
-      // FinishSession 哨兵：必须排在全部音频之后才能发。
-      _sendEvent(AstEvent.FinishSession, null);
-      return;
+    final now = DateTime.now();
+    final elapsed = now.difference(_lastDrainAt).inMilliseconds;
+    _lastDrainAt = now;
+    var budget = (elapsed / 80).ceil() + 2;
+    if (budget > 40) budget = 40;
+    var sent = 0;
+    while (_outQueue.isNotEmpty && sent < budget) {
+      final pkt = _outQueue.removeAt(0);
+      if (pkt == null) {
+        // FinishSession 哨兵：必须排在全部音频之后才能发。
+        _sendEvent(AstEvent.FinishSession, null);
+        break;
+      }
+      _sendEvent(AstEvent.TaskRequest, pkt);
+      _queuedAudioBytes -= pkt.length;
+      sent++;
     }
-    _sendEvent(AstEvent.TaskRequest, pkt);
-    _queuedAudioBytes -= pkt.length;
     if (_queuedAudioBytes < 0) _queuedAudioBytes = 0;
     if (_outQueue.isNotEmpty) {
       _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);

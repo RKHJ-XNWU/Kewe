@@ -32,23 +32,35 @@ function test(name, fn) { fn(); passed++; console.log('ok', passed, name); }
 function frame(rms, n = 160) { return new Float32Array(n).fill(rms); }
 function isSilent(x) { return x.every(v => v === 0); }
 
-test('rolling reconnect queue keeps the newest 2 seconds in order', () => {
+test('reconnect queue keeps six seconds so long sentences are not truncated', () => {
     V.pendingChunks = [];
     V.droppedPending = 0;
-    for (let i = 0; i < 140; i++) T.queuePending('p' + i);
-    assert.strictEqual(V.pendingChunks.length, 100);
+    for (let i = 0; i < 340; i++) T.queuePending('p' + i);
+    assert.strictEqual(V.pendingChunks.length, 300);
     assert.strictEqual(V.pendingChunks[0], 'p40');
-    assert.strictEqual(V.pendingChunks[99], 'p139');
+    assert.strictEqual(V.pendingChunks[299], 'p339');
     assert.strictEqual(V.droppedPending, 40);
 });
 
-test('continuous playback suppresses echo and only opens after tail', () => {
+test('playback never replaces the microphone with silence; it only ducks', () => {
     V.echoMode = 'stable';
-    V.playUntilWall = 2000;
+    V.playUntilWall = 4000;
+    V.duckOn = false;
+    V.duckCooldown = 0;
+    V.bargeMs = 0;
+    V.echoFloor = 0.02;
+    V.noiseFloor = 0.004;
+    V.playPtx = null;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
     const input = frame(0.2);
-    assert(isSilent(T.filterEcho(input, 1000)));
-    assert(isSilent(T.filterEcho(input, 2100)));
-    assert.strictEqual(T.filterEcho(input, 2201), input);
+    assert.strictEqual(T.filterEcho(input, 1000), input);
+    for (let i = 0; i < 14; i++) assert.strictEqual(T.filterEcho(input, 1010 + i * 10), input);
+    assert.strictEqual(V.duckOn, true);
+    assert(V.playGain.gain.value < 0.2);
+    assert.strictEqual(V.playUntilWall, 4000);
+    V.playGain = null;
+    V.playCtx = null;
 });
 
 test('headphone mode bypasses software gate', () => {
@@ -58,36 +70,36 @@ test('headphone mode bypasses software gate', () => {
     assert.strictEqual(T.filterEcho(input, Date.now()), input);
 });
 
-test('short noise cannot trigger smart barge-in', () => {
+test('short noise cannot trigger ducking', () => {
     V.echoMode = 'smart';
     V.playUntilWall = 10000;
     V.bargeMs = 0;
-    V.bargeFrames = [];
-    V.barging = false;
-    V.echoFloor = 0.008;
+    V.bargeUntil = 0;
+    V.duckOn = false;
+    V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
-    for (let i = 0; i < 10; i++) assert(isSilent(T.filterEcho(frame(0.12), 1000 + i * 10)));
-    assert.strictEqual(V.barging, false);
+    for (let i = 0; i < 10; i++) {
+        assert.strictEqual(T.filterEcho(frame(0.02), 1000 + i * 10).length, 160);
+    }
+    assert.strictEqual(V.duckOn, false);
 });
 
-test('sustained speech triggers once and replays the sentence onset', () => {
-    V.echoMode = 'smart';
+test('quiet speech during playback is forwarded in full, never muted', () => {
+    V.echoMode = 'stable';
     V.playUntilWall = 10000;
     V.bargeMs = 0;
-    V.bargeFrames = [];
-    V.barging = false;
-    V.echoFloor = 0.008;
+    V.duckOn = false;
+    V.duckCooldown = 0;
+    V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
-    V.sources = [];
-    let out;
-    for (let i = 0; i < 16; i++) {
-        const candidate = T.filterEcho(frame(0.12), 1000 + i * 10);
-        if (V.barging) { out = candidate; break; }
+    for (let i = 0; i < 30; i++) {
+        const out = T.filterEcho(frame(0.006), 1000 + i * 10);
+        assert.strictEqual(out.length, 160);
+        assert(out.some(v => Math.abs(v) > 0.001));
     }
-    assert.strictEqual(V.barging, true);
-    assert.strictEqual(out.length, 13 * 160);
-    assert(out.every(v => Math.abs(v - 0.12) < 1e-6));
-    assert.strictEqual(V.playUntilWall, 0);
+    // 比回声还轻的真话不会被误当成回声吞掉，也不会误判成抢话去压译文。
+    assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.playUntilWall, 10000);
 });
 
 test('ordinary microphone audio is untouched with no playback', () => {
@@ -115,49 +127,54 @@ test('finish drains every queued audio packet before finish can be sent', () => 
     V.ws = null;
 });
 
-test('default continuous mode preserves sustained speech instead of muting it', () => {
+test('default continuous mode ducks playback but keeps every spoken frame', () => {
     V.echoMode = 'stable';
     V.playUntilWall = 10000;
     V.bargeMs = 0;
-    V.bargeFrames = [];
-    V.barging = false;
+    V.duckOn = false;
+    V.duckCooldown = 0;
     V.echoFloor = 0.008;
     V.noiseFloor = 0.004;
-    V.sources = [];
-    let out;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
+    let spokenFrames = 0;
     for (let i = 0; i < 17; i++) {
-        const candidate = T.filterEcho(frame(0.12), 1000 + i * 10);
-        if (V.barging) { out = candidate; break; }
+        const input = frame(0.12);
+        assert.strictEqual(T.filterEcho(input, 1000 + i * 10), input);
+        spokenFrames++;
     }
-    assert.strictEqual(V.barging, true);
-    assert.strictEqual(out.length, 17 * 160);
-    assert(out.every(v => Math.abs(v - 0.12) < 1e-6));
+    assert.strictEqual(spokenFrames, 17);
+    assert.strictEqual(V.duckOn, true);
+    assert.strictEqual(V.playUntilWall, 10000);
+    V.playGain = null;
+    V.playCtx = null;
 });
 
-test('barge-in replay includes quiet onset and loud speech together', () => {
+test('loud speech never stops queued translation audio', () => {
     V.echoMode = 'smart';
     V.playUntilWall = 10000;
     V.bargeMs = 0;
-    V.bargeFrames = [];
-    V.barging = false;
+    V.duckOn = false;
+    V.duckCooldown = 0;
     V.echoFloor = 0.008;
     V.noiseFloor = 0.004;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
+    let stopped = false;
+    V.sources = [{ stop() { stopped = true; } }];
+    for (let i = 0; i < 20; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
+    assert.strictEqual(stopped, false);
+    assert.strictEqual(V.sources.length, 1);
+    assert.strictEqual(V.playUntilWall, 10000);
     V.sources = [];
-    let out;
-    for (let i = 0; i < 5; i++) assert(isSilent(T.filterEcho(frame(0.005), 1000 + i * 10)));
-    for (let i = 0; i < 13; i++) {
-        const candidate = T.filterEcho(frame(0.12), 1050 + i * 10);
-        if (V.barging) { out = candidate; break; }
-    }
-    assert.strictEqual(out.length, 18 * 160);
-    assert(Math.abs(out[0] - 0.005) < 1e-6);
-    assert(Math.abs(out[out.length - 1] - 0.12) < 1e-6);
+    V.playGain = null;
+    V.playCtx = null;
 });
 
 test('large playback backlog never cancels queued audio', () => {
     assert.strictEqual(T.playbackRateFor(0.2), 1);
     assert.strictEqual(T.playbackRateFor(0.5), 1.08);
-    assert.strictEqual(T.playbackRateFor(5), 1.16);
+    assert.strictEqual(T.playbackRateFor(5), 1.35);
     let oldStopped = false;
     const oldSource = { stop() { oldStopped = true; } };
     let newSource;
@@ -177,7 +194,7 @@ test('large playback backlog never cancels queued audio', () => {
     T.playPcm(pcm.toString('base64'), 24000, 32);
     assert.strictEqual(oldStopped, false);
     assert.strictEqual(V.sources[0], oldSource);
-    assert.strictEqual(newSource.playbackRate.value, 1.16);
+    assert.strictEqual(newSource.playbackRate.value, 1.35);
     V.sources = [];
     V.playCtx = null;
 });
@@ -210,15 +227,29 @@ test('short pause is bridged so speech resumes in the same upstream utterance', 
     assert.strictEqual(V.speechActive, true);
 });
 
-test('real 1.2 second pause is fully released for normal sentence finalization', () => {
+test('real 0.6 second pause is released so sentences still finalize quickly', () => {
     T.resetContinuousSpeech();
     T.continuousSpeechFrames(frame(0.03));
-    for (let i = 0; i < 119; i++) {
+    for (let i = 0; i < 59; i++) {
         assert.strictEqual(T.continuousSpeechFrames(frame(0)).length, 0);
     }
     const out = T.continuousSpeechFrames(frame(0));
-    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 19200);
+    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 9600);
     assert.strictEqual(V.speechActive, false);
+    assert.strictEqual(V.pauseOpen, true);
+});
+
+test('silence after a confirmed pause streams in real time instead of re-buffering', () => {
+    T.resetContinuousSpeech();
+    T.continuousSpeechFrames(frame(0.03));
+    for (let i = 0; i < 60; i++) T.continuousSpeechFrames(frame(0));
+    // 之后每一帧静音都立即上行，不再等第二个 0.6 秒，避免收句延迟叠加。
+    for (let i = 0; i < 120; i++) {
+        const out = T.continuousSpeechFrames(frame(0));
+        assert.strictEqual(out.length, 1);
+        assert.strictEqual(out[0].length, 160);
+    }
+    assert.strictEqual(V.silenceSamples, 0);
 });
 
 test('new utterance keeps 200ms onset pre-roll instead of eating weak syllables', () => {

@@ -49,8 +49,13 @@
         // 客户端短停顿桥接：抑制上游把词间停顿误判为句尾。
         vadNoiseFloor: 0.0015,
         speechActive: false,
+        pauseOpen: false,
         silenceFrames: [],
         silenceSamples: 0,
+        playGain: null,
+        duckUntil: 0,
+        duckOn: false,
+        duckCooldown: 0,
         wake: null,
         langs: [],
         mode: 's2s',
@@ -226,12 +231,13 @@
         return out;
     }
 
-    var AST_TRUE_PAUSE_SAMPLES = 19200; // 1.2s：才允许把真实停顿完整送给上游
+    var AST_TRUE_PAUSE_SAMPLES = 9600; // 0.6s：超过词间停顿才放行整段静音
     var AST_RESUME_GAP_SAMPLES = 1280;  // 短停顿续说：仅保留 80ms 词间间隔
     var AST_ONSET_SAMPLES = 3200;       // 新句弱句首：最多保留 200ms 预滚音频
 
     function resetContinuousSpeech() {
         V.speechActive = false;
+        V.pauseOpen = false;
         V.silenceFrames = [];
         V.silenceSamples = 0;
         V.vadNoiseFloor = 0.0015;
@@ -262,91 +268,125 @@
 
     // AST 2.0 没开放 VAD 判停参数。短暂停顿若原样送上去，服务端会把
     // “这是｜什么意思”切成两次独立翻译。这里先本地缓存静音：很快续说时
-    // 把间隔压缩到 80ms；达到 1.2s 才认定为真停顿并完整放行，让上游正常收句。
+    // 把间隔压缩到 80ms；达到 0.6s 才认定为真停顿并完整放行。
+    // 真停顿一旦确认，后续静音改为实时直通，收句延迟不再叠加。
     function continuousSpeechFrames(frame) {
         if (!frame || !frame.length) return [];
         var rawRms = rmsOf(frame);
         var threshold = Math.min(0.012, Math.max(0.0032, V.vadNoiseFloor * 2));
-        var enhanced = boostQuietSpeech(frame);
-        if (rawRms >= threshold) {
+        var voiced = rawRms >= threshold;
+        if (V.pauseOpen) {
+            if (voiced) {
+                V.pauseOpen = false;
+                V.speechActive = true;
+            }
+            return [voiced ? boostQuietSpeech(frame) : frame];
+        }
+        if (voiced) {
             var resumed = takeBufferedSilence(V.speechActive
                 ? AST_RESUME_GAP_SAMPLES : AST_ONSET_SAMPLES);
             V.speechActive = true;
-            resumed.push(enhanced);
+            // 只在确认是人声后增益，避免把底噪放大成人声、误触发上游 VAD。
+            resumed.push(boostQuietSpeech(frame));
             return resumed;
         }
         if (rawRms < 0.0032) {
             V.vadNoiseFloor = V.vadNoiseFloor * 0.98 + rawRms * 0.02;
         }
-        V.silenceFrames.push(enhanced);
+        V.silenceFrames.push(frame);
         V.silenceSamples += frame.length;
         if (V.silenceSamples < AST_TRUE_PAUSE_SAMPLES) return [];
         var finished = takeBufferedSilence(-1);
         V.speechActive = false;
+        V.pauseOpen = true;
         return finished;
     }
 
     function flushContinuousSpeech() {
         V.speechActive = false;
+        V.pauseOpen = false;
         return takeBufferedSilence(-1);
     }
 
-    // 播报期不能再无条件封麦：那会把用户同时说出的整句话永久吞掉。
-    // 默认 stable 与 smart 都保留真实候选语音，只有达到持续人声条件才打断；
-    // 触发后连候选区里的低能量句首一起补发，短回声/噪声仍发送等长静音。
+    function duckPlayback(level) {
+        // 即使当前 WebView 不支持增益节点，也要记录“已进入压低状态”，
+        // 否则每帧都会重复触发检测。
+        V.duckOn = true;
+        var g = V.playGain;
+        if (!g || !V.playCtx) return;
+        try {
+            var t = V.playCtx.currentTime;
+            if (g.gain.setTargetAtTime) {
+                g.gain.cancelScheduledValues(t);
+                g.gain.setTargetAtTime(level, t, 0.04);
+            } else {
+                g.gain.value = level;
+            }
+        } catch (e) {}
+    }
+
+    function unduckPlayback() {
+        var g = V.playGain;
+        V.duckOn = false;
+        // 恢复后 1.2 秒内不再压低，避免“压低→回声变小→立刻恢复→再压低”
+        // 的来回抽动；真正常说话时人声会持续，不会受这一冷却影响。
+        V.duckCooldown = Date.now() + 1200;
+        if (!g || !V.playCtx) return;
+        try {
+            var t = V.playCtx.currentTime;
+            if (g.gain.setTargetAtTime) {
+                g.gain.cancelScheduledValues(t);
+                g.gain.setTargetAtTime(1, t, 0.12);
+            } else {
+                g.gain.value = 1;
+            }
+        } catch (e) {}
+    }
+
+    // 播报期绝不再用“静音替换麦克风”：旧实现一旦误判，就会把用户的
+    // 长句后半段、轻声整段吞掉。现在改为“自动压低译文音量”，
+    // 麦克风音频始终原样上行；既不丢话，也不让回声盖住用户。
     function filterEcho(frame, now) {
         var rms = rmsOf(frame);
         var frameMs = frame.length * 1000 / 16000;
-        var playing = V.playUntilWall > now;
-        var stable = V.echoMode === 'stable';
-        var tail = !playing && stable && V.playUntilWall > 0 &&
-            now < V.playUntilWall + 180;
-        if (V.echoMode === 'off') return frame;
-        if (!playing && !tail) {
+        if (V.echoMode === 'off') {
             V.bargeMs = 0;
-            V.bargeFrames = [];
-            if (V.barging && now >= V.bargeUntil) V.barging = false;
-            if (!V.barging && rms < 0.025) {
+            return frame;
+        }
+        var playing = V.playUntilWall > now;
+        if (!playing) {
+            V.bargeMs = 0;
+            if (rms < 0.025) {
                 V.noiseFloor = V.noiseFloor * 0.97 + rms * 0.03;
             }
+            if (V.duckOn && now >= V.bargeUntil) unduckPlayback();
             return frame;
         }
-        if (V.barging && now < V.bargeUntil) {
-            if (rms > 0.012) V.bargeUntil = now + 700;
-            return frame;
-        }
-        V.barging = false;
-
-        // 所有候选帧都保留，而不只保留高能量帧：爆破音之间的轻声、
-        // 句首弱音也属于原话，触发抢话时必须一并补回。
-        V.bargeFrames.push(frame);
-        var candidateSamples = V.bargeFrames.reduce(function (n, f) { return n + f.length; }, 0);
-        while (candidateSamples > 6400 && V.bargeFrames.length > 1) {
-            candidateSamples -= V.bargeFrames.shift().length; // 最多 400ms
-        }
-        var threshold = Math.max(stable ? 0.035 : 0.025,
-            V.echoFloor * (stable ? 2.6 : 2.2),
-            V.noiseFloor * (stable ? 4.5 : 4));
-        threshold = Math.min(stable ? 0.085 : 0.065, threshold);
+        var stable = V.echoMode === 'stable';
+        var threshold = Math.max(stable ? 0.014 : 0.010,
+            V.echoFloor * (stable ? 1.7 : 1.5),
+            V.noiseFloor * (stable ? 3.2 : 3));
+        threshold = Math.min(stable ? 0.045 : 0.04, threshold);
         if (rms >= threshold) {
             V.bargeMs += frameMs;
-        } else {
-            // 只学习“明显不是抢话”的回声，避免把用户声音学成新的底噪。
-            V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.06) * 0.04);
-            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 1.5);
-        }
-        var needMs = stable ? 170 : 130;
-        if (V.bargeMs >= needMs) {
-            stopAudio();
-            V.barging = true;
             V.bargeUntil = now + 700;
-            V.bargeMs = 0;
-            var speech = joinFrames(V.bargeFrames);
-            V.bargeFrames = [];
-            setStatus(T('检测到你说话，已停止译文播报'), 'ok');
-            return speech;
+        } else {
+            // 只学习“明显不是人声”的回声，避免把用户声音学成新的底噪。
+            V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
+            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 1.2);
         }
-        return new Float32Array(frame.length);
+        var needMs = stable ? 110 : 90;
+        if (!V.duckOn && V.bargeMs >= needMs && now >= V.duckCooldown) {
+            duckPlayback(0.12);
+            V.bargeMs = 0;
+            setStatus(T('检测到你说话，译文已自动降低音量'), 'ok');
+        }
+        // 只要还能听到人声（含轻声），就续上压低状态，避免译文重新盖住用户。
+        if (V.duckOn && rms > 0.006) {
+            V.bargeUntil = Math.max(V.bargeUntil, now + 500);
+        }
+        if (V.duckOn && now >= V.bargeUntil) unduckPlayback();
+        return frame;
     }
 
     function setStatus(text, cls) {
@@ -457,6 +497,8 @@
 
     function playbackRateFor(backlog) {
         // 只调速、不删音频：积压越大越不能靠清空队列“解决”，否则整句不读。
+        // 积压超过 2 秒时提高追赶上限，减少“越说越落后”的延迟感。
+        if (backlog > 2.0) return 1.35;
         if (backlog > 1.0) return 1.16;
         if (backlog > 0.45) return 1.08;
         return 1;
@@ -485,12 +527,14 @@
             }
             var src = V.playCtx.createBufferSource();
             src.buffer = buf;
-            src.connect(V.playCtx.destination);
+            // 统一经过主音量节点：检测到用户说话时只压低译文音量，
+            // 不再 stop() 整段播报，避免长句后半段被直接截断。
+            src.connect(V.playGain || V.playCtx.destination);
             var now = V.playCtx.currentTime;
             // 已接收的译文一帧也不能因为积压而删除：轻度/中度积压通过
-            // 1.08～1.16 倍速平滑追回，保证长句和后续句子都会完整播报。
+            // 1.08～1.35 倍速平滑追回，保证长句和后续句子都会完整播报。
             var backlog = Math.max(0, V.nextTime - now);
-            if (V.nextTime < now + 0.035) V.nextTime = now + 0.035;
+            if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
             var playRate = playbackRateFor(backlog);
             try { src.playbackRate.value = playRate; } catch (e) {}
             try { src.start(V.nextTime); } catch (e) { return; }
@@ -499,7 +543,7 @@
             var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000;
             if (wall > V.playUntilWall) V.playUntilWall = wall;
             V.sources.push(src);
-            while (V.sources.length > 96) {
+            while (V.sources.length > 512) {
                 try { V.sources.shift().stop(); } catch (e) {}
             }
             src.onended = function () {
@@ -516,6 +560,9 @@
         V.sources = [];
         V.nextTime = 0;
         V.playUntilWall = 0;
+        V.duckOn = false;
+        V.duckUntil = 0;
+        try { if (V.playGain) V.playGain.gain.value = 1; } catch (e) {}
     }
 
     function syncPlaybackGate() {
@@ -809,15 +856,21 @@
             stopBgAnchor();
             V.playCtx = new AC({ latencyHint: 'interactive' });
             V.nextTime = 0;
+            V.playGain = null;
+            try { V.playGain = V.playCtx.createGain(); } catch (e) { V.playGain = null; }
+            if (V.playGain) {
+                V.playGain.gain.value = 1;
+                try { V.playGain.connect(V.playCtx.destination); } catch (e) {}
+            }
         }
         startBgAnchor();
         resumeCtx();
     }
 
     function queuePending(payload) {
-        // 断线后最重要的是“现在正在说什么”，不是 5 秒前已经过时的话。
-        // 固定保留最新 2 秒（100 × 20ms），旧帧主动丢弃并计数。
-        if (V.pendingChunks.length >= 100) {
+        // 正常连接时这里是短暂缓冲，不是“丢话区”。上限放宽到 300 包
+        // （约 6 秒），只有断线过久才丢弃最旧帧，避免长句后半段被裁掉。
+        if (V.pendingChunks.length >= 300) {
             V.pendingChunks.shift();
             V.droppedPending++;
         }
@@ -845,22 +898,30 @@
     function flushPendingChunks() {
         if (V.pendingFlushTimer || !V.pendingChunks.length ||
             !V.ws || V.ws.readyState !== 1 || !V.ready) return;
+        var lastAt = 0;
         var step = function () {
             V.pendingFlushTimer = null;
             if (!V.ws || V.ws.readyState !== 1 || !V.ready) return;
-            if (V.ws.bufferedAmount > 262144) {
-                V.pendingFlushTimer = setTimeout(step, 40);
-                return;
+            var now = Date.now();
+            var elapsed = lastAt ? Math.max(0, now - lastAt) : 8;
+            lastAt = now;
+            // 每包是 20ms 音频。按真实经过时间补发，后台定时器被系统
+            // 降频到 1 秒一次时也能一次补齐，不会越说越延迟。
+            var budget = Math.ceil(elapsed / 20) + 2;
+            if (budget > 50) budget = 50;
+            var sent = 0;
+            while (V.pendingChunks.length && sent < budget) {
+                if (V.ws.bufferedAmount > 262144) break;
+                var payload = V.pendingChunks.shift();
+                if (payload == null) break;
+                try { V.ws.send(payload); } catch (e) {
+                    // 发送失败时放回原位置，不能排到更新帧后面造成乱序。
+                    V.pendingChunks.unshift(payload);
+                    if (V.pendingChunks.length > 300) V.pendingChunks.splice(1, 1);
+                    break;
+                }
+                sent++;
             }
-            var payload = V.pendingChunks.shift();
-            if (payload == null) return;
-            try { V.ws.send(payload); } catch (e) {
-                // 发送失败时放回原位置，不能排到更新帧后面造成乱序。
-                V.pendingChunks.unshift(payload);
-                if (V.pendingChunks.length > 100) V.pendingChunks.splice(1, 1);
-                return;
-            }
-            // 20ms 音频每 8ms 补一帧，最多 2.5 倍速追回，避免瞬间突发。
             if (V.pendingChunks.length) V.pendingFlushTimer = setTimeout(step, 8);
         };
         step();
@@ -1126,6 +1187,7 @@
         if (!V.active || V.stopping) return;
         V.lastAudioAt = Date.now();
         var f32 = downsample(input, V.inRate, 16000);
+        // 先判回声再按人声增益：底噪不会被放大成人声，轻声人声仍完整上行。
         f32 = filterEcho(f32, V.lastAudioAt);
         var frames = continuousSpeechFrames(f32);
         for (var i = 0; i < frames.length; i++) emitAudioFrame(frames[i]);
