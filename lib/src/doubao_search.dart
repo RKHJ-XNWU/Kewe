@@ -147,34 +147,65 @@ bool dbIsImageGenIntent(String q) {
   return false;
 }
 
-/// 按关键词意图判定豆包原生搜索类型：image（文搜图）或 web（文搜文）。
-/// 图搜图（visual）不在此判定，必须由调用方显式提供图片。
-String dbSearchModeOfQuery(String q) {
+/// 按关键词意图判定豆包原生搜索类型：
+///   visual（图搜图，仅当本轮带图且要求找相似/识别）、image（文搜图）、web。
+/// [hasImage] 由调用方传入「本轮是否带图片附件」。
+String dbSearchModeOfQuery(String q, {bool hasImage = false}) {
   if (dbIsImageGenIntent(q)) return 'web';
   final s = q.toLowerCase();
-  const imageWords = <String>[
-    // 中文
-    '图片', '照片', '图像', '壁纸', '头像', '海报', '插画', '插圖', '插图',
-    '找图', '搜图', '搜图片', '图搜', '配图', '素材', '截图', '长什么样',
-    '来点图', '给我图', '看图', '找几张', '相似图', '同款图', '高清图',
-    '这张图', '这个图', '这幅图', '图里是什么', '图中是什么',
-    // 英文
-    'image', 'photo', 'picture', 'wallpaper', 'poster', 'illustration',
-    'look like', 'show me', 'thumbnail', 'avatar',
-    // 日文
-    '画像', '写真', '壁紙', 'アイコン', 'イラスト', 'ポスター', '似ている画像',
-    // 韩文
-    '이미지', '사진', '배경화면', '아이콘', '일러스트',
-    // 俄文
-    'картинк', 'изображени', 'фото', 'обои',
-    // 法文
-    'fond d’écran', 'fond d\'ecran',
-  ];
-  for (final w in imageWords) {
+  // 带图 + “找相似 / 同款 / 这是哪 / 这是什么” → 图搜图。
+  // 这条以前不存在：带图说“帮我找相似的图片”会被当成普通文字搜索，
+  // 模型只能凭记忆编，拿不到真正的相似图。
+  if (hasImage && _visualQueryRe.hasMatch(s)) return 'visual';
+  // 带图 + “这张图 / 图里 / 图中” → 用户在问这张图本身，走图搜图。
+  if (hasImage &&
+      RegExp(r'这张图|这个图|这幅图|这张照片|这个照片|图里|图中|上图|下图|'
+              r'this\s+(?:image|photo|picture)|in\s+the\s+(?:image|photo)')
+          .hasMatch(s)) {
+    return 'visual';
+  }
+  for (final w in _imageQueryWords) {
     if (s.contains(w)) return 'image';
   }
   return 'web';
 }
+
+/// 带图时的“识别 / 找相似”信号（六语）。
+final RegExp _visualQueryRe = RegExp(
+  r'相似|同款|类似|同类型|差不多的|像这个|像这张|一样的|'
+  r'这是哪|这是哪里|什么地方|哪个地方|什么地点|哪座城市|哪国|'
+  r'什么植物|什么动物|什么花|什么鸟|什么虫|什么品种|什么型号|什么牌子|什么品牌|'
+  r'什么东西|这是什么|这叫什么|认一下|识别一下|识别下|看看这是什么|'
+  r'similar|same\s+as|where\s+is\s+this|what\s+is\s+this|identify|'
+  r'似ている|どこ|何の|同じ|'
+  r'비슷한|같은|어디|무엇|'
+  r'похож|такой\s+же|где\s+это|что\s+это|'
+  r"similaire|même|où\s+est|qu'est-ce",
+  caseSensitive: false,
+);
+
+/// 文搜图的图片词（六语）。
+const List<String> _imageQueryWords = <String>[
+  // 中文
+  '图片', '照片', '图像', '壁纸', '头像', '海报', '插画', '插圖', '插图',
+  '找图', '搜图', '搜图片', '图搜', '配图', '素材', '截图', '长什么样',
+  '来点图', '给我图', '看图', '找几张', '相似图', '同款图', '高清图',
+  '这张图', '这个图', '这幅图', '图里是什么', '图中是什么',
+  '相似图片', '类似图片', '相似的图', '类似的图', '差不多的图', '像这样的图',
+  '这种图', '那种图', '找张图', '来张图', '发张图', '给我张图', '高清大图',
+  '无版权图', '免版权', '素材图', '参考图', '示意图', '实物图', '细节图',
+  // 英文
+  'image', 'photo', 'picture', 'wallpaper', 'poster', 'illustration',
+  'look like', 'show me', 'thumbnail', 'avatar', 'similar image',
+  // 日文
+  '画像', '写真', '壁紙', 'アイコン', 'イラスト', 'ポスター', '似ている画像',
+  // 韩文
+  '이미지', '사진', '배경화면', '아이콘', '일러스트',
+  // 俄文
+  'картинк', 'изображени', 'фото', 'обои',
+  // 法文
+  'fond d’écran', "fond d'ecran",
+];
 
 Map<String, dynamic> _asMap(Object? v) => v is Map
     ? v.map((Object? k, Object? e) => MapEntry<String, dynamic>('$k', e))

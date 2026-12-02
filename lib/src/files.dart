@@ -226,6 +226,27 @@ void invalidateDsFileMetaCache() {
   _metaCacheTime = DateTime.fromMillisecondsSinceEpoch(0);
 }
 
+/// 本轮附件里是否有图片。
+///
+/// 智能搜索要用它区分「文搜图」和「图搜图」：带图时用户说
+/// “帮我找一下相似的图片 / 这是哪 / 这是什么”，必须走 visual，
+/// 否则模型只能凭记忆编，拿不到真正的相似结果。
+bool dsHasImageAttachment(List<String> ids) {
+  for (final id in ids) {
+    if (id.trim().isEmpty) continue;
+    final m = getDsFileMeta(id);
+    if (m == null) continue;
+    final mt = m.mimeType.toLowerCase().trim();
+    if (mt.startsWith('image/')) return true;
+    if (m.category.toLowerCase().trim() == 'image') return true;
+    if (RegExp(r'\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$')
+        .hasMatch(m.name.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 DsFileMeta? getDsFileMeta(String id) {
   if (id.isEmpty) return null;
   final now = DateTime.now();

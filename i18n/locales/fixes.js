@@ -9,6 +9,7 @@
 // ============================================================
 
 I18N.add('ja', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[調整版]gemini-3.8-flash（Gemini Flash）",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":
@@ -32,6 +33,7 @@ I18N.add('ja', {
 });
 
 I18N.add('zh', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[抗截断]gemini-3.8-flash（Gemini Flash）",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "术语表保存在服务端，格式为 .sts 文件，每行一条术语（id|原词|译词|源语言|目标语言）。",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":
@@ -55,6 +57,7 @@ I18N.add('zh', {
 });
 
 I18N.add('en', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[Anti-truncation]gemini-3.8-flash (Gemini Flash)",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "Glossary is stored server-side as .sts, one term per line (id|source|translation|source lang|target lang).",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":
@@ -78,6 +81,7 @@ I18N.add('en', {
 });
 
 I18N.add('ko', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[잘림 방지]gemini-3.8-flash (Gemini Flash)",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "용어집은 서버에 .sts 형식으로 저장되며 줄마다 하나의 용어(id|원어|번역어|소스 언어|대상 언어)입니다.",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":
@@ -101,6 +105,7 @@ I18N.add('ko', {
 });
 
 I18N.add('ru', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[Без обрезки]gemini-3.8-flash (Gemini Flash)",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "Глоссарий хранится на сервере в формате .sts, по одному термину в строке (id|оригинал|перевод|язык оригинала|целевой язык).",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":
@@ -124,6 +129,7 @@ I18N.add('ru', {
 });
 
 I18N.add('fr', {
+    "[抗截断]gemini-3.8-flash（Gemini Flash）": "[Anti-troncature]gemini-3.8-flash (Gemini Flash)",
     "用語集はサーバーに保存され、.sts 形式で 1 行 1 用語（id|原語|訳語|ソース言語|ターゲット言語）。":
         "Le glossaire est stocké côté serveur au format .sts, un terme par ligne (id|source|traduction|langue source|langue cible).",
     "A: 皆さん、こんにちは。\nB: 今日はAIについて話しましょう。":

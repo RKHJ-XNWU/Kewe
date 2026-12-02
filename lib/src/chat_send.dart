@@ -1278,8 +1278,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //    显式信源前缀 / 插件视为用户已明确要求，必须检索。
   //    ★ 2026-11-24 严重修复：抖音百科信源非空时，无条件强制联网。
   //      否则「百科总开关开着、联网按钮开着，但插件仍被判定不联网」。
-  final searchIntent =
-      dbWebSearchIntent(content, forced: forcedSources.isNotEmpty);
+  // ★ 本轮是否真的带了图片：带图时“找相似 / 这是哪 / 这是什么”要走
+  //   图搜图（visual），不能再当普通文字检索。
+  final hasImageAttachment = dsHasImageAttachment(fileIDs);
+  final searchIntent = dbWebSearchIntent(content,
+      forced: forcedSources.isNotEmpty, hasImage: hasImageAttachment);
   final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
           dbWikiSourcesNow.isNotEmpty ||
@@ -1530,7 +1533,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       }
     }
   }
-  final dbImageIntent = dbSearchModeOfQuery(content) == 'image';
+  // ★ 三种类型：visual（带图找相似/识别）/ image（文搜图）/ web
+  final dbSearchMode = dbSearchModeOfQuery(content,
+      hasImage: hasImageAttachment);
+  final dbImageIntent = dbSearchMode == 'image' || dbSearchMode == 'visual';
   final needNativeImageSearch = effectiveWebSearch &&
       chatDim == DS_DIM_DB &&
       !dbWikiPluginUsableNow &&
@@ -1553,7 +1559,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     final queryImage = dbQueryImage;
     final searchType = queryImage != null
         ? 'visual'
-        : (dbImageIntent ? 'image' : 'web');
+        : (dbSearchMode == 'image' ? 'image' : 'web');
     final searchQuery = content.trim().isEmpty
         ? (searchType == 'visual' ? '同款图片' : '图片')
         : content.trim();
