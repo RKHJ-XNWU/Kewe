@@ -161,10 +161,27 @@ Future<void> handleDsChatSendStream(
 
   /// ★ 推理等级（1–999）。深度思考开启时映射为 reasoning.effort。
   int reasoningLevel = 30,
+
+  /// ★ 后端已经取回的插件/搜索卡片（非豆包通道的前缀强制检索）。
+  ///   建连后立即以 sources 事件下发，保证「前缀必触发」在 UI 上可见。
+  List<Map<String, dynamic>> preSources = const <Map<String, dynamic>>[],
 }) async {
   final sse = Sse(req.response);
   // 气泡/标题/落库使用原始输入；插件与模型仍使用剥掉前缀的 content。
   final savedUserText = displayContent.isNotEmpty ? displayContent : content;
+
+  // ★ 前缀强制检索（非豆包通道）已由上层取回结果：建连即下发卡片，
+  //   用户在首个 token 之前就能看到「已通过抖音百科检索」与配图。
+  if (preSources.isNotEmpty) {
+    try {
+      await sse.send('sources', {
+        'items': preSources,
+        'channel': 'wiki',
+        'plugin': 'douyin',
+        'forced': true,
+      });
+    } catch (_) {}
+  }
 
   // ★ 豆包思考链泵（见 doubao_thinking.dart）
   //   summary 型模型的 reasoning 是「大块突发 + 长空档」，
@@ -284,7 +301,9 @@ Future<void> handleDsChatSendStream(
     //   但绝不能把前缀吞掉只让模型凭记忆回答。这里先服务端强制检索一次，
     //   把结果作为 system 上下文交给模型；工具模式仍然保留，
     //   模型可以继续调用其他 function tools。
-    if (forcedSources.isNotEmpty && apiUrl == DS_API_URL) {
+    // preSources 非空说明上层 handleDsChatSend 已经检索过（同一请求），
+    // 这里不再重复检索：重复会双倍消耗搜索额度并拖慢首包。
+    if (forcedSources.isNotEmpty && apiUrl == DS_API_URL && preSources.isEmpty) {
       try {
         final prefixCtx = await buildWebSearchContext(content);
         if (prefixCtx.trim().isNotEmpty) {
@@ -313,6 +332,13 @@ Future<void> handleDsChatSendStream(
     ToolStreamOutcome outcome;
     try {
       if (useWikiTools) {
+        // ★ 明确告诉前端「本次确实调用了联网内容插件」。
+        //   前端据此决定是否生成插件结果卡；旧实现拿「百科总开关」当依据，
+        //   导致普通聊天也被塞一张「抖音百科·本次结果」假卡片。
+        await sse.send('plugin_used', {
+          'plugin': dbSourcePluginOf(toolWikiSources),
+          'sources': toolWikiSources,
+        });
         final w = await callDbWikiWithToolsStream(
           apiKey,
           model,
@@ -353,6 +379,12 @@ Future<void> handleDsChatSendStream(
               'channel': 'wiki',
               'plugin': dbSourcePluginOf(forcedSources)
             });
+            // 无封面的引用异步补图，补完再 patch 一次
+            unawaited(dsPatchSourceImages(
+              list,
+              (payload) => sse.send('sources', payload),
+              dbSourcePluginOf(forcedSources),
+            ));
           },
         );
         outcome = ToolStreamOutcome(w.content, w.reasoning, w.toolLogs);
@@ -547,6 +579,11 @@ Future<void> handleDsChatSendStream(
             'channel': 'wiki',
             'plugin': dbSourcePluginOf(forcedSources)
           });
+          unawaited(dsPatchSourceImages(
+            list,
+            (payload) => sse.send('sources', payload),
+            dbSourcePluginOf(forcedSources),
+          ));
         },
       );
     } catch (e) {
@@ -627,6 +664,11 @@ Future<void> handleDsChatSendStream(
             'channel': 'doubao',
             'plugin': dbSourcePluginOf(forcedSources)
           });
+          unawaited(dsPatchSourceImages(
+            list,
+            (payload) => sse.send('sources', payload),
+            dbSourcePluginOf(forcedSources),
+          ));
         },
       );
     } catch (e) {
@@ -904,6 +946,66 @@ Future<void> handleDsNovelGenerationStream(
 // ------------------------------------------------------------
 // /api/ds-chat/send
 // ------------------------------------------------------------
+
+/// ★「插件必须返回图片」：方舟联网内容插件的 citations 常常只有
+/// title / url / summary，没有封面字段（image 为空）。前端就只能画灰底占位。
+/// 这里对没有封面的前几条引用，用豆包图片搜索补一张真实配图，
+/// 补完后以 `sources` + patch=1 再下发一次，前端增量替换。
+/// 只在配置了搜索 Key 时执行；失败静默（绝不阻塞回答）。
+Future<void> dsPatchSourceImages(
+  List<Map<String, dynamic>> items,
+  Future<void> Function(Map<String, dynamic>) emit,
+  String plugin,
+) async {
+  if (items.isEmpty) return;
+  final cfg = getDbConfig();
+  final key = cfg.doubaoSearchApiKey.trim();
+  if (key.isEmpty) return;
+  var missing = <Map<String, dynamic>>[];
+  for (final it in items) {
+    if ('${it['image'] ?? ''}'.trim().isNotEmpty) continue;
+    if ('${it['title'] ?? ''}'.trim().isEmpty) continue;
+    missing.add(it);
+  }
+  if (missing.isEmpty) return;
+  if (missing.length > 3) missing = missing.sublist(0, 3);
+  var filled = 0;
+  var idx = 0;
+  for (final it in missing) {
+    idx++;
+    final q = '${it['title']}'.trim();
+    try {
+      final sr = await dbGlobalSearch(
+        apiKey: key,
+        query: q,
+        searchType: 'image',
+        docCount: 4,
+      );
+      if (!sr.ok) continue;
+      for (final d in sr.docs) {
+        final imgs = d.images;
+        if (imgs.isEmpty) continue;
+        it['image'] = imgs.first;
+        it['images'] = imgs;
+        filled++;
+        break;
+      }
+      logp('🖼️ 插件配图 $idx/${missing.length}：$q → '
+          '${'${it['image'] ?? ''}'.trim().isEmpty ? '未找到' : '${it['image']}'}');
+    } catch (e) {
+      logp('⚠️ 插件配图失败（$q）: $e');
+    }
+  }
+  if (filled > 0) {
+    await emit(<String, dynamic>{
+      'items': items,
+      'channel': 'wiki',
+      'plugin': plugin,
+      'patch': true,
+    });
+  }
+}
+
 Future<void> handleDsChatSend(HttpRequest req) async {
   final res = req.response;
   if (req.method != 'POST') {
@@ -1651,11 +1753,65 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ★ 前缀被剥离后，必须把「用户确实用了抖音百科前缀」告诉模型。
   //   否则模型只看到 body 里的「QQ」，就会回答“你只发了 QQ 两个字”，
   //   既不知道用户要求百科检索，也会误判意图。
+  // ★★ 非豆包通道的「前缀必触发」兜底：后端代替模型真的去检索。
+  //   旧实现只往 system 里写一句「必须使用当前通道的联网搜索」，
+  //   而 DeepSeek 官方接口本身没有联网能力 → 模型只能凭记忆回答，
+  //   表现就是「用户发了『抖音百科：苹果』，模型回你只发了苹果」。
+  //   现在前缀一旦命中，后端先用豆包搜索把结果取回来，作为知识上下文注入，
+  //   并同步下发可交互卡片；没有 Key 时也明确说明，绝不让模型假装没收到前缀。
+  final List<Map<String, dynamic>> dsPreSources = <Map<String, dynamic>>[];
   if (dbIntent.forced) {
     final rule = useDoubao
         ? dbIntentSystemRule(dbIntent, uiLang)
         : dbIntentFallbackSearchRule(dbIntent, uiLang);
     if (rule.isNotEmpty) sysParts.add(rule);
+    if (!useDoubao) {
+      final sCfg = getDbConfig();
+      final sKey = sCfg.doubaoSearchApiKey.trim();
+      if (sKey.isEmpty) {
+        sysParts.add('【检索结果 · 不可用】当前模型通道未配置搜索 Key，无法真正联网检索。'
+            '必须如实告知用户：本次未能检索（当前通道不支持百科插件），'
+            '建议切换到豆包模式重试；禁止编造内容，禁止说用户没有写前缀。');
+        logp('⚠️ 非豆包通道前缀命中，但未配置搜索 Key');
+      } else {
+        try {
+          final sr = await dbGlobalSearch(
+            apiKey: sKey,
+            query: content,
+            docCount: 8,
+          );
+          if (sr.ok) {
+            sysParts.add(dbSearchContext(sr));
+            for (final d in sr.docs.take(8)) {
+              final imgs = d.images;
+              dsPreSources.add(<String, dynamic>{
+                'title': d.title.isEmpty ? d.url : d.title,
+                'url': d.url,
+                'snippet': d.text.length > 600
+                    ? '${d.text.substring(0, 600)}…'
+                    : d.text,
+                'source': d.host,
+                'plugin': 'douyin',
+                'kind': 'plugin_result',
+                'image': imgs.isEmpty ? '' : imgs.first,
+                'images': imgs,
+              });
+            }
+            logp('📚 非豆包通道前缀检索成功: ${sr.docs.length}/${sr.total} 条，'
+                '图片 ${dsPreSources.where((e) => (e['image'] as String).isNotEmpty).length} 张');
+          } else {
+            sysParts.add('【检索结果 · 失败】${sr.error}。'
+                '必须如实告知用户本次检索失败及原因，禁止编造内容，'
+                '禁止说用户没有写前缀。');
+            logp('⚠️ 非豆包通道前缀检索失败: ${sr.error}');
+          }
+        } catch (e) {
+          sysParts.add('【检索结果 · 异常】检索过程出错：$e。'
+              '必须如实告知用户，禁止编造内容，禁止说用户没有写前缀。');
+          logp('⚠️ 非豆包通道前缀检索异常: $e');
+        }
+      }
+    }
   }
   if (deepThink) {
     sysParts.add('你能进行深入的多步推理。请充分展示思考过程。');
@@ -1747,6 +1903,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         deepThink: deepThink,
         reasoningLevel: level,
         mediaParts: dbMediaParts,
+        preSources: dsPreSources,
         pendingVideoIds:
             deferVideoPrepare ? fileCtx.videoFileIds : const <String>[]);
     return;

@@ -216,3 +216,179 @@ Future<bool> _synthesizeEdgeTtsOnce(
     } catch (_) {}
   }
 }
+// ============================================================
+// ★ 跨语言停顿修复：可复用的 Edge TTS 连接（EdgeTtsSession）
+//
+// 旧链路每读一块就 WebSocket.connect 一次：
+//   英语段 → TLS+握手 ≈ 300~1500ms → 合成
+//   中文段 → 再握手一次 → 合成
+// 用户听到的就是「英语读完停一下、中文才出来」。
+// 同一连接可连续发送多个 ssml 帧（各自 X-RequestId、各自 turn.end），
+// 因此多语言分段只需一次握手，段与段之间不再有连接建立延迟。
+// ============================================================
+class EdgeTtsSession {
+  WebSocket? _ws;
+  StreamSubscription<dynamic>? _sub;
+  Completer<bool>? _turn;
+  bool _gotAudio = false;
+  bool _closed = false;
+
+  bool get isOpen => _ws != null && !_closed;
+
+  Future<bool> _connect() async {
+    if (_closed) return false;
+    await _teardown();
+    final connectionId = _uuid();
+    final gec = ttsSecMsGecV2();
+    final url = '$_wsBase?TrustedClientToken=$_trustedToken'
+        '&Sec-MS-GEC=$gec&Sec-MS-GEC-Version=$ttsGecVersion'
+        '&ConnectionId=$connectionId';
+    try {
+      final ws = await WebSocket.connect(
+        url,
+        headers: {
+          'Pragma': 'no-cache',
+          'Cache-Control': 'no-cache',
+          'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+          'Accept-Encoding': 'gzip, deflate, br, zstd',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                  '(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
+          'Cookie': 'muid=${_muid()};',
+        },
+        customClient: _ttsHttpClient,
+      ).timeout(const Duration(seconds: 15));
+      _ws = ws;
+      _sub = ws.listen(
+        (dynamic frame) {
+          if (frame is String) {
+            if (frame.contains('Path:turn.end')) {
+              final c = _turn;
+              if (c != null && !c.isCompleted) c.complete(_gotAudio);
+            }
+            return;
+          }
+          if (frame is List<int>) {
+            final bytes =
+                frame is Uint8List ? frame : Uint8List.fromList(frame);
+            if (bytes.length < 2) return;
+            final headerLen = (bytes[0] << 8) | bytes[1];
+            final audioStart = 2 + headerLen;
+            if (audioStart >= bytes.length) return;
+            final header =
+                utf8.decode(bytes.sublist(2, audioStart), allowMalformed: true);
+            if (!header.contains('Path:audio')) return;
+            _gotAudio = true;
+            final audio = bytes.sublist(audioStart);
+            _onAudio?.call(audio);
+          }
+        },
+        onError: (Object e) {
+          final c = _turn;
+          if (c != null && !c.isCompleted) c.complete(_gotAudio);
+          _ws = null;
+        },
+        onDone: () {
+          final c = _turn;
+          if (c != null && !c.isCompleted) c.complete(_gotAudio);
+          _ws = null;
+        },
+        cancelOnError: false,
+      );
+      // 每个连接只需一次 speech.config
+      ws.add('X-Timestamp:${_ts()}\r\n'
+          'Content-Type:application/json; charset=utf-8\r\n'
+          'Path:speech.config\r\n\r\n'
+          '{"context":{"synthesis":{"audio":{"metadataoptions":'
+          '{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},'
+          '"outputFormat":"$_outputFormat"}}}}\r\n');
+      return true;
+    } catch (_) {
+      _ws = null;
+      return false;
+    }
+  }
+
+  void Function(List<int> audio)? _onAudio;
+
+  Future<void> _teardown() async {
+    final s = _sub;
+    _sub = null;
+    final w = _ws;
+    _ws = null;
+    try {
+      await s?.cancel();
+    } catch (_) {}
+    try {
+      await w?.close();
+    } catch (_) {}
+  }
+
+  /// 在已建立的连接上合成一块文本；连接断了自动重连一次。
+  /// 返回是否收到音频。
+  Future<bool> speak(
+    String text,
+    String voice,
+    Future<void> Function(List<int> audio) onAudio, {
+    Duration timeout = const Duration(seconds: 60),
+    String pitch = '+0Hz',
+    String rate = '+0%',
+    String volume = '+0%',
+  }) async {
+    if (_closed) return false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (_ws == null) {
+        if (!await _connect()) {
+          if (attempt == 1) return false;
+          await Future.delayed(const Duration(milliseconds: 200));
+          continue;
+        }
+      }
+      final ws = _ws;
+      if (ws == null) continue;
+      _gotAudio = false;
+      _onAudio = onAudio;
+      final done = Completer<bool>();
+      _turn = done;
+      final ssmlLang = ttsSsmlLangForVoice(voice);
+      final ssml = "<speak version='1.0' "
+          "xmlns='http://www.w3.org/2001/10/synthesis' "
+          "xml:lang='${_xmlEscape(ssmlLang)}'>"
+          "<voice name='${_xmlEscape(voice)}'>"
+          "<prosody pitch='${_xmlEscape(pitch)}' rate='${_xmlEscape(rate)}' "
+          "volume='${_xmlEscape(volume)}'>"
+          '${_xmlEscape(text)}'
+          "</prosody></voice></speak>";
+      final ssmlFrame = 'X-RequestId:${_uuid()}\r\n'
+          'Content-Type:application/ssml+xml\r\n'
+          'X-Timestamp:${_ts()}Z\r\n'
+          'Path:ssml\r\n\r\n'
+          '$ssml';
+      try {
+        ws.add(ssmlFrame);
+      } catch (_) {
+        _ws = null;
+        continue;
+      }
+      final ok = await done.future.timeout(
+        timeout,
+        onTimeout: () => _gotAudio,
+      );
+      _turn = null;
+      _onAudio = null;
+      if (ok) return true;
+      // 没拿到音频：连接可能已沉默失效，丢弃它，下一轮重建
+      _ws = null;
+      await _teardown();
+    }
+    return false;
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    final c = _turn;
+    if (c != null && !c.isCompleted) c.complete(false);
+    await _teardown();
+  }
+}

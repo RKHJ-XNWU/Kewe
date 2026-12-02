@@ -84,12 +84,29 @@ const String _zhMarkChars = '是这那们吗呢吧过说得么请咋啥怎嘛很
 
 /// 日语汉字特征词：不含假名但明显是日语的文本（東京株式市場 / 日本語能力試験 等）。
 /// 命中且没有中文强标记时，才把汉字段判为日语。
+///
+/// ★ 绝不能收录「日本」「料理」「学校」「新聞」「無理」这类**日中同形**词：
+///   「去日本旅游」「日本料理」「学校」在简体中文里完全正常，
+///   一旦命中就会被中文音色读成日语 nihon（用户明确报过的 bug）。
+///   只保留简体中文不会使用的写法。
 const List<String> _jaMarkWords = <String>[
-  '東京', '大阪', '京都', '北海道', '沖縄', '日本', '日本語', '会社', '株式',
+  '東京', '大阪', '京都', '北海道', '沖縄', '日本語', '会社', '株式',
   '電車', '新幹線', '駅', '様', '時間', '午前', '午後', '昨日', '明日',
   '案内', '確認', '電話', '番号', '無料', '有料', '割引', '販売', '購入',
   '商品', '注文', '予約', '受付', '営業', '定休', '説明', '準備', '連絡',
   '予定', '出発', '到着', '入口', '出口', '非常口', '化粧室', 'お手洗',
+];
+
+/// ★ 日文特有字形词（最强日语证据）。
+/// 这些写法在简体中文里**不存在**（中文对应的是另一套字形/词），
+/// 一旦出现即可判定为日语，优先级高于中文单字强标记。
+/// 用于修复「日記 → 日记」「毎日 → 每天」「天気 → tiānqì」这类误读。
+const List<String> _jaStrongWords = <String>[
+  // 毎（中文「每」）、記（中文「记」）、気（中文「气」）、楽（中文「乐」）
+  // 転（中文「转」）、飛（中文「飞」）
+  '日記', '毎日', '毎朝', '毎晩', '毎週', '毎月', '毎年',
+  '大丈夫', '病院', '元気', '天気', '時計', '眼鏡', '飛行機', '自転車',
+  '映画', '音楽', '言葉', '気持ち', '大切', '心配', '友達', '仕事', '勉強',
 ];
 
 /// 日语标点（「」『』〜・等）也作为日语的加权证据
@@ -140,6 +157,8 @@ class _TtsDocStats {
   /// 简体中文词表命中数（比单字强标记更可靠，能区分日中同形字）
   int zhWord = 0;
   int jaMark = 0;
+  /// 日文特有字形词命中数（最强证据，压过中文单字强标记）
+  int jaStrong = 0;
   /// 只统计「日语词表」命中数（不含「」『』〜 这类日语标点）。
   /// 中文同样大量使用「」，标点不能作为语言证据，否则
   /// 「报告在「资料」里。」会被判成日语（反向误读）。
@@ -192,6 +211,15 @@ _TtsDocStats _ttsStatsOf(String s) {
       final idx = s.indexOf(w, from);
       if (idx < 0) break;
       st.zhWord++;
+      from = idx + w.length;
+    }
+  }
+  for (final w in _jaStrongWords) {
+    var from = 0;
+    while (true) {
+      final idx = s.indexOf(w, from);
+      if (idx < 0) break;
+      st.jaStrong++;
       from = idx + w.length;
     }
   }
@@ -351,11 +379,11 @@ List<TtsSegment> _ttsSplitRuns(
   _TtsRun? cur;
   for (final r in s.runes) {
     final sc = ttsScriptOfRune(r);
-    if (cur == null || cur!.script != sc) {
+    if (cur == null || cur.script != sc) {
       cur = _TtsRun(sc, '');
-      runs.add(cur!);
+      runs.add(cur);
     }
-    cur!.buf.writeCharCode(r);
+    cur.buf.writeCharCode(r);
   }
   if (runs.isEmpty) return const <TtsSegment>[];
 
@@ -433,6 +461,8 @@ String _ttsLineLang(String s, String fallback) {
     return quotedJa ? 'zh' : 'ja';
   }
   if (st.han > 0) {
+    // 日文特有字形（日記 / 毎日 / 天気…）：简体中文不会写，出现即日语
+    if (st.jaStrong > 0 && st.zhWord == 0) return 'ja';
     if (st.zhWord > 0 && st.jaWord == 0) return 'zh';
     if (st.zhMark > 0 && st.jaWord == 0) return 'zh';
     if (st.jaWord > 0 && st.zhMark == 0) return 'ja';
@@ -478,6 +508,10 @@ String _ttsHanLang(
     if (own.zhMark >= 1 && stats.kanaRuns <= 1) return 'zh';
     return 'ja';
   }
+
+  // ★ 日文特有字形（日記 / 毎日 / 天気…）→ 片段级最强证据，
+  //   哪怕本行是中文上下文（「今天写了日記」）也应读日语。
+  if (own.jaStrong > 0) return 'ja';
 
   // ② 片段自身含简体中文词 → 中文（最强中文证据）
   if (own.zhWord > 0) return 'zh';

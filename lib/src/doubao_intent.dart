@@ -372,9 +372,16 @@ String dbIntentFallbackSearchRule(DbIntent intent, String lang) {
   return zh;
 }
 
-/// 前端提示用文案键（保留给已有调用方，当前聊天主链路不使用）。
-String dbIntentToastKey(DbIntent intent) {
-  if (!intent.forced) return '';
-  if (intent.hasWiki) return '抖音百科を強制適用しました';
-  return '';
+/// 前端提示用文案（六语，禁止再硬编码日语）。
+/// ★ 修复：旧实现无条件返回 '抖音百科を強制適用しました'，
+///   中文/英文界面都会看到日语提示（日语泄漏）。
+String dbIntentToastKey(DbIntent intent, [String lang = 'zh']) {
+  if (!intent.forced || !intent.hasWiki) return '';
+  final c = lang.trim().toLowerCase();
+  if (c.startsWith('en')) return 'Douyin Wiki forced for this request';
+  if (c.startsWith('ja')) return '抖音百科を強制適用しました';
+  if (c.startsWith('ko')) return '이번 요청에 더우인 백과를 강제 적용했습니다';
+  if (c.startsWith('fr')) return 'Douyin Wiki forcé pour cette requête';
+  if (c.startsWith('ru')) return 'Douyin Wiki принудительно применён к этому запросу';
+  return '已强制使用抖音百科检索';
 }

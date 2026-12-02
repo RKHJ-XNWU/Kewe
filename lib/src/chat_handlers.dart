@@ -736,23 +736,75 @@ Future<void> handleDsChatTTS(HttpRequest req) async {
   // ----------------------------------------------------------
   var okChunks = 0;
   final failed = <int>[];
-  for (var i = 0; i < jobs.length; i++) {
-    final job = jobs[i];
-    logp('🎙️ TTS 第 ${i + 1}/${jobs.length} 块'
-        '（${runeLen(job.text)} 字、lang=${job.lang}、voice=${job.voice}）');
-    final ok = await synthesizeEdgeTts(job.text, job.voice, (audio) async {
-      try {
-        res.add(audio);
-        await res.flush();
-      } catch (_) {}
-    }, pitch: job.pitch, rate: job.rate);
-    if (ok) {
-      okChunks++;
-    } else {
-      failed.add(i + 1);
-      logp('❌ TTS 第 ${i + 1}/${jobs.length} 块合成失败'
-          '（lang=${job.lang}、voice=${job.voice}）：继续后续块，不中断整段朗读');
+  // ★ 跨语言不停顿：整段复用一个 WebSocket 连接。
+  //   旧实现每块 WebSocket.connect 一次，英语段→中文段之间要重新
+  //   TLS+握手（300~1500ms），听感就是「英语读完卡一下」。
+  final session = EdgeTtsSession();
+  try {
+    for (var i = 0; i < jobs.length; i++) {
+      final job = jobs[i];
+      logp('🎙️ TTS 第 ${i + 1}/${jobs.length} 块'
+          '（${runeLen(job.text)} 字、lang=${job.lang}、voice=${job.voice}）');
+      // Edge 每块都是独立 mp3（各带 ID3v2 头）。流中间出现 ID3 会让
+      // 解码器重新初始化，听感是「块与块之间顿一下」。这里跨帧安全剥离：
+      // 头部可能被拆到多个音频帧里，用剩余跳过字节数记账。
+      var id3Skip = -1;
+      List<int> stripId3(List<int> b) {
+        if (id3Skip == 0) return b;
+        if (id3Skip < 0) {
+          if (b.length < 10) {
+            id3Skip = 0;
+            return b;
+          }
+          if (b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33) {
+            id3Skip = 10 +
+                ((b[6] & 0x7f) << 21) +
+                ((b[7] & 0x7f) << 14) +
+                ((b[8] & 0x7f) << 7) +
+                (b[9] & 0x7f);
+          } else {
+            id3Skip = 0;
+            return b;
+          }
+        }
+        if (b.length <= id3Skip) {
+          id3Skip -= b.length;
+          return const <int>[];
+        }
+        final out = b.sublist(id3Skip);
+        id3Skip = 0;
+        return out;
+      }
+
+      final ok = await session.speak(job.text, job.voice, (audio) async {
+        try {
+          final bytes = stripId3(audio);
+          if (bytes.isEmpty) return;
+          res.add(bytes);
+          await res.flush();
+        } catch (_) {}
+      }, pitch: job.pitch, rate: job.rate);
+      if (ok) {
+        okChunks++;
+      } else {
+        // 复用连接失效时退回单次合成（自带 3 次重试），确保这一段不丢
+        final ok2 = await synthesizeEdgeTts(job.text, job.voice, (audio) async {
+          try {
+            res.add(audio);
+            await res.flush();
+          } catch (_) {}
+        }, pitch: job.pitch, rate: job.rate);
+        if (ok2) {
+          okChunks++;
+        } else {
+          failed.add(i + 1);
+          logp('❌ TTS 第 ${i + 1}/${jobs.length} 块合成失败'
+              '（lang=${job.lang}、voice=${job.voice}）：继续后续块，不中断整段朗读');
+        }
+      }
     }
+  } finally {
+    await session.close();
   }
   logp('✅ TTS 完成: $okChunks/${jobs.length} 块成功'
       '${failed.isEmpty ? '' : '，失败块=$failed'}');

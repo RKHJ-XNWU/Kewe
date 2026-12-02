@@ -348,7 +348,9 @@
     // 日语标点 = 日语加权证据
     var TTS_JA_MARK_CHARS = '「」『』〜～';
     // 不含假名但明显是日语的词（東京株式市場 / 日本語能力試験 等）
-    var TTS_JA_MARK_WORDS = ['東京', '大阪', '京都', '北海道', '沖縄', '日本', '日本語',
+    // ★ 绝不能收录「日本」「料理」「学校」「新聞」「無理」这类日中同形词：
+    //   「去日本旅游」在简体中文里完全正常，命中就会被中文音色读成 nihon。
+    var TTS_JA_MARK_WORDS = ['東京', '大阪', '京都', '北海道', '沖縄', '日本語',
         '会社', '株式', '電車', '新幹線', '駅', '様', '時間', '午前', '午後', '昨日', '明日',
         '案内', '確認', '電話', '番号', '無料', '有料', '割引', '販売', '購入', '商品',
         '注文', '予約', '受付', '営業', '定休', '説明', '準備', '連絡', '予定', '出発',
@@ -363,11 +365,17 @@
         '报告', '会议', '时间', '学习', '朋友', '喜欢', '知道', '觉得', '应该',
         '开始', '结束', '测试', '英文', '日语', '是的', '不是', '好的', '一下',
         '一起', '真的', '还是', '就是', '请问', '对不起', '没关系'];
+    // ★ 日文特有字形词（最强日语证据）：简体中文不会写这些字形。
+    //   用于修复「日記 → 日记」「毎日 → 每天」「天気 → tiānqì」误读。
+    //   必须与后端 lib/src/tts_lang.dart 的 _jaStrongWords 完全一致（禁止漂移）。
+    var TTS_JA_STRONG_WORDS = ['日記', '毎日', '毎朝', '毎晩', '毎週', '毎月', '毎年',
+        '大丈夫', '病院', '元気', '天気', '時計', '眼鏡', '飛行機', '自転車',
+        '映画', '音楽', '言葉', '気持ち', '大切', '心配', '友達', '仕事', '勉強'];
     var TTS_FR_ACCENT = 'àâäçéèêëîïôùûüÿœæÀÂÄÇÉÈÊËÎÏÔÙÛÜŸŒÆ';
 
     function _ttsDocStatsOf(s) {
         var st = { kana: 0, han: 0, hangul: 0, cyrillic: 0, latin: 0,
-                   zhMark: 0, zhWord: 0, jaMark: 0, jaWord: 0, frAccent: 0,
+                   zhMark: 0, zhWord: 0, jaMark: 0, jaWord: 0, jaStrong: 0, frAccent: 0,
                    // 连续假名块数：用来区分「日语正文」与「中文句里引用的一个日语词」
                    kanaRuns: _ttsCountKanaRuns(s) };
         var chars = Array.from(s);
@@ -393,6 +401,16 @@
                 if (zidx < 0) break;
                 st.zhWord++;
                 zfrom = zidx + zword.length;
+            }
+        }
+        for (var sw = 0; sw < TTS_JA_STRONG_WORDS.length; sw++) {
+            var swW = TTS_JA_STRONG_WORDS[sw];
+            var swFrom = 0;
+            while (true) {
+                var swIdx = s.indexOf(swW, swFrom);
+                if (swIdx < 0) break;
+                st.jaStrong++;
+                swFrom = swIdx + swW.length;
             }
         }
         for (var k = 0; k < TTS_JA_MARK_WORDS.length; k++) {
@@ -446,6 +464,9 @@
             if (own.zhMark >= 1 && g.kanaRuns <= 1) return 'zh';
             return 'ja';
         }
+        // ★ 日文特有字形（日記 / 毎日 / 天気…）→ 片段级最强证据，
+        //   哪怕本行是中文上下文（「今天写了日記」）也应读日语。
+        if (own.jaStrong > 0) return 'ja';
         // ② 片段自身的简体中文词 → 中文（最强中文证据）
         if (own.zhWord > 0) return 'zh';
         // ③ 片段自身的日语高频汉字词 → 日语（不含「」这类中日通用标点）
@@ -485,6 +506,8 @@
             return quotedJa ? 'zh' : 'ja';
         }
         if (st.han > 0) {
+            // 日文特有字形（日記 / 毎日 / 天気…）：简体中文不会写，出现即日语
+            if (st.jaStrong > 0 && st.zhWord === 0) return 'ja';
             if (st.zhWord > 0 && st.jaWord === 0) return 'zh';
             if (st.zhMark > 0 && st.jaWord === 0) return 'zh';
             if (st.jaWord > 0 && st.zhMark === 0) return 'ja';
@@ -512,6 +535,8 @@
             return quotedJa ? 'zh' : 'ja';
         }
         if (st.han > 0) {
+            // 日文特有字形（日記 / 毎日 / 天気…）：简体中文不会写，出现即日语
+            if (st.jaStrong > 0 && st.zhWord === 0) return 'ja';
             if (st.zhWord > 0 && st.jaWord === 0) return 'zh';
             if (st.zhMark > 0 && st.jaWord === 0) return 'zh';
             if (st.jaWord > 0 && st.zhMark === 0) return 'ja';
@@ -607,6 +632,8 @@
 
         // 4) 汉字：先看中文强标记与日语特征词
         if (st.han > 0) {
+            // 日文特有字形（日記 / 毎日 / 天気…）：简体中文不会写，出现即日语
+            if (st.jaStrong > 0 && st.zhWord === 0) return 'ja';
             if (st.zhWord > 0 && st.jaWord === 0) return 'zh';
             // ★ bug1 修复（第二轮）：无假名时只能靠「日语词」判日语，
             //   日语标点「」在中文里同样常用，不能作为语言证据。
@@ -2518,9 +2545,21 @@
 
     function mdImageHtml(u, alt, title) {
         var proxied = dscImageProxyUrl(u);
-        return '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
+        // ★ 生成的图片必须能「在聊天窗口里直接看、点开放大、一键下载」：
+        //   旧实现只有一张 <img>，手机上长按才能另存，等于没有下载入口。
+        var raw = String(u || '').trim();
+        var dl = /^https?:\/\//i.test(raw)
+            ? dscDlUrl(raw, alt || 'image.jpg', false)
+            : (/^\/api\//.test(raw) ? raw : '');
+        var zoom = /^https?:\/\//i.test(raw) ? raw : (/^\/api\//.test(raw) ? raw : '');
+        return '<span class="dsc-md-fig">'
+            + '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
             (title ? ' title="' + escapeHtml(title) + '"' : '') +
-            ' style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:8px 0;object-fit:contain" decoding="async" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">';
+            ' style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:8px 0;object-fit:contain" decoding="async" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">'
+            + '<span class="dsc-md-figbar">'
+            + (zoom ? '<button type="button" class="dsc-md-act" data-md-zoom="' + escapeHtml(zoom) + '" data-md-alt="' + escapeHtml(alt || 'image') + '">' + escapeHtml(dscT('放大')) + '</button>' : '')
+            + (dl ? '<a class="dsc-md-act" href="' + escapeHtml(dl) + '" download>' + escapeHtml(dscT('下载')) + '</a>' : '')
+            + '</span></span>';
     }
 
     function mdInline(s) {
@@ -2674,6 +2713,28 @@
     // 自测/调试入口：test/md_render_selftest.html 直接调用这一份，
     // 保证「普通对话 / 头条图文插件」走的是同一条渲染管线。
     window.dscRenderMarkdown = renderMarkdown;
+
+    // 正文媒体（图片 / 音频 / 视频）交互：点图放大、下载按钮。
+    // 用 document 级委托，历史消息与流式新消息都覆盖，不需要逐条绑定。
+    (function () {
+        if (window.__dscMdMediaBound) return;
+        window.__dscMdMediaBound = true;
+        document.addEventListener('click', function (ev) {
+            var t = ev.target;
+            if (!t || !t.closest) return;
+            var z = t.closest('[data-md-zoom]');
+            if (z) {
+                ev.preventDefault();
+                dscOpenLightbox(z.getAttribute('data-md-zoom'), z.getAttribute('data-md-alt') || 'image');
+                return;
+            }
+            var img = t.closest('.dsc-md-img');
+            if (img) {
+                var o = img.getAttribute('data-orig') || img.src;
+                dscOpenLightbox(o, img.getAttribute('alt') || 'image');
+            }
+        }, true);
+    })();
     // ================= 初回表示スナップショット（ローカルキャッシュ → 開いた瞬間に内容表示） =================
     // 方針：前回のセッション一覧 / 直近 1 ページ分のメッセージを localStorage にスナップショットとして保存し、
     // パネルを開いた瞬間にまず同期的にスナップショットを描画（ネットワーク待ちゼロ）、その後サーバーで照合し、
@@ -3643,6 +3704,9 @@
         item = item || {};
         var raw = String(item.image || item.image_url || item.thumbnail || item.cover || '').trim();
         if (/^data:image\//i.test(raw)) return raw;
+        // 后端已经代理过的相对路径（/api/...）必须原样使用：
+        // 旧实现只认 http(s)，会把代理地址当成“没有图”而退回 SVG 占位。
+        if (/^\/api\//.test(raw)) return raw;
         if (/^https?:\/\//i.test(raw)) {
             return '/api/doubao/search/image?u=' + encodeURIComponent(raw);
         }
@@ -3658,9 +3722,19 @@
         if (!host || host.dataset.srcBound === '1') return;
         host.dataset.srcBound = '1';
         host.addEventListener('error', function (ev) {
-            var img = ev.target;
-            if (img && img.tagName === 'IMG' && img.dataset.fallback && img.src !== img.dataset.fallback) {
-                img.src = img.dataset.fallback;
+            var el = ev.target;
+            if (el && el.tagName === 'IMG' && el.dataset.fallback && el.src !== el.dataset.fallback) {
+                el.src = el.dataset.fallback;
+                return;
+            }
+            // 视频 / 音频源不可用（防盗链、404、格式不支持）：不能留一个死黑框，
+            // 降级为「打开原文」，用户仍可跳转观看。
+            if (el && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO')) {
+                var box = el.closest ? el.closest('.dsc-src-media') : null;
+                if (box) {
+                    box.innerHTML = '<div class="dsc-src-mediaerr">'
+                        + escapeHtml(dscT('媒体无法在此直接播放，请用下方「打开原文」查看')) + '</div>';
+                }
             }
         }, true);
         host.addEventListener('click', function (ev) {
@@ -3699,12 +3773,121 @@
                 if (oldExp) oldExp.textContent = card.classList.contains('open') ? '－' : '＋';
                 return;
             }
+            // 缩略图 / 放大按钮 → 灯箱
+            if (tn.closest('[data-src-zoom]') || (tn.tagName === 'IMG' && tn.classList.contains('dsc-src-thumb'))) {
+                var zi = card.querySelector('.dsc-src-thumb');
+                var zu = zi ? (zi.getAttribute('data-orig') || '') : '';
+                if (!zu) {
+                    var tn0 = card.querySelector('.dsc-src-title');
+                    zu = tn0 && tn0.href ? tn0.href : '';
+                }
+                var zn = card.querySelector('.dsc-src-title');
+                dscOpenLightbox(zu, zn ? zn.textContent.trim() : 'image');
+                return;
+            }
+            // 下载：走 /api/dl，跨域也能拿到真实文件名
+            var dlA = tn.closest('[data-src-dl]');
+            if (dlA) {
+                if (window.toast) toast(dscT('开始下载'), 'success');
+                return;
+            }
             if (tn.tagName === 'A') return;
             card.classList.toggle('open');
             var oldExp2 = card.querySelector('.dsc-src-exp');
             if (oldExp2) oldExp2.textContent = card.classList.contains('open') ? '－' : '＋';
         });
     }
+
+    // ============================================================
+    // 媒体类型识别：卡片里的视频 / 音频 / 文档 / 图片
+    //   —— 决定用 <video> / <audio> 内联播放，还是走灯箱 / 下载。
+    // ============================================================
+    function dscMediaKind(u) {
+        var x = String(u || '').toLowerCase();
+        if (!x) return '';
+        if (/\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/.test(x)) return 'video';
+        if (/\.(mp3|wav|m4a|aac|ogg|flac|opus)(\?|#|$)/.test(x)) return 'audio';
+        if (/\.(pdf|docx?|xlsx?|pptx?|txt|md|csv|zip|rar|7z)(\?|#|$)/.test(x)) return 'doc';
+        if (/\.(jpg|jpeg|png|gif|webp|avif|bmp|svg)(\?|#|$)/.test(x)) return 'image';
+        return '';
+    }
+
+    // /api/dl 统一代理：inline=1 用于 <video>/<audio> 内联播放（支持 Range），
+    // 不带 inline 就是下载（后端强制 Content-Disposition: attachment）。
+    function dscDlUrl(u, name, inline) {
+        var raw = String(u || '').trim();
+        if (!/^https?:\/\//i.test(raw)) return '';
+        return '/api/dl?u=' + encodeURIComponent(raw)
+            + (name ? '&name=' + encodeURIComponent(name) : '')
+            + (inline ? '&inline=1' : '');
+    }
+
+    // 正文里已经出现的图片（Markdown / <img>）：用来给没有封面的卡片补图，
+    // 这样「抖音百科 / 头条图文」不会只剩一个灰底占位。
+    function dscHarvestImages(text) {
+        var out = [];
+        var s = String(text || '');
+        var re = /!\[[^\]]*\]\(\s*(https?:\/\/[^\s)]+|\/api\/[^\s)]+)\s*\)/g;
+        var m;
+        while ((m = re.exec(s)) !== null) {
+            var u = m[1];
+            if (out.indexOf(u) < 0) out.push(u);
+            if (out.length >= 24) break;
+        }
+        var re2 = /<img[^>]+src=["'](https?:\/\/[^"']+|\/api\/[^"']+)["']/gi;
+        while ((m = re2.exec(s)) !== null) {
+            var u2 = m[1];
+            if (out.indexOf(u2) < 0) out.push(u2);
+            if (out.length >= 24) break;
+        }
+        return out;
+    }
+
+    // 灯箱：点卡片缩略图 / 正文图片即全屏预览，带下载与关闭。
+    function dscOpenLightbox(url, name) {
+        var raw = String(url || '').trim();
+        if (!raw) return;
+        var box = document.getElementById('dsc-lightbox');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'dsc-lightbox';
+            box.className = 'dsc-lightbox';
+            box.innerHTML = '<div class="dsc-lb-inner">'
+                + '<img class="dsc-lb-img" alt="">'
+                + '<div class="dsc-lb-bar">'
+                + '<a class="dsc-lb-btn" data-lb-dl target="_blank" rel="noopener noreferrer"></a>'
+                + '<button type="button" class="dsc-lb-btn" data-lb-close></button>'
+                + '</div></div>';
+            document.body.appendChild(box);
+            box.addEventListener('click', function (ev) {
+                var t = ev.target;
+                if (!t) return;
+                if (t === box || (t.closest && t.closest('[data-lb-close]'))) {
+                    box.classList.remove('on');
+                }
+            });
+            document.addEventListener('keydown', function (ev) {
+                if (ev.key === 'Escape') box.classList.remove('on');
+            });
+        }
+        var img = box.querySelector('.dsc-lb-img');
+        var dl = box.querySelector('[data-lb-dl]');
+        var cls = box.querySelector('[data-lb-close]');
+        if (dl) dl.textContent = dscT('下载');
+        if (cls) cls.textContent = dscT('关闭');
+        var show = /^\/api\//.test(raw) ? raw
+            : (/^https?:\/\//i.test(raw) ? '/api/dl?u=' + encodeURIComponent(raw) + '&inline=1' : raw);
+        img.src = show;
+        if (dl) {
+            dl.href = /^https?:\/\//i.test(raw)
+                ? dscDlUrl(raw, name || 'image.jpg', false)
+                : raw;
+        }
+        box.classList.add('on');
+    }
+
+    // 调试与自动化测试入口（只读渲染，不改变业务状态）
+    window.dscOpenLightbox = dscOpenLightbox;
 
     function dscRenderSrcCards(host, items) {
         if (!host) return;
@@ -3715,6 +3898,9 @@
         host.dataset.plugin = plugin;
         var label = dscPluginLabel(plugin);
         var headLabel = plugin ? label + ' · 交互卡片' : dscT('ネット検索ソース');
+        // 正文里已经画出来的图片，按顺序补给没有封面的卡片
+        var pool = dscHarvestImages(state.typer && state.typer.contentBuf);
+        var poolUsed = 0;
         var html = '<div class="dsc-src-head" role="button" tabindex="0" aria-expanded="' + (openAll ? 'true' : 'false') + '">'
             + '<span class="dsc-src-ic">' + dscPluginIcon(plugin) + '</span>'
             + '<span class="dsc-src-tt">' + escapeHtml(headLabel) + ' · ' + items.length + '</span>'
@@ -3726,28 +3912,67 @@
             try { dom = new URL(s.url).hostname.replace(/^www\./, ''); }
             catch (e) { dom = s.source || label; }
             var snip = String(s.snippet || '');
-            var thumb = dscSrcThumb(s);
-            var fallback = dscPluginSvg(s.plugin || plugin);
             var safeUrl = dscSrcSafeUrl(s.url);
             var title = String(s.title || s.url || label);
             var open = openAll || s.kind === 'plugin_result' || !snip;
+
+            // —— 封面：优先 item.image，其次正文里抓到的图，最后插件 SVG ——
+            var coverRaw = String(s.image || s.image_url || s.thumbnail || s.cover || '').trim();
+            var coverSrc = '';
+            if (coverRaw) {
+                coverSrc = /^\/api\//.test(coverRaw)
+                    ? coverRaw
+                    : (/^https?:\/\//i.test(coverRaw) ? '/api/dl?u=' + encodeURIComponent(coverRaw) + '&inline=1' : '');
+            } else if (poolUsed < pool.length) {
+                var pu = pool[poolUsed++];
+                coverSrc = /^\/api\//.test(pu) ? pu : '/api/dl?u=' + encodeURIComponent(pu) + '&inline=1';
+                s.image = pu;
+            }
+            var thumb = coverSrc || dscSrcThumb(s);
+            var fallback = dscPluginSvg(s.plugin || plugin);
+
+            // —— 媒体：视频 / 音频内联播放，文档给预览+下载 ——
+            var mKind = dscMediaKind(safeUrl);
+            var mediaHtml = '';
+            if (safeUrl && mKind === 'video') {
+                mediaHtml = '<div class="dsc-src-media"><video class="dsc-src-video" controls preload="metadata"'
+                    + ' playsinline webkit-playsinline src="' + escapeHtml(dscDlUrl(safeUrl, title, true)) + '"></video></div>';
+            } else if (safeUrl && mKind === 'audio') {
+                mediaHtml = '<div class="dsc-src-media"><audio class="dsc-src-audio" controls preload="metadata"'
+                    + ' src="' + escapeHtml(dscDlUrl(safeUrl, title, true)) + '"></audio></div>';
+            } else if (safeUrl && mKind === 'doc') {
+                mediaHtml = '<div class="dsc-src-doc"><span class="dsc-src-docic">📄</span>'
+                    + '<span class="dsc-src-docname">' + escapeHtml(title) + '</span>'
+                    + '<a class="dsc-src-act dsc-src-view" href="' + escapeHtml(dscDlUrl(safeUrl, title, true))
+                    + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(dscT('预览')) + '</a></div>';
+            }
+
             var titleHtml = safeUrl
                 ? '<a class="dsc-src-title" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(title) + '</a>'
                 : '<span class="dsc-src-title">' + escapeHtml(title) + '</span>';
+            var dlHref = safeUrl ? dscDlUrl(safeUrl, title, false) : '';
             html += '<div class="dsc-src-card' + (open ? ' open' : '') + ' dsc-src-kind-' + escapeHtml(plugin) + '"'
                 + ' data-plugin="' + escapeHtml(plugin) + '">'
-                + '<div class="dsc-src-thumb-wrap"><img class="dsc-src-thumb" src="' + escapeHtml(thumb) + '"'
-                + ' data-fallback="' + escapeHtml(fallback) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></div>'
+                + '<div class="dsc-src-thumb-wrap' + (mKind === 'video' ? ' is-video' : '') + '">'
+                + '<img class="dsc-src-thumb" src="' + escapeHtml(thumb) + '"'
+                + ' data-orig="' + escapeHtml(coverSrc) + '"'
+                + ' data-fallback="' + escapeHtml(fallback) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
+                + (mKind === 'video' ? '<span class="dsc-src-play">▶</span>' : '')
+                + '</div>'
                 + '<div class="dsc-src-main">'
                 + '<div class="dsc-src-topline"><span class="dsc-src-badge">' + escapeHtml(label) + '</span>'
                 + '<span class="dsc-src-meta">' + escapeHtml(dom) + '</span></div>'
                 + titleHtml
+                + mediaHtml
                 + (snip ? '<div class="dsc-src-snip">' + escapeHtml(snip) + '</div>' : '')
                 + '<div class="dsc-src-actions">'
                 + (snip ? '<button type="button" class="dsc-src-act" data-src-toggle aria-expanded="' + (open ? 'true' : 'false') + '">'
-                    + (open ? '收起摘要' : '查看摘要') + '</button>' : '')
-                + (safeUrl ? '<a class="dsc-src-act dsc-src-open" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + (s.kind === 'plugin_result' ? '打开官网' : '打开原文') + '</a>' : '')
-                + (snip ? '<button type="button" class="dsc-src-act" data-src-copy>复制摘要</button>' : '')
+                    + (open ? dscT('收起摘要') : dscT('查看摘要')) + '</button>' : '')
+                + (safeUrl ? '<a class="dsc-src-act dsc-src-open" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + (s.kind === 'plugin_result' ? dscT('打开官网') : dscT('打开原文')) + '</a>' : '')
+                + (dlHref ? '<a class="dsc-src-act dsc-src-dl" href="' + escapeHtml(dlHref) + '" download rel="noopener noreferrer"'
+                    + ' data-src-dl="1">' + escapeHtml(dscT('下载')) + '</a>' : '')
+                + (coverSrc ? '<button type="button" class="dsc-src-act" data-src-zoom>' + escapeHtml(dscT('放大')) + '</button>' : '')
+                + (snip ? '<button type="button" class="dsc-src-act" data-src-copy>' + escapeHtml(dscT('复制摘要')) + '</button>' : '')
                 + '</div>'
                 + '</div>'
                 + (snip ? '<span class="dsc-src-exp">' + (open ? '－' : '＋') + '</span>' : '')
@@ -3758,18 +3983,49 @@
         host.style.display = '';
         host.classList.toggle('collapsed', !openAll);
     }
+    window.__dscRenderSrcCards = dscRenderSrcCards;
 
     /* 插件返回没有 citations 时，仍然给出一张可交互的结果卡：
        标题 + 摘要（模型刚生成的完整内容）+ 内联封面 + 复制/打开官网按钮。
        保证墨迹天气、头条图文、抖音百科都不会只剩一段裸文本。 */
     function dscEnsurePluginCard(aiMsgEl, t) {
         if (!t || !t.srcPlugin) return;
-        if (t.srcItems && t.srcItems.length) return;
+        if (t.srcItems && t.srcItems.length) {
+            // 已有引用卡片但全都没封面：把正文里的图补进去再重绘，
+            // 保证「插件必须返回图片」不依赖插件自己给不给 cover。
+            var lacks = 0;
+            for (var zi = 0; zi < t.srcItems.length; zi++) {
+                var zs = t.srcItems[zi] || {};
+                if (!String(zs.image || '').trim()) lacks++;
+            }
+            if (lacks > 0) {
+                var zp = dscHarvestImages(t.contentBuf);
+                if (zp.length) {
+                    var zu2 = 0;
+                    for (var zj = 0; zj < t.srcItems.length && zu2 < zp.length; zj++) {
+                        var zz = t.srcItems[zj] || {};
+                        if (String(zz.image || '').trim()) continue;
+                        zz.image = zp[zu2++];
+                    }
+                    dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
+                }
+            }
+            return;
+        }
         var text = String(t.contentBuf || '').trim();
         if (!text) return;
         var plugin = String(t.srcPlugin);
         var label = dscPluginLabel(plugin);
         if (!t.srcItems) t.srcItems = [];
+        // ★ 必须返回图片：插件没有给封面时，从模型正文里抓已经画出来的图，
+        //   优先第一张作为卡片封面（旧实现硬编码 image:''，卡片必然只有灰底占位）。
+        var pics = dscHarvestImages(text);
+        var cover = pics.length ? pics[0] : '';
+        if (!cover) {
+            var b = t.contentBuf ? String(t.contentBuf) : '';
+            var m = b.match(/!\[[^\]]*\]\(\s*(https?:\/\/[^\s)]+)\s*\)/);
+            if (m) cover = m[1];
+        }
         t.srcItems.push({
             title: label + ' · 本次结果',
             url: dscPluginHome(plugin),
@@ -3777,7 +4033,8 @@
             source: label,
             plugin: plugin,
             kind: 'plugin_result',
-            image: ''
+            image: cover,
+            images: pics
         });
         dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
     }
@@ -4057,11 +4314,11 @@
         if (!t.srcPlugin && /^(头条图文|头条)[:：]/.test(__headText)) {
             t.srcPlugin = 'toutiao';
         }
-        if (!t.srcPlugin) {
-            try {
-                if (localStorage.getItem('dsc_douyin_wiki_total') === '1') t.srcPlugin = 'douyin';
-            } catch (eP) {}
-        }
+        // ★ 不再用「抖音百科总开关」当插件命中依据。
+        //   旧实现只要总开关是开的，就给每一条普通聊天都挂一张
+        //   「抖音百科 · 本次结果」假卡片 —— 用户没写前缀、没调用插件也会出现，
+        //   这正好是「前缀没触发却显示百科」的镜像误判。
+        //   现在只认三个真实信号：显式插件按钮、正文前缀、后端 sources 事件。
         t.reasoningBuf = '';
         t.reasoningShown = '';
         t.done = false;
@@ -4338,6 +4595,13 @@
                             }
                         }
 
+                    } else if (currentEvent === 'plugin_used') {
+                        // 后端确认「本次真的调用了插件」：只有这种消息才允许
+                        // 在流结束后补一张插件结果卡（正文无图时也至少有封面）。
+                        var pu = String((obj && obj.plugin) || '');
+                        if (pu) t.srcPlugin = pu;
+                        t.pluginUsed = true;
+
                     } else if (currentEvent === 'sources') {
                         // ★ 豆包モード限定：引用カード（重複 URL は捨てる）
                         var srcList = (obj && obj.items) || [];
@@ -4346,11 +4610,30 @@
                         if (srcList.length) {
                             if (!t.srcItems) t.srcItems = [];
                             if (!t.srcSeen) t.srcSeen = {};
+                            var isPatch = !!(obj && obj.patch);
                             for (var si = 0; si < srcList.length; si++) {
                                 var oneSrc = srcList[si];
-                                if (!oneSrc || !oneSrc.url) continue;
-                                if (t.srcSeen[oneSrc.url]) continue;
-                                t.srcSeen[oneSrc.url] = 1;
+                                if (!oneSrc) continue;
+                                // ★ 不能因为缺 url 就丢卡：插件引用有时只有标题+摘要。
+                                //   旧实现 `if (!oneSrc.url) continue` 会让整张卡消失。
+                                var sKey = String(oneSrc.url || ('t:' + (oneSrc.title || si)));
+                                if (isPatch) {
+                                    // 补图补丁：同 key 覆盖字段（主要是 image），不新增
+                                    var hit = null;
+                                    for (var ei = 0; ei < t.srcItems.length; ei++) {
+                                        var ex = t.srcItems[ei] || {};
+                                        if (String(ex.url || ('t:' + (ex.title || ei))) === sKey) { hit = ex; break; }
+                                    }
+                                    if (hit) {
+                                        if (oneSrc.image) hit.image = oneSrc.image;
+                                        if (oneSrc.images && oneSrc.images.length) hit.images = oneSrc.images;
+                                        if (oneSrc.snippet) hit.snippet = oneSrc.snippet;
+                                        continue;
+                                    }
+                                } else if (t.srcSeen[sKey]) {
+                                    continue;
+                                }
+                                t.srcSeen[sKey] = 1;
                                 oneSrc.plugin = oneSrc.plugin || srcPlugin;
                                 t.srcItems.push(oneSrc);
                             }
@@ -7954,13 +8237,113 @@
 
         if (btnElement) btnElement.textContent = (total > 1 ? ('▶ ' + dscT('msg_speak_playing')) : '⏸ ' + dscT('msg_speak_playing'));
 
-        for (var qi = 0; qi < playList.length; qi++) {
+        // ★★ 跨语言不停顿（前端根因修复）
+        //   旧实现每块 new Audio(url) → onended → 再 new 下一块：
+        //   每次新建 <audio> 都要重新初始化解码器与输出管线，
+        //   块与块之间有 80~400ms 真空 —— 英语段读完切中文段时尤其明显。
+        //   现在用 Web Audio 把每个块解码成 AudioBuffer，排在同一条时间轴上
+        //   首尾相接（样本级连续），段与段之间零间隙、零停顿。
+        var AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtor) {
+            var actx = null;
+            try {
+                actx = new AudioCtor();
+                if (actx.state === 'suspended') { try { await actx.resume(); } catch (e0) {} }
+                var bufs = [];
+                for (var di = 0; di < playList.length; di++) {
+                    var ab = await playList[di].blob.arrayBuffer();
+                    try {
+                        var buf = await new Promise(function (res, rej) {
+                            var p = actx.decodeAudioData(ab.slice(0), res, rej);
+                            if (p && p.then) p.then(res, rej);
+                        });
+                        if (buf && buf.duration > 0) bufs.push(buf);
+                    } catch (de) {
+                        console.error('[TTS] 第 ' + (playList[di].idx + 1) + ' 块解码失败，跳过：', de);
+                    }
+                }
+                if (!bufs.length) throw new Error('no buffer');
+                if (_ttsAborted(gen)) { try { actx.close(); } catch (e) {} return; }
+                var sources = [];
+                var t0 = actx.currentTime + 0.06;   // 统一 60ms 起步，避免首块被吞
+                var at = t0;
+                for (var bi2 = 0; bi2 < bufs.length; bi2++) {
+                    var src = actx.createBufferSource();
+                    src.buffer = bufs[bi2];
+                    src.connect(actx.destination);
+                    src.start(at);
+                    at += bufs[bi2].duration;
+                    sources.push(src);
+                }
+                var totalDur = at - t0;
+                state.currentAudio = {
+                    pause: function () { try { actx.close(); } catch (e) {} },
+                    _ctx: actx
+                };
+                await new Promise(function (resolve) {
+                    var settled = false;
+                    var finish = function () {
+                        if (settled) return;
+                        settled = true;
+                        resolve();
+                    };
+                    // 最后一块结束即完成；用总时长兜底，防止 ended 丢失导致卡死
+                    var last = sources[sources.length - 1];
+                    if (last) last.onended = finish;
+                    setTimeout(finish, Math.ceil(totalDur * 1000) + 400);
+                    var poll = setInterval(function () {
+                        if (_ttsAborted(gen)) {
+                            clearInterval(poll);
+                            try { actx.close(); } catch (e) {}
+                            finish();
+                        }
+                    }, 200);
+                });
+                if (state.currentAudio && state.currentAudio._ctx === actx) state.currentAudio = null;
+                try { actx.close(); } catch (e) {}
+            } catch (eW) {
+                try { if (actx) actx.close(); } catch (e2) {}
+                console.error('[TTS] WebAudio 无损连播失败，回退逐块播放：', eW);
+                if (state.currentAudio && state.currentAudio._ctx) state.currentAudio = null;
+                for (var qi = 0; qi < playList.length; qi++) {
+                    if (_ttsAborted(gen)) return;
+                    var item = playList[qi];
+                    var url = URL.createObjectURL(item.blob);
+                    try {
+                        await new Promise(function (resolve, reject) {
+                            var audio = new Audio(url);
+                            state.currentAudio = audio;
+                            var done = false;
+                            var finish = function (err) {
+                                if (done) return;
+                                done = true;
+                                if (state.currentAudio === audio) state.currentAudio = null;
+                                if (err) reject(err); else resolve();
+                            };
+                            audio.onended = function () { finish(null); };
+                            audio.onpause = function () {
+                                if (_ttsAborted(gen)) finish(null);
+                            };
+                            audio.onerror = function () { finish(new Error('音声の再生に失敗')); };
+                            audio.play().catch(function (e) { finish(e); });
+                        });
+                    } catch (e) {
+                        if (_ttsAborted(gen)) return;
+                        console.error('[TTS] 第 ' + (item.idx + 1) + '/' + total + ' 块播放失败，继续下一块：', e);
+                    } finally {
+                        URL.revokeObjectURL(url);
+                    }
+                }
+            }
+            return;
+        }
+        for (var qi2 = 0; qi2 < playList.length; qi2++) {
             if (_ttsAborted(gen)) return;
-            var item = playList[qi];
-            var url = URL.createObjectURL(item.blob);
+            var item2 = playList[qi2];
+            var url2 = URL.createObjectURL(item2.blob);
             try {
                 await new Promise(function (resolve, reject) {
-                    var audio = new Audio(url);
+                    var audio = new Audio(url2);
                     state.currentAudio = audio;
                     var done = false;
                     var finish = function (err) {
@@ -7970,7 +8353,6 @@
                         if (err) reject(err); else resolve();
                     };
                     audio.onended = function () { finish(null); };
-                    // 停止按钮是 pause 一下，ended 不会来；这里要放行，否则主循环卡死
                     audio.onpause = function () {
                         if (_ttsAborted(gen)) finish(null);
                     };
@@ -7978,11 +8360,10 @@
                     audio.play().catch(function (e) { finish(e); });
                 });
             } catch (e) {
-                // 单块播放失败不能让后续段落消失（旧实现会整轮中断 → 漏读）
                 if (_ttsAborted(gen)) return;
-                console.error('[TTS] 第 ' + (item.idx + 1) + '/' + total + ' 块播放失败，继续下一块：', e);
+                console.error('[TTS] 第 ' + (item2.idx + 1) + '/' + total + ' 块播放失败，继续下一块：', e);
             } finally {
-                URL.revokeObjectURL(url);
+                URL.revokeObjectURL(url2);
             }
         }
     }
