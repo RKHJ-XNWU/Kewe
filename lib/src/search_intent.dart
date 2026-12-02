@@ -10,6 +10,7 @@
 // ============================================================
 
 import 'doubao_search.dart';
+import 'super_search_keywords.dart';
 
 /// 超级智能搜索总开关：启用统一意图判定，而不是无条件搜索每条消息。
 const bool DS_SUPER_SEARCH = true;
@@ -256,7 +257,17 @@ final RegExp _urlRe = RegExp(r'https?://|www\.', caseSensitive: false);
     return (need: true, mode: 'web', reason: '包含 URL，需要读取外部页面');
   }
 
-  // 2) 用户明确要来源 / 依据 / 引用。
+  // 2) 300+ 显式关键词：任意命中即检索，“最新/查询/检索”不再要求额外语境。
+  if (hasSuperSearchKeyword(low)) {
+    final mode = _imageModeOf(text, hasImage: hasImage);
+    return (
+      need: true,
+      mode: mode.isEmpty ? 'web' : mode,
+      reason: '命中超级智能搜索显式关键词表（300+）',
+    );
+  }
+
+  // 3) 用户明确要来源 / 依据 / 引用。
   if (_sourceRe.hasMatch(low)) {
     return (need: true, mode: 'web', reason: '用户要求来源/依据/引用');
   }

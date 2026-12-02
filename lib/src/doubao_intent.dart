@@ -6,8 +6,9 @@
 //   走火山方舟 Responses API 的联网内容插件（sources:["douyin"]），
 //   不能因为智能搜索判定“不需要联网”而被拦截。
 //
-//   本文件恢复「抖音百科」前缀解析；「墨迹天气」前缀仍保持停用，
-//   避免扩大改动范围。
+//   抖音百科、墨迹天气、头条图文均支持显式前缀强制信源；
+//   用户调用联网插件时必须真实检索，不能被“不需要联网”判断拦截。
+//   显式插件按钮由 chat_send.dart 直接产生 forcedSources，两条入口一致。
 //
 // 说明：
 //   · 前缀可在消息任意位置，命中后从正文剥离，不送进模型与标题；
@@ -59,18 +60,29 @@ class DbIntent {
       : 'DbIntent(none)';
 }
 
-/// 抖音百科触发词表。
-///
-/// 顺序即优先级：长词必须排在短词前面，否则「抖音百科搜索：」会被
-/// 「百科：」先命中，导致只剥离一部分前缀、正文里残留「抖音百科搜索」。
-const List<({String prefix, String label})> _dbWikiPrefixes =
-    <({String prefix, String label})>[
-  (prefix: '抖音百科搜索：', label: '抖音百科搜索：'),
-  (prefix: '抖音百科搜索:', label: '抖音百科搜索:'),
-  (prefix: '抖音百科：', label: '抖音百科：'),
-  (prefix: '抖音百科:', label: '抖音百科:'),
-  (prefix: '百科：', label: '百科：'),
-  (prefix: '百科:', label: '百科:'),
+/// 联网插件触发词表。长词在前，source 对应火山方舟 Responses API 信源。
+const List<({String prefix, String label, String source})> _dbWikiPrefixes =
+    <({String prefix, String label, String source})>[
+  (prefix: '抖音百科搜索：', label: '抖音百科搜索：', source: 'douyin'),
+  (prefix: '抖音百科搜索:', label: '抖音百科搜索:', source: 'douyin'),
+  (prefix: '抖音百科：', label: '抖音百科：', source: 'douyin'),
+  (prefix: '抖音百科:', label: '抖音百科:', source: 'douyin'),
+  (prefix: '百科：', label: '百科：', source: 'douyin'),
+  (prefix: '百科:', label: '百科:', source: 'douyin'),
+  (prefix: '墨迹天气搜索：', label: '墨迹天气搜索：', source: 'moji'),
+  (prefix: '墨迹天气搜索:', label: '墨迹天气搜索:', source: 'moji'),
+  (prefix: '墨迹天气：', label: '墨迹天气：', source: 'moji'),
+  (prefix: '墨迹天气:', label: '墨迹天气:', source: 'moji'),
+  (prefix: '天气：', label: '天气：', source: 'moji'),
+  (prefix: '天气:', label: '天气:', source: 'moji'),
+  (prefix: '头条图文搜索：', label: '头条图文搜索：', source: 'toutiao'),
+  (prefix: '头条图文搜索:', label: '头条图文搜索:', source: 'toutiao'),
+  (prefix: '头条图文：', label: '头条图文：', source: 'toutiao'),
+  (prefix: '头条图文:', label: '头条图文:', source: 'toutiao'),
+  (prefix: '头条搜索：', label: '头条搜索：', source: 'toutiao'),
+  (prefix: '头条搜索:', label: '头条搜索:', source: 'toutiao'),
+  (prefix: '头条：', label: '头条：', source: 'toutiao'),
+  (prefix: '头条:', label: '头条:', source: 'toutiao'),
 ];
 
 /// 解析用户正文，得出强制意图。
@@ -91,11 +103,13 @@ DbIntent dbParseIntent(String raw) {
 
     var cleaned = text;
     final hits = <String>[];
+    final sources = <String>{};
 
     // 逐个触发词扫描「任意位置」，命中即剥离。
     for (final p in _dbWikiPrefixes) {
       if (!cleaned.contains(p.prefix)) continue;
       hits.add(p.label);
+      sources.add(p.source);
       cleaned = cleaned.replaceAll(p.prefix, '');
     }
 
@@ -120,7 +134,10 @@ DbIntent dbParseIntent(String raw) {
 
     return DbIntent(
       forced: true,
-      sources: const <String>['douyin'],
+      sources: <String>[
+        for (final s in const ['douyin', 'moji', 'toutiao'])
+          if (sources.contains(s)) s,
+      ],
       cleaned: cleaned,
       hits: List<String>.unmodifiable(hits),
     );
@@ -149,6 +166,11 @@ List<String> dbResolveSources({
 /// 前缀强制的系统约束：写给模型的「必须执行」条款。
 String dbIntentSystemRule(DbIntent intent, String lang) {
   if (!intent.forced) return '';
+  if (intent.sources.length != 1 || !intent.hasWiki) {
+    return '【联网插件强制检索】用户显式调用了 ${intent.sources.join('、')} 信源'
+        '（${intent.hits.join('、')}）。必须先调用对应联网内容插件，再基于真实结果回答；'
+        '禁止跳过检索、禁止改用其他信源冒充。结果为空或失败时必须如实说明。';
+  }
   final zh = <String>[
     '【强制检索规则】',
     '用户消息中出现了「抖音百科」信源前缀（${intent.hits.join('、')}），本次必须执行以下条款：',
@@ -258,6 +280,12 @@ String dbIntentSystemRule(DbIntent intent, String lang) {
 /// 真正可用的联网搜索，并如实注明来源，禁止假装成抖音百科插件。
 String dbIntentFallbackSearchRule(DbIntent intent, String lang) {
   if (!intent.forced) return '';
+  if (intent.sources.length != 1 || !intent.hasWiki) {
+    return '【强制联网检索】用户显式指定了 ${intent.sources.join('、')} 信源，'
+        '但当前模型通道不是豆包/方舟，不能调用对应联网内容插件。'
+        '必须使用当前通道真实可用的网页搜索先检索，并明确说明实际来源不是上述插件；'
+        '禁止跳过检索或假装已经调用插件。';
+  }
   final zh = <String>[
     '【强制检索规则】',
     '用户消息中出现了「抖音百科」信源前缀（${intent.hits.join('、')}），'
@@ -382,6 +410,7 @@ String dbIntentToastKey(DbIntent intent, [String lang = 'zh']) {
   if (c.startsWith('ja')) return '抖音百科を強制適用しました';
   if (c.startsWith('ko')) return '이번 요청에 더우인 백과를 강제 적용했습니다';
   if (c.startsWith('fr')) return 'Douyin Wiki forcé pour cette requête';
-  if (c.startsWith('ru')) return 'Douyin Wiki принудительно применён к этому запросу';
+  if (c.startsWith('ru'))
+    return 'Douyin Wiki принудительно применён к этому запросу';
   return '已强制使用抖音百科检索';
 }
