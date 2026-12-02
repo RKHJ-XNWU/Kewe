@@ -99,6 +99,11 @@ class DsMessage {
   /// ★ 维度：'ds'（DeepSeek，默认）或 'db'（豆包）
   String dim;
 
+  /// ★ 引用卡片（联网信源）。以前只在前端流式期间临时存在，
+  ///   刷新/切会话/重渲染后卡片全部消失，用户看到的就是「配好的图不见了」。
+  ///   现在随消息一起落库，任何一次重绘都能还原。
+  List<Map<String, dynamic>> sources;
+
   DsMessage({
     required this.id,
     this.sessionId = '',
@@ -110,6 +115,7 @@ class DsMessage {
     this.reasoningTruncated = false,
     this.usage,
     this.dim = DS_DIM_DS,
+    this.sources = const <Map<String, dynamic>>[],
   });
 
   Map<String, dynamic> toJson() {
@@ -124,8 +130,38 @@ class DsMessage {
     if (reasoning.isNotEmpty) m['reasoning'] = reasoning;
     if (reasoningTruncated) m['reasoningTruncated'] = true;
     if (usage != null) m['usage'] = usage!.toJson();
+    if (sources.isNotEmpty) m['sources'] = sources;
     m['dim'] = dim;
     return m;
+  }
+}
+
+/// ★ 引用卡片落库编码：JSON → base64。
+///   使用 base64 是为了让整行仍是「| 分隔的纯 ASCII」，
+///   不会出现换行、竖线，也就不会破坏 .sts 行格式与旧数据兼容性。
+String dsEncodeSourcesField(List<Map<String, dynamic>> sources) {
+  if (sources.isEmpty) return '';
+  try {
+    return base64Encode(utf8.encode(jsonEncode(sources)));
+  } catch (_) {
+    return '';
+  }
+}
+
+/// 解码 [dsEncodeSourcesField] 写出的字段；坏数据一律当空，绝不让整行解析失败。
+List<Map<String, dynamic>> dsDecodeSourcesField(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return const <Map<String, dynamic>>[];
+  try {
+    final v = jsonDecode(utf8.decode(base64Decode(s)));
+    if (v is! List) return const <Map<String, dynamic>>[];
+    final out = <Map<String, dynamic>>[];
+    for (final it in v) {
+      if (it is Map) out.add(Map<String, dynamic>.from(it));
+    }
+    return out;
+  } catch (_) {
+    return const <Map<String, dynamic>>[];
   }
 }
 
@@ -189,6 +225,7 @@ SessionFile readDsSessionFile(String path, {String? dim}) {
         reasoning: rea,
         usage: dsParseUsageField(parts),
         dim: dm.isEmpty ? DS_DIM_DS : dm,
+        sources: parts.length >= 9 ? dsDecodeSourcesField(parts[8]) : const [],
       );
       if (dim == null || md.dim == dim) msgs.add(md);
     }
@@ -228,6 +265,14 @@ DsMessage? parseDsMessageLine(String line, {int maxReasoningUnits = 0}) {
   }
   if (f.length < 4) return null;
 
+  // ★ 第 10 字段（sources）：旧数据没有，读到空即视为「无引用卡片」。
+  //   sources 是整行最后一个字段，循环结束时 pos 正好停在它的开头，
+  //   直接从 pos 读到行尾即可（旧实现多找了一个 '|'，结果永远读到空）。
+  var srcRaw = '';
+  if (f.length >= 8 && pos <= line.length) {
+    srcRaw = line.substring(pos).trimRight();
+  }
+
   final d = f.length >= 8 ? f[7].trim() : DS_DIM_DS;
   var reasoning = f.length >= 6 ? _unprotectField(f[5]) : '';
   final reaCut = maxReasoningUnits > 0 && reasoning.length >= maxReasoningUnits;
@@ -242,6 +287,7 @@ DsMessage? parseDsMessageLine(String line, {int maxReasoningUnits = 0}) {
     reasoningTruncated: reaCut,
     usage: dsParseUsageField(f),
     dim: d.isEmpty ? DS_DIM_DS : d,
+    sources: dsDecodeSourcesField(srcRaw),
   );
 }
 
@@ -439,7 +485,7 @@ bool appendDsMessage(DsMessage m) {
   final line =
       '#M|${m.id}|${m.role}|${escDs(_protectField(m.content))}|${m.createdAt}|'
       '${m.attachments}|${escDs(_protectField(m.reasoning))}|${dsEncodeUsageField(m.usage)}'
-      '|$d\n';
+      '|$d|${dsEncodeSourcesField(m.sources)}\n';
   try {
     File(path).writeAsStringSync(line, mode: FileMode.append);
     invalidateDsSessionCaches(path);
@@ -478,10 +524,13 @@ DsMessage? updateDsMessageContent(String sessionID, String msgID,
     final created = parts[3];
     final mergedUsage = dsMergeUsage(dsParseUsageField(parts), addUsage);
     final keepDim = parts.length >= 8 ? parts[7].trim() : DS_DIM_DS;
+    // ★ 续写只改正文/思考/用量，引用卡片字段必须原样保留，
+    //   否则「生成を継続」一次就把卡片抹掉。
+    final keepSrc = parts.length >= 9 ? parts[8] : '';
     lines[i] =
         '#M|${parts[0]}|${parts[1]}|${escDs(_protectField(newContent))}|$created|$att|'
         '${escDs(_protectField(newReasoning))}|${dsEncodeUsageField(mergedUsage)}|'
-        '${keepDim.isEmpty ? DS_DIM_DS : keepDim}';
+        '${keepDim.isEmpty ? DS_DIM_DS : keepDim}|$keepSrc';
     out = DsMessage(
       id: parts[0],
       sessionId: sessionID,
@@ -492,6 +541,7 @@ DsMessage? updateDsMessageContent(String sessionID, String msgID,
       reasoning: newReasoning,
       usage: mergedUsage,
       dim: keepDim.isEmpty ? DS_DIM_DS : keepDim,
+      sources: dsDecodeSourcesField(keepSrc),
     );
     break;
   }

@@ -3617,6 +3617,7 @@
             '<div class="dsc-msg-content">' +
             thinkHtml +
             '<div class="dsc-msg-bubble">' + renderMarkdown(m.content) + attachHtml + '</div>' +
+            dscInlinePicsHtml(m) +
             usageHtml +
             translationHtml +
             '<div class="dsc-msg-meta">' +
@@ -3624,6 +3625,20 @@
             translateBtnHtml + copyBtnHtml + speakBtnHtml +
             '</div>' +
             '</div>';
+
+        // ★ 引用卡片（联网信源）：随消息持久化，刷新 / 切会话 / 重渲染后必须还原。
+        //   旧实现只在流式期间画一次，任何一次重绘都会把卡片和配图全部抹掉 ——
+        //   这就是用户看到的「后端配好的图片在前端不见了」。
+        if (!isUser && m.sources && m.sources.length) {
+            var srcHost = dscSrcHost(wrap, true);
+            if (srcHost) {
+                var srcSnap = m.sources;
+                var contentSnap = m.content || '';
+                requestAnimationFrame(function () {
+                    try { dscRenderSrcCards(srcHost, srcSnap, contentSnap); } catch (e) {}
+                });
+            }
+        }
         return wrap;
     }
 
@@ -3972,7 +3987,52 @@
     // 调试与自动化测试入口（只读渲染，不改变业务状态）
     window.dscOpenLightbox = dscOpenLightbox;
 
-    function dscRenderSrcCards(host, items) {
+    /* 正文末尾的配图条：插件配好的图不能只躺在折叠卡片里。
+       用户滚到回答末尾就应该直接看见图，点一下能放大。
+       正文本身已经画了图片时不再追加，避免同一张图出现两次。 */
+    function dscInlinePicsHtml(m) {
+        if (!m || !m.sources || !m.sources.length) return '';
+        var content = String(m.content || '');
+        if (/!\[[^\]]*\]\(/.test(content)) return '';
+        var pics = [];
+        var seen = {};
+        for (var i = 0; i < m.sources.length; i++) {
+            var s = m.sources[i] || {};
+            var u = String(s.image || s.image_url || s.thumbnail || s.cover || '').trim();
+            if (!u) continue;
+            var fp = dscImgFingerprint(u);
+            if (fp && seen[fp]) continue;
+            if (fp) seen[fp] = 1;
+            pics.push(u);
+            if (pics.length >= 4) break;
+        }
+        if (!pics.length) return '';
+        var html = '<div class="dsc-inline-pics">';
+        for (var j = 0; j < pics.length; j++) {
+            var raw = pics[j];
+            var src = (raw.charAt(0) === '/' || /^data:image\//i.test(raw))
+                ? raw
+                : '/api/dl?u=' + encodeURIComponent(raw) + '&inline=1';
+            html += '<img class="dsc-inline-pic" src="' + escapeHtml(src) + '"'
+                + ' data-inline-src="' + escapeHtml(src) + '" alt="" loading="lazy" referrerpolicy="no-referrer">';
+        }
+        html += '</div>';
+        return html;
+    }
+    window.__dscInlinePicsHtml = dscInlinePicsHtml;
+
+    // 正文配图条的点击放大（事件委托，覆盖流式与历史重绘两条路径）
+    document.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        var pic = t.closest('.dsc-inline-pic');
+        if (!pic) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        dscOpenLightbox(pic.getAttribute('data-inline-src') || pic.getAttribute('src') || '', 'image');
+    }, true);
+
+    function dscRenderSrcCards(host, items, contentHint) {
         if (!host) return;
         items = items || [];
         if (!items.length) { host.style.display = 'none'; return; }
@@ -3981,8 +4041,10 @@
         host.dataset.plugin = plugin;
         var label = dscPluginLabel(plugin);
         var headLabel = plugin ? label + ' · 交互卡片' : dscT('ネット検索ソース');
-        // 正文里已经画出来的图片，按顺序补给没有封面的卡片
-        var pool = dscHarvestImages(state.typer && state.typer.contentBuf);
+        // 正文里已经画出来的图片，按顺序补给没有封面的卡片。
+        // ★ contentHint：重绘历史消息时必须用「这条消息自己的正文」，
+        //   不能沿用 state.typer.contentBuf（那是上一轮的内容，会补错图）。
+        var pool = dscHarvestImages(contentHint != null ? contentHint : (state.typer && state.typer.contentBuf));
         var poolUsed = 0;
         var html = '<div class="dsc-src-head" role="button" tabindex="0" aria-expanded="' + (openAll ? 'true' : 'false') + '">'
             + '<span class="dsc-src-ic">' + dscPluginIcon(plugin) + '</span>'
@@ -4076,7 +4138,10 @@
        标题 + 摘要（模型刚生成的完整内容）+ 内联封面 + 复制/打开官网按钮。
        保证墨迹天气、头条图文、抖音百科都不会只剩一段裸文本。 */
     function dscEnsurePluginCard(aiMsgEl, t) {
-        if (!t || !t.srcPlugin) return;
+        // ★ 放宽：以前 `if (!t.srcPlugin) return` 会让「默认全网检索
+        //   (search_engine) / 其它信源」整个兜底链路失效，正文有引用也永远不出卡。
+        if (!t) return;
+        if (!t.srcPlugin && !(t.srcItems && t.srcItems.length) && !t.pluginUsed) return;
         if (t.srcItems && t.srcItems.length) {
             // 已有引用卡片但全都没封面：把正文里的图补进去再重绘，
             // 保证「插件必须返回图片」不依赖插件自己给不给 cover。
@@ -4774,10 +4839,19 @@
         if (!aiMsgEl || !aiMessage) return;
         aiMsgEl.removeAttribute('id');
 
+        // ★ 引用卡片持久化：流式期间收集到的 sources 必须挂到消息对象上，
+        //   否则下一次 renderMessages() 重建 DOM 时卡片就没了。
+        //   后端 done 里给了权威快照（含配图）时以它为准。
+        var typer = state.typer;
+        if (!(aiMessage.sources && aiMessage.sources.length) &&
+            typer && typer.srcItems && typer.srcItems.length) {
+            aiMessage.sources = typer.srcItems;
+        }
+
         var bubble = aiMsgEl.querySelector('.dsc-msg-bubble');
         if (bubble) {
             bubble.removeAttribute('id');
-            bubble.innerHTML = renderMarkdown(aiMessage.content || '');
+            bubble.innerHTML = renderMarkdown(aiMessage.content || '') + dscInlinePicsHtml(aiMessage);
         }
 
         var thinkPanel = aiMsgEl.querySelector('.dsc-think-panel');

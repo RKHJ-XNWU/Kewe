@@ -852,6 +852,28 @@
     from { opacity: 0; transform: translateY(-3px); }
     to { opacity: 1; transform: translateY(0); }
 }
+
+/* 正文末尾的配图条：插件配好的图必须在正文里就能看见 */
+.dsc-inline-pics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 8px 0 2px;
+}
+.dsc-inline-pic {
+    width: 76px;
+    height: 76px;
+    object-fit: cover;
+    border-radius: 9px;
+    border: 1px solid #e5e7eb;
+    background: #f3f4f6;
+    cursor: zoom-in;
+    -webkit-tap-highlight-color: transparent;
+}
+.dsc-inline-pic:active { transform: scale(.97); }
+@media (max-width: 380px) {
+    .dsc-inline-pic { width: 64px; height: 64px; }
+}
 .dsc-src-head {
     display: flex;
     align-items: center;

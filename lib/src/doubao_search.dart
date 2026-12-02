@@ -72,29 +72,32 @@ class DbSearchDoc {
     return parts.join('\n');
   }
 
-  List<String> get images {
+  /// 原始图片地址（未代理），用于服务端自己取图 / 校验可达性。
+  ///
+  /// ★ 一张图只给一个地址：搜索服务对同一张图会同时返回「缩略图」和
+  ///   「原图」（同一资产的不同尺寸 URL）。两个都给模型，模型就会在正文
+  ///   里输出两张几乎一样的图，用户看到的就是「图片重复」。
+  List<String> get rawImages {
     final out = <String>[];
     final seen = <String>{};
     for (final s in snippets) {
       if (s.type != 'image') continue;
-      // ★ 一张图只给模型一个地址。
-      //   搜索服务对同一张图会同时返回「缩略图」和「原图」（同一资产
-      //   的不同尺寸 URL）。两个都给模型，模型就会在正文里输出两张几乎
-      //   一样的图，用户看到的就是「图片重复」。这里每个 snippet 只取
-      //   第一个可用地址，并按资产指纹跨 snippet 再去一次重。
       for (final raw in <String>[s.thumbnailUrl.trim(), s.imageUrl.trim()]) {
         if (raw.isEmpty ||
             !(raw.startsWith('http://') || raw.startsWith('https://'))) {
           continue;
         }
         if (!seen.add(dbImageFingerprint(raw))) continue;
-        final p = dbSearchImageProxyPath(raw);
-        if (!out.contains(p)) out.add(p);
+        out.add(raw);
         break;
       }
     }
     return out;
   }
+
+  /// 同源代理路径（前端直接用作 <img src>）。
+  List<String> get images =>
+      rawImages.map(dbSearchImageProxyPath).toList(growable: false);
 }
 
 class DbSearchResult {
@@ -290,6 +293,24 @@ String _imageMimeOf(Uint8List b, String headerMime) {
 }
 
 /// 拉取并校验外部图片。只接受真正的图片字节，HTML/JSON/防盗链页面一律拒绝。
+/// 公开：验证图片地址是否真的能取到字节（同时预热 6 小时内存缓存）。
+///
+/// 豆包图片搜索返回的签名 CDN（`p11-volcsearch-d-sign.byteimg.com`）会把
+/// URL 绑定签发时的出口 IP / 有效期。服务端直接把它写进卡片，前端再取
+/// 很可能就是 403 —— 表现就是「后端日志配图成功，界面一片空白」。
+/// 配图前先用这里验证一次：只有真正取到字节的地址才写进卡片；同时取到的
+/// 字节进了缓存，前端这次加载直接命中，不会再多打一次上游。
+Future<bool> dbSearchImageReachable(String url) async {
+  final u = url.trim();
+  if (u.isEmpty) return false;
+  try {
+    final (bytes, _, _) = await _fetchSearchImage(u);
+    return bytes != null && bytes.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
   Uri uri;
   try {
@@ -308,16 +329,13 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
     if (fresh) return (cached.bytes, cached.mime, '');
   }
 
-  final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 8)
-    ..idleTimeout = const Duration(seconds: 10)
-    ..userAgent = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
-  // 图片 CDN 绝大多数可直连；系统代理配置损坏时（Termux 常见），
-  // 绝不能因为一个坏的 PROXY 环境变量把图片全部判死。
-  client.findProxy = (Uri uri) => 'DIRECT';
-
   var lastErr = '图片不可查看';
+  // ★ 网络路径顺序很关键：豆包图片搜索的签名 CDN 把 URL 绑定到「发起
+  //   搜索请求时的出口 IP」。搜索走 globalHTTPClient（系统代理），如果
+  //   取图只走 DIRECT，出口 IP 一变签名立刻失效 —— 这就是「后端日志里
+  //   配图成功、前端一片空白 / 图裂」的根因。先按与搜索相同的路径取，
+  //   失败再退直连（图片 CDN 多数可直连，Termux 坏代理不至于把图全判死）。
+  final routes = <HttpClient>[globalHTTPClient, directHTTPClient];
   try {
     // 很多图床对“带站内 Referer”做防盗链，但对空 Referer 放行；
     // 先不带 Referer，失败再用源站根路径重试一次。
@@ -325,57 +343,63 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
       const <String, String>{},
       <String, String>{'Referer': '${uri.scheme}://${uri.host}/'},
     ];
-    for (final extra in headerVariants) {
-      try {
-        final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
-        req.headers.set('Accept',
-            'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8');
-        req.headers.set('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
-        extra.forEach(req.headers.set);
-        final res = await req.close().timeout(const Duration(seconds: 15));
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          lastErr = '图片源返回 HTTP ${res.statusCode}';
-          try {
-            await res.drain<void>();
-          } catch (_) {}
-          continue;
-        }
-        final headerMime =
-            (res.headers.contentType?.mimeType ?? '').toLowerCase().trim();
-        final builder = BytesBuilder(copy: false);
-        await for (final chunk in res.timeout(const Duration(seconds: 15))) {
-          builder.add(chunk);
-          if (builder.length > 12 * 1024 * 1024) {
-            lastErr = '图片超过 12MB';
-            break;
+    for (final client in routes) {
+      for (final extra in headerVariants) {
+        try {
+          final req =
+              await client.getUrl(uri).timeout(const Duration(seconds: 8));
+          req.headers.set('Accept',
+              'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8');
+          req.headers.set('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
+          req.headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 13) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/124.0 Mobile Safari/537.36');
+          extra.forEach(req.headers.set);
+          final res = await req.close().timeout(const Duration(seconds: 15));
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            lastErr = '图片源返回 HTTP ${res.statusCode}';
+            try {
+              await res.drain<void>();
+            } catch (_) {}
+            continue;
           }
+          final headerMime =
+              (res.headers.contentType?.mimeType ?? '').toLowerCase().trim();
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in res.timeout(const Duration(seconds: 15))) {
+            builder.add(chunk);
+            if (builder.length > 12 * 1024 * 1024) {
+              lastErr = '图片超过 12MB';
+              break;
+            }
+          }
+          if (builder.length > 12 * 1024 * 1024) continue;
+          final bytes = builder.takeBytes();
+          if (bytes.length < 16) {
+            lastErr = '图片内容为空';
+            continue;
+          }
+          final mime = _imageMimeOf(bytes, headerMime);
+          if (mime.isEmpty) {
+            lastErr = '返回内容不是可识别图片';
+            continue;
+          }
+          if (_imageCache.length >= _imageCacheMaxEntries ||
+              _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
+                      bytes.length >
+                  _imageCacheMaxBytes) {
+            _imageCache.clear();
+          }
+          _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
+          return (bytes, mime, '');
+        } catch (e) {
+          lastErr = '拉取图片失败：$e';
         }
-        if (builder.length > 12 * 1024 * 1024) continue;
-        final bytes = builder.takeBytes();
-        if (bytes.length < 16) {
-          lastErr = '图片内容为空';
-          continue;
-        }
-        final mime = _imageMimeOf(bytes, headerMime);
-        if (mime.isEmpty) {
-          lastErr = '返回内容不是可识别图片';
-          continue;
-        }
-        if (_imageCache.length >= _imageCacheMaxEntries ||
-            _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
-                    bytes.length >
-                _imageCacheMaxBytes) {
-          _imageCache.clear();
-        }
-        _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
-        return (bytes, mime, '');
-      } catch (e) {
-        lastErr = '拉取图片失败：$e';
       }
     }
     return (null, '', lastErr);
   } finally {
-    client.close(force: true);
+    // globalHTTPClient / directHTTPClient 都是全局共享实例，不能在这里关。
   }
 }
 

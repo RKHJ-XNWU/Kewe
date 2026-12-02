@@ -63,7 +63,12 @@ String dbSourcePluginOf(List<String> sources) {
   for (final k in const <String>['moji', 'toutiao', 'douyin']) {
     if (sources.contains(k)) return k;
   }
-  return '';
+  // ★ 修复「引用卡片永远不出现」：旧实现只认上面三个 key，而默认的全网检索
+  //   是 'search_engine'、其它百科/官网信源也都不是这三个 → 返回空串 →
+  //   前端 t.srcPlugin 为空 → dscEnsurePluginCard 首行直接 return，
+  //   于是「插件必须配图/必须出卡」整条链路彻底失效。
+  if (sources.contains('search_engine')) return 'search_engine';
+  return sources.isEmpty ? '' : 'wiki';
 }
 
 String dbToolSystemPromptFor(String model, String apiUrl, String lang,
@@ -170,9 +175,51 @@ Future<void> handleDsChatSendStream(
   // 气泡/标题/落库使用原始输入；插件与模型仍使用剥掉前缀的 content。
   final savedUserText = displayContent.isNotEmpty ? displayContent : content;
 
+  // ★ 引用卡片收集器：本轮所有 sources（建连即发的前缀结果 + 首帧 + 配图补丁）
+  //   都要随消息落库。旧实现只把它们发给流式前端，消息本身不带 →
+  //   刷新 / 切会话 / 重绘后卡片与配图全部消失，
+  //   用户看到的就是「后端配好的图片在前端不显示」。
+  final srcAcc = <String, Map<String, dynamic>>{};
+  final patchJobs = <Future<void>>[];
+  void mergeSources(Object? rawList) {
+    if (rawList is! List) return;
+    for (final it in rawList) {
+      if (it is! Map) continue;
+      final url = '${it['url'] ?? ''}'.trim();
+      final title = '${it['title'] ?? ''}'.trim();
+      final key = url.isNotEmpty ? url : 't:$title';
+      if (key == 't:') continue;
+      final cur = srcAcc[key];
+      if (cur == null) {
+        srcAcc[key] = Map<String, dynamic>.from(it);
+        continue;
+      }
+      final img = '${it['image'] ?? ''}'.trim();
+      if (img.isNotEmpty) cur['image'] = img;
+      final imgs = it['images'];
+      if (imgs is List && imgs.isNotEmpty) cur['images'] = imgs;
+      final sn = '${it['snippet'] ?? ''}'.trim();
+      if (sn.isNotEmpty) cur['snippet'] = sn;
+    }
+  }
+
+  /// 收尾：等配图补丁全部落地（限时），再把卡片快照写进消息。
+  Future<List<Map<String, dynamic>>> finishSources() async {
+    if (patchJobs.isNotEmpty) {
+      try {
+        await Future.wait(patchJobs).timeout(const Duration(seconds: 15));
+      } catch (_) {}
+    }
+    if (srcAcc.isNotEmpty) {
+      logp('🃏 引用卡片入库: ${srcAcc.length} 张');
+    }
+    return srcAcc.values.toList();
+  }
+
   // ★ 前缀强制检索（非豆包通道）已由上层取回结果：建连即下发卡片，
   //   用户在首个 token 之前就能看到「已通过抖音百科检索」与配图。
   if (preSources.isNotEmpty) {
+    mergeSources(preSources);
     try {
       await sse.send('sources', {
         'items': preSources,
@@ -374,16 +421,23 @@ Future<void> handleDsChatSendStream(
           mediaParts: mediaParts,
           forceWikiSearch: forcedSources.isNotEmpty,
           onSources: (list) {
+            mergeSources(list);
+            final pg = dbSourcePluginOf(toolWikiSources);
             sse.send('sources', {
               'items': list,
               'channel': 'wiki',
-              'plugin': dbSourcePluginOf(forcedSources)
+              'plugin': pg,
             });
-            // 无封面的引用异步补图，补完再 patch 一次
-            unawaited(dsPatchSourceImages(
+            // 无封面的引用异步补图，补完再 patch 一次。
+            // ★ 必须登记到 patchJobs：旧实现 fire-and-forget，补图总是落在
+            //   done 之后 3~13 秒，SSE 早就关了，前端永远等不到配图。
+            patchJobs.add(dsPatchSourceImages(
               list,
-              (payload) => sse.send('sources', payload),
-              dbSourcePluginOf(forcedSources),
+              (payload) {
+                mergeSources(payload['items']);
+                return sse.send('sources', payload);
+              },
+              pg,
             ));
           },
         );
@@ -482,6 +536,7 @@ Future<void> handleDsChatSendStream(
       usage: usageAcc.snapshot(),
     );
     aiMsg.dim = dsDimOf(model, dim);
+    aiMsg.sources = await finishSources();
     appendDsMessage(aiMsg);
 
     final sess = getDsSession(sessionID);
@@ -574,15 +629,20 @@ Future<void> handleDsChatSendStream(
         mediaParts: mediaParts,
         forceSearch: forcedSources.isNotEmpty,
         onSources: (list) {
+          mergeSources(list);
+          final pg = dbSourcePluginOf(dbEffectiveSources(forcedSources));
           sse.send('sources', {
             'items': list,
             'channel': 'wiki',
-            'plugin': dbSourcePluginOf(forcedSources)
+            'plugin': pg,
           });
-          unawaited(dsPatchSourceImages(
+          patchJobs.add(dsPatchSourceImages(
             list,
-            (payload) => sse.send('sources', payload),
-            dbSourcePluginOf(forcedSources),
+            (payload) {
+              mergeSources(payload['items']);
+              return sse.send('sources', payload);
+            },
+            pg,
           ));
         },
       );
@@ -659,15 +719,19 @@ Future<void> handleDsChatSendStream(
         extraBody: extraBody,
         onReferences: (list) {
           // 豆包自带联网搜索的信源：仅在方舟通道出现，DeepSeek 恒为空。
+          mergeSources(list);
           sse.send('sources', {
             'items': list,
             'channel': 'doubao',
-            'plugin': dbSourcePluginOf(forcedSources)
+            'plugin': 'doubao',
           });
-          unawaited(dsPatchSourceImages(
+          patchJobs.add(dsPatchSourceImages(
             list,
-            (payload) => sse.send('sources', payload),
-            dbSourcePluginOf(forcedSources),
+            (payload) {
+              mergeSources(payload['items']);
+              return sse.send('sources', payload);
+            },
+            'doubao',
           ));
         },
       );
@@ -707,6 +771,7 @@ Future<void> handleDsChatSendStream(
     usage: usageAcc.snapshot(),
   );
   aiMsg.dim = dsDimOf(model, dim);
+  aiMsg.sources = await finishSources();
   appendDsMessage(aiMsg);
 
   final sess = getDsSession(sessionID);
@@ -970,9 +1035,9 @@ Future<void> dsPatchSourceImages(
   if (missing.isEmpty) return;
   if (missing.length > 3) missing = missing.sublist(0, 3);
   var filled = 0;
-  var idx = 0;
-  for (final it in missing) {
-    idx++;
+  // ★ 并发搜图：旧实现串行 await，3 张图要 10~15 秒，补丁永远落在 done 之后。
+  //   现在并行 + 由调用方在 done 前限时等待，用户等 3~5 秒就能看到配图。
+  await Future.wait(missing.map((it) async {
     final q = '${it['title']}'.trim();
     try {
       final sr = await dbGlobalSearch(
@@ -981,21 +1046,34 @@ Future<void> dsPatchSourceImages(
         searchType: 'image',
         docCount: 4,
       );
-      if (!sr.ok) continue;
+      if (!sr.ok) return;
       for (final d in sr.docs) {
-        final imgs = d.images;
-        if (imgs.isEmpty) continue;
-        it['image'] = imgs.first;
-        it['images'] = imgs;
+        final raws = d.rawImages;
+        if (raws.isEmpty) continue;
+        // ★ 必须在服务端先取一次：豆包图片搜索返回的签名 CDN
+        //   （p11-volcsearch-d-sign.byteimg.com）把 URL 绑定了签发时的
+        //   出口 IP / 有效期，直接下发到前端很可能就是 403 —— 用户看到
+        //   的就是「日志里配图成功，界面一片空白」。只有真正取到字节的
+        //   地址才写进卡片；取到的字节同时进 6 小时缓存，前端加载直接命中。
+        var pick = '';
+        for (final u in raws.take(2)) {
+          if (await dbSearchImageReachable(u)) {
+            pick = u;
+            break;
+          }
+        }
+        if (pick.isEmpty) continue;
+        it['image'] = dbSearchImageProxyPath(pick);
+        it['images'] = raws.map(dbSearchImageProxyPath).toList(growable: false);
         filled++;
         break;
       }
-      logp('🖼️ 插件配图 $idx/${missing.length}：$q → '
+      logp('🖼️ 插件配图：$q → '
           '${'${it['image'] ?? ''}'.trim().isEmpty ? '未找到' : '${it['image']}'}');
     } catch (e) {
       logp('⚠️ 插件配图失败（$q）: $e');
     }
-  }
+  }));
   if (filled > 0) {
     await emit(<String, dynamic>{
       'items': items,
@@ -1073,7 +1151,6 @@ Future<void> handleDsChatSend(HttpRequest req) async {
 
   final cfg = getDsConfig();
   var model = mStr(body, 'model').trim();
-
   // ★★★ 停用整改：中转站（st 维度）聊天入口硬拦截 ★★★
   //   无论前端如何传参，只要显式 dim=st 或模型命中中转站目录，一律 403 拒绝，
   //   绝不发起任何对第三方中转站的请求，杜绝聊天内容外泄。

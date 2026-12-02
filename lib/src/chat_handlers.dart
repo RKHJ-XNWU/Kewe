@@ -388,6 +388,9 @@ DsMessage _msgWithReasoningPreview(DsMessage m, String sessionID) {
     reasoningTruncated: r.$2 || m.reasoningTruncated,
     usage: m.usage,
     dim: m.dim,
+    // ★ 引用卡片必须跟着消息一起回给前端：这里是「读取会话」的唯一出口，
+    //   漏掉 sources 就会出现「刚生成时有图和卡片，刷新/切会话后全没了」。
+    sources: m.sources,
   );
 }
 
