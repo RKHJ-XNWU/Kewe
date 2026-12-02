@@ -67,6 +67,7 @@
         shareStream: null,
         shareWasCam: false,
         shareSec: 0,
+        shareBusy: false,
         lastFrameB64: '',
         lastFrameAt: 0,
         ac: null,
@@ -646,6 +647,7 @@
         V.shareStream = null;
         V.shareWasCam = false;
         V.shareSec = 0;
+        V.shareBusy = false;
         V.lastFrameB64 = '';
         V.lastFrameAt = 0;
         V.pend = [];
@@ -1114,6 +1116,12 @@
 
     async function toggleScreenShare() {
         if (V.sharing) { stopScreenShare(true); return; }
+        if (V.shareBusy) return;
+        V.shareBusy = true;
+        try { await doToggleScreenShare(); } finally { V.shareBusy = false; }
+    }
+
+    async function doToggleScreenShare() {
         if (!V.active) return;
         if (!screenShareSupported()) {
             vcToast(tr('shareUnsupported'), 'error');
