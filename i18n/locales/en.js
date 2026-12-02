@@ -849,6 +849,7 @@ I18N.add('en',`
     📞 通話|📞 Call
     ミステリー|Mystery
     ⏸ 再生中|⏸ Playing
+    status_playing|Playing
     📎 添付|📎 Attach
     ここにいます|I'm here
     始めましょう|Let's start

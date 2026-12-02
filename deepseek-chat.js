@@ -7732,7 +7732,7 @@
         if (!playList.length) throw new Error(dscT('音声合成に失敗しました'));
         if (_ttsAborted(gen)) return;
 
-        if (btnElement) btnElement.textContent = (total > 1 ? ('▶ 播放中') : '⏸ 播放中');
+        if (btnElement) btnElement.textContent = (total > 1 ? ('▶ ' + dscT('status_playing')) : '⏸ ' + dscT('status_playing'));
 
         for (var qi = 0; qi < playList.length; qi++) {
             if (_ttsAborted(gen)) return;
