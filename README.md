@@ -44,10 +44,13 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 ## 实时视频通话：手电筒与屏幕共享
 
 - **手电筒**：走 W3C Image Capture 的 `MediaStreamTrack.applyConstraints({ advanced: [{ torch: true }] })`。视频通话直接复用摄像头轨；纯音频通话临时打开一路不推流的后置摄像头轨，只点灯、不上行画面，因此仍按音频计费。
-- **屏幕共享**：`getDisplayMedia` 取屏，按火山引擎《端到端实时语音》视频帧采集规范压到 720p JPEG（质量 75，超 100 KB 自动降到 68/60）、≤2 FPS，经 `input_image_buffer.append` 与摄像头共用同一条 Realtime 上行链路；完全静止的画面自动降帧，最长 2 秒补一帧（0.5 FPS）。
-- **支持范围**：屏幕共享仅 PC 端 Chrome / Firefox / Edge / Safari 可用，移动端浏览器不支持（与火山引擎 Web 屏幕共享文档一致）；手电筒取决于设备是否暴露 `torch` 能力，Android Chrome 后置摄像头通常可用。
+- **屏幕共享（PC）**：`getDisplayMedia` 取屏，按火山引擎规范压到 720p JPEG（质量 75，超 100 KB 自动降到 68/60）、≤2 FPS，经 `input_image_buffer.append` 与摄像头共用同一条 Realtime 上行链路。
+- **屏幕共享（Android / Termux）**：手机浏览器没有 `getDisplayMedia`，改由服务端 `adb exec-out screencap -p` 抓屏，再用 ffmpeg 转 720p JPEG，**直接由 Dart 服务注入 Realtime 上游**。因此切到微信、游戏或任何别的 App 后仍然持续共享，不依赖浏览器后台定时器；前端只接收预览帧，切后台时自动停预览以免堆积内存。
+- **手机端准备**：Termux 内执行 `pkg install android-tools ffmpeg`，开启开发者选项 → 无线调试，然后 `adb connect 127.0.0.1:5555` 并在手机上允许调试。Kewe 启动后会自动 `adb connect`，也可用 `KEWE_ADB_BIN` / `KEWE_FFMPEG_BIN` 指定二进制路径。银行、DRM 等安全窗口会被 Android 标黑，这是系统限制。
+- **支持范围**：PC 端 Chrome / Firefox / Edge / Safari；Android 端走 ADB + ffmpeg；iOS 浏览器两者都不支持。手电筒取决于设备是否暴露 `torch` 能力，Android Chrome 后置摄像头通常可用。
 - **计费**：视频 ¥0.40/分钟、音频 ¥0.20/分钟、屏幕共享 ¥0.40/分钟，按秒分段累计；中途开关摄像头或屏幕共享只影响之后的时长，不回溯重算。
 - **官方文档**：
+  - [豆包端到端实时音视频（Seed-Realtime，含 `input_image_buffer.append`）](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)
   - [豆包端到端实时语音接入必读（视频帧采集最佳实践）](https://docs.volcengine.com/docs/doubao-voice/access-must-read?lang=zh)
   - [火山引擎 RTC Web 端屏幕共享](https://docs.volcengine.com/docs/real-time-communication/web-screen-sharing?lang=zh)
 

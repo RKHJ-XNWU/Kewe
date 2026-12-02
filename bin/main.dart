@@ -24,6 +24,7 @@ import 'package:kewe/src/devtools.dart';
 import 'package:kewe/src/doubao.dart';
 import 'package:kewe/src/doubao_tools.dart';
 import 'package:kewe/src/doubao_realtime.dart';
+import 'package:kewe/src/realtime_screen.dart';
 import 'package:kewe/src/files.dart';
 import 'package:kewe/src/forum.dart';
 import 'package:kewe/src/globals.dart';
@@ -142,6 +143,7 @@ void registerRoutes() {
   _register('/api/doubao/realtime/status', handleDbRealtimeStatus);
   _register('/api/doubao/realtime-video', handleDbRealtimeVideo);
   _register('/api/doubao/realtime-video/status', handleDbRealtimeVideoStatus);
+  _register('/api/doubao/realtime-video/screen', handleRealtimeScreen);
   _register('/api/doubao/realtime-video/save', handleDbVideoRecordSave);
   _register('/api/doubao/realtime-video/list', handleDbVideoRecordList);
   _register('/api/doubao/realtime-video/delete', handleDbVideoRecordDelete);

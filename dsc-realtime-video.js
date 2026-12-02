@@ -68,6 +68,8 @@
         shareWasCam: false,
         shareSec: 0,
         shareBusy: false,
+        adbSharing: false,
+        adbFrames: 0,
         lastFrameB64: '',
         lastFrameAt: 0,
         ac: null,
@@ -126,6 +128,13 @@
             shareStarted: '屏幕共享已开启 · ¥0.40/分钟',
             shareStopped: '屏幕共享已结束',
             sharingBar: '屏幕共享中 · ¥0.40/分钟',
+            shareAdbConnecting: '正在连接手机屏幕采集…', shareAdbStarted: '手机屏幕共享已开启 · 请切到要共享的应用 · ¥0.40/分钟',
+            shareAdbEnded: '手机屏幕采集已结束',
+            shareAdbUnavailable: 'ADB 屏幕采集不可用：请先在 Termux 执行 adb connect 127.0.0.1:5555，并开启无线调试',
+            shareAdbBusy: '已有屏幕采集任务在运行，请稍后再试',
+            shareAdbFail: '手机屏幕采集失败：{0}',
+            shareAdbNotReady: '实时会话尚未就绪，请稍后再试',
+            shareFfmpegMissing: '缺少 ffmpeg：请在 Termux 执行 pkg install ffmpeg 后重试',
             switchCam: '切换摄像头', switchShort: '切换', interrupt: '打断', hangup: '挂断',
             textPlaceholder: '输入文字，豆包会用语音回答…', send: '发送',
             you: '你', doubao: '豆包', noHistory: '暂无通话记录',
@@ -160,6 +169,13 @@
             shareStarted: '画面共有を開始しました · ¥0.40/分',
             shareStopped: '画面共有を終了しました',
             sharingBar: '画面共有中 · ¥0.40/分',
+            shareAdbConnecting: 'スマホ画面の取得に接続中…', shareAdbStarted: 'スマホ画面共有を開始しました · 共有するアプリに切り替えてください · ¥0.40/分',
+            shareAdbEnded: 'スマホ画面の取得が終了しました',
+            shareAdbUnavailable: 'ADB 画面取得を利用できません：Termux で adb connect 127.0.0.1:5555 を実行し、ワイヤレスデバッグを有効にしてください',
+            shareAdbBusy: '画面取得が実行中です。しばらくしてから再試行してください',
+            shareAdbFail: 'スマホ画面の取得に失敗しました：{0}',
+            shareAdbNotReady: 'リアルタイムセッションの準備ができていません。少し待ってから再試行してください',
+            shareFfmpegMissing: 'ffmpeg がありません：Termux で pkg install ffmpeg を実行して再試行してください',
             switchCam: 'カメラ切替', switchShort: '切替', interrupt: '割り込み', hangup: '終了',
             textPlaceholder: '文字を入力すると、豆包が音声で回答します…', send: '送信',
             you: 'あなた', doubao: '豆包', noHistory: '通話履歴がありません',
@@ -194,6 +210,13 @@
             shareStarted: 'Screen sharing started · ¥0.40/min',
             shareStopped: 'Screen sharing stopped',
             sharingBar: 'Sharing screen · ¥0.40/min',
+            shareAdbConnecting: 'Connecting to phone screen capture…', shareAdbStarted: 'Phone screen sharing started · switch to the app you want to share · ¥0.40/min',
+            shareAdbEnded: 'Phone screen capture ended',
+            shareAdbUnavailable: 'ADB screen capture unavailable: run adb connect 127.0.0.1:5555 in Termux and enable wireless debugging',
+            shareAdbBusy: 'A screen capture is already running; try again shortly',
+            shareAdbFail: 'Phone screen capture failed: {0}',
+            shareAdbNotReady: 'The real-time session is not ready yet; try again shortly',
+            shareFfmpegMissing: 'ffmpeg is missing: run pkg install ffmpeg in Termux and try again',
             switchCam: 'Switch camera', switchShort: 'Switch', interrupt: 'Interrupt', hangup: 'Hang up',
             textPlaceholder: 'Type a message; Doubao will answer with voice…', send: 'Send',
             you: 'You', doubao: 'Doubao', noHistory: 'No call records',
@@ -228,6 +251,13 @@
             shareStarted: '화면 공유 시작 · ¥0.40/분',
             shareStopped: '화면 공유 종료',
             sharingBar: '화면 공유 중 · ¥0.40/분',
+            shareAdbConnecting: '휴대폰 화면 캡처에 연결 중…', shareAdbStarted: '휴대폰 화면 공유 시작 · 공유할 앱으로 전환하십시오 · ¥0.40/분',
+            shareAdbEnded: '휴대폰 화면 캡처 종료',
+            shareAdbUnavailable: 'ADB 화면 캡처를 사용할 수 없습니다. Termux에서 adb connect 127.0.0.1:5555를 실행하고 무선 디버깅을 켜십시오',
+            shareAdbBusy: '화면 캡처가 이미 실행 중입니다. 잠시 후 다시 시도하십시오',
+            shareAdbFail: '휴대폰 화면 캡처 실패: {0}',
+            shareAdbNotReady: '실시간 세션이 아직 준비되지 않았습니다. 잠시 후 다시 시도하십시오',
+            shareFfmpegMissing: 'ffmpeg가 없습니다: Termux에서 pkg install ffmpeg를 실행한 뒤 다시 시도하십시오',
             switchCam: '카메라 전환', switchShort: '전환', interrupt: '중단', hangup: '종료',
             textPlaceholder: '문자를 입력하면 豆包가 음성으로 답합니다…', send: '보내기',
             you: '나', doubao: '豆包', noHistory: '통화 기록이 없습니다',
@@ -262,6 +292,13 @@
             shareStarted: 'Показ экрана включён · ¥0.40/мин',
             shareStopped: 'Показ экрана остановлен',
             sharingBar: 'Показ экрана · ¥0.40/мин',
+            shareAdbConnecting: 'Подключение к захвату экрана телефона…', shareAdbStarted: 'Демонстрация экрана телефона включена · переключитесь на нужное приложение · ¥0.40/мин',
+            shareAdbEnded: 'Захват экрана телефона завершён',
+            shareAdbUnavailable: 'Захват экрана через ADB недоступен: выполните adb connect 127.0.0.1:5555 в Termux и включите отладку по Wi-Fi',
+            shareAdbBusy: 'Захват экрана уже выполняется, повторите позже',
+            shareAdbFail: 'Не удалось захватить экран телефона: {0}',
+            shareAdbNotReady: 'Сеанс реального времени ещё не готов, повторите позже',
+            shareFfmpegMissing: 'Нет ffmpeg: выполните pkg install ffmpeg в Termux и повторите',
             switchCam: 'Сменить камеру', switchShort: 'Сменить', interrupt: 'Стоп', hangup: 'Конец',
             textPlaceholder: 'Введите текст — Doubao ответит голосом…', send: 'Отправить',
             you: 'Вы', doubao: 'Doubao', noHistory: 'Нет записей звонков',
@@ -296,6 +333,13 @@
             shareStarted: 'Partage d’écran activé · ¥0.40/min',
             shareStopped: 'Partage d’écran arrêté',
             sharingBar: 'Partage d’écran · ¥0.40/min',
+            shareAdbConnecting: 'Connexion à la capture d’écran du téléphone…', shareAdbStarted: 'Partage d’écran du téléphone activé · passez à l’application à partager · ¥0.40/min',
+            shareAdbEnded: 'Capture d’écran du téléphone terminée',
+            shareAdbUnavailable: 'Capture ADB indisponible : exécutez adb connect 127.0.0.1:5555 dans Termux et activez le débogage sans fil',
+            shareAdbBusy: 'Une capture d’écran est déjà en cours, réessayez bientôt',
+            shareAdbFail: 'Échec de la capture d’écran du téléphone : {0}',
+            shareAdbNotReady: 'La session temps réel n’est pas encore prête, réessayez bientôt',
+            shareFfmpegMissing: 'ffmpeg est absent : exécutez pkg install ffmpeg dans Termux puis réessayez',
             switchCam: 'Changer de caméra', switchShort: 'Changer', interrupt: 'Stop', hangup: 'Fin',
             textPlaceholder: 'Tapez un message ; Doubao répondra par la voix…', send: 'Envoyer',
             you: 'Vous', doubao: 'Doubao', noHistory: 'Aucun appel enregistré',
@@ -383,6 +427,7 @@
         ov.className = 'dsc-vc-overlay';
         ov.innerHTML = [
             '<video id="dscVcVideo" class="dsc-vc-video" autoplay playsinline muted></video>',
+            '<canvas id="dscVcShareCanvas" class="dsc-vc-sharecanvas" width="1280" height="720"></canvas>',
             '<div class="dsc-vc-scrim"></div>',
             '<div class="dsc-vc-camoff" id="dscVcCamOff">',
             '  <div class="dsc-vc-orb">豆</div>',
@@ -648,6 +693,11 @@
         V.shareWasCam = false;
         V.shareSec = 0;
         V.shareBusy = false;
+        V.adbSharing = false;
+        V.adbFrames = 0;
+        V.serverSharing = false;
+        V.shareStarting = false;
+        V.shareWait = null;
         V.lastFrameB64 = '';
         V.lastFrameAt = 0;
         V.pend = [];
@@ -1110,7 +1160,7 @@
     // 本模块走 Realtime WebSocket（非 RTC Web SDK），因此把屏幕帧编码成
     // input_image_buffer.append 的 JPEG 帧，与摄像头共用同一条上行链路。
     // ------------------------------------------------------------
-    function screenShareSupported() {
+    function browserScreenSupported() {
         return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
     }
 
@@ -1118,15 +1168,23 @@
         if (V.sharing) { stopScreenShare(true); return; }
         if (V.shareBusy) return;
         V.shareBusy = true;
-        try { await doToggleScreenShare(); } finally { V.shareBusy = false; }
+        try {
+            if (/Android/i.test(navigator.userAgent || '')) {
+                // Android 一律走服务端 ADB：浏览器 getDisplayMedia 在手机上
+                // 要么没有，要么切后台就停，不能满足“共享别的 App”。
+                await startAdbScreenShare();
+            } else if (browserScreenSupported()) {
+                await startBrowserScreenShare();
+            } else {
+                vcToast(tr('shareUnsupported'), 'error');
+            }
+        } finally {
+            V.shareBusy = false;
+        }
     }
 
-    async function doToggleScreenShare() {
+    async function startBrowserScreenShare() {
         if (!V.active) return;
-        if (!screenShareSupported()) {
-            vcToast(tr('shareUnsupported'), 'error');
-            return;
-        }
         var stream;
         try {
             stream = await navigator.mediaDevices.getDisplayMedia({
@@ -1168,10 +1226,116 @@
         vcToast(tr('shareStarted'), 'info');
     }
 
+    // 手机端：手机浏览器没有 getDisplayMedia，改走 Termux 的 ADB screencap。
+    // 正式链路在 Dart 服务端：抓屏 → ffmpeg 720p JPEG → 直接注入 Realtime；
+    // 前端只发 start/stop 控制并接收预览帧，切后台也不会断。
+    function adbShareErrorText(m) {
+        var code = (m && m.code) ? m.code : '';
+        var msg = (m && m.message) ? String(m.message) : '';
+        if (code === 'adb_unavailable') return tr('shareAdbUnavailable');
+        if (code === 'busy') return tr('shareAdbBusy');
+        if (code === 'not_ready') return tr('shareAdbNotReady');
+        if (/ffmpeg/i.test(msg)) return tr('shareFfmpegMissing');
+        return tr('shareAdbFail', msg || code);
+    }
+
+    function startAdbScreenShare() {
+        return new Promise(function (resolve) {
+            if (!V.active || !V.ws || V.ws.readyState !== 1) { resolve(false); return; }
+            var settled = false;
+            function done(ok, message) {
+                if (settled) return;
+                settled = true;
+                if (V.shareWait === done) V.shareWait = null;
+                V.shareStarting = false;
+                if (!ok) vcToast(message || tr('shareAdbFail'), 'error');
+                resolve(!!ok);
+            }
+            V.shareWait = done;
+            V.shareStarting = true;
+            setCenterStatus(tr('shareAdbConnecting'));
+            if (!sendWs({ type: 'screen_share.start' })) {
+                done(false, tr('shareAdbFail'));
+                return;
+            }
+            // 服务端要先 ensureAdbChannel（最长约 16 秒），再抓第一帧；
+            // 25 秒仍未回应就取消，避免按钮永久卡在“连接中”。
+            setTimeout(function () {
+                if (settled) return;
+                try { sendWs({ type: 'screen_share.stop' }); } catch (e) {}
+                done(false, tr('shareAdbUnavailable'));
+            }, 25000);
+        });
+    }
+
+    function beginAdbShareMode() {
+        if (!V.active) return;
+        V.shareWasCam = !!V.camOn;
+        V.sharing = true;
+        V.adbSharing = true;
+        V.serverSharing = true;
+        V.adbFrames = 0;
+        V.lastFrameB64 = '';
+        V.lastFrameAt = 0;
+        if (V.torchOn) setTorch(false);
+        if (V.camOn) stopCamera();
+        var c = $('dscVcShareCanvas');
+        if (c) c.classList.add('on');
+        updateCameraUi();
+        updateShareUi();
+        vcToast(tr('shareAdbStarted'), 'info');
+    }
+
+    function paintShareCanvas(img) {
+        if (!V.adbSharing) return false;
+        var canvas = $('dscVcShareCanvas');
+        if (!canvas) return false;
+        var iw = img.width || img.naturalWidth || 0;
+        var ih = img.height || img.naturalHeight || 0;
+        if (!iw || !ih) return false;
+        // 手机竖屏是 720×1600 这类比例，不能硬塞进 1280×720 的横屏画布，
+        // 否则预览只剩中间一条。画布直接跟随帧的原始像素，CSS 再等比 contain。
+        if (canvas.width !== iw || canvas.height !== ih) {
+            canvas.width = iw;
+            canvas.height = ih;
+        }
+        var ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, iw, ih);
+        ctx.drawImage(img, 0, 0, iw, ih);
+        return true;
+    }
+
+    // 服务端注入链路的下行预览帧：只画到 canvas，绝不再回传，
+    // 否则会把同一帧重复注入上游、浪费带宽。
+    function drawServerFrame(b64) {
+        if (!V.adbSharing || !b64) return;
+        var im = new Image();
+        im.onload = function () {
+            if (paintShareCanvas(im)) {
+                if (!V.adbFrames) setCenterStatus('');
+                V.adbFrames++;
+            }
+        };
+        im.src = 'data:image/jpeg;base64,' + b64;
+    }
+
+    function stopAdbShare(sendStop) {
+        if (V.serverSharing && sendStop && V.ws && V.ws.readyState === 1) {
+            // 通知服务端停止采集；真正的采集循环会在当前 screencap 返回后退出。
+            sendWs({ type: 'screen_share.stop' });
+        }
+        V.serverSharing = false;
+        V.adbSharing = false;
+        V.adbFrames = 0;
+        var c = $('dscVcShareCanvas');
+        if (c) c.classList.remove('on');
+    }
+
     function stopScreenShare(notify) {
-        if (!V.sharing && !V.shareStream) return;
+        if (!V.sharing && !V.shareStream && !V.adbSharing) return;
         V.sharing = false;
         if (V.camTimer) { clearInterval(V.camTimer); V.camTimer = null; }
+        stopAdbShare(true);
         try { if (V.shareStream) V.shareStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         V.shareStream = null;
         V.lastFrameB64 = '';
@@ -1257,10 +1421,14 @@
         var sb = $('dscVcSwitchBtn');
         var st = $('dscVcSwitchTop');
         var on = !!(V.camOn || V.sharing);
+        var showVideo = !!(V.camOn || (V.sharing && V.shareStream));
+        var showCanvas = !!(V.sharing && V.adbSharing);
         if (v) {
-            v.classList.toggle('on', on);
-            v.classList.toggle('share', !!V.sharing);
+            v.classList.toggle('on', showVideo);
+            v.classList.toggle('share', !!V.shareStream);
         }
+        var cv = $('dscVcShareCanvas');
+        if (cv) cv.classList.toggle('on', showCanvas);
         if (off) off.style.display = on ? 'none' : 'flex';
         if (cb) {
             cb.classList.toggle('off', !V.camOn && !V.sharing);
@@ -1313,6 +1481,41 @@
         var m;
         try { m = JSON.parse(ev.data); } catch (e) { return; }
         var t = m.type || '';
+
+        // 手机屏幕共享：服务端 ADB 采集 → 直接注入 Realtime；
+        // 下面这些是服务端自定义控制事件，必须在官方事件之前处理。
+        if (t === 'screen_share.started') {
+            if (!V.shareStarting) {
+                // 前端已超时/取消，服务端才起来：立刻回收，避免后台空跑。
+                sendWs({ type: 'screen_share.stop' });
+                return;
+            }
+            var sw = V.shareWait;
+            V.shareStarting = false;
+            beginAdbShareMode();
+            if (sw) sw(true);
+            return;
+        }
+        if (t === 'screen_share.frame') {
+            drawServerFrame(m.image);
+            return;
+        }
+        if (t === 'screen_share.error') {
+            var se = adbShareErrorText(m);
+            var sew = V.shareWait;
+            if (sew) sew(false, se);
+            else vcToast(se, 'error');
+            return;
+        }
+        if (t === 'screen_share.stopped') {
+            var ssw = V.shareWait;
+            if (ssw) { ssw(false, tr('shareAdbEnded')); return; }
+            if (V.serverSharing) {
+                stopScreenShare(false);
+                vcToast(tr('shareAdbEnded'), 'info');
+            }
+            return;
+        }
 
         if (t === 'session.created') {
             if (V.connectTimer) { clearTimeout(V.connectTimer); V.connectTimer = null; }
@@ -2263,7 +2466,16 @@
         });
 
         document.addEventListener('visibilitychange', function () {
-            if (!V.open || !activeVideoStream()) return;
+            if (!V.open) return;
+            // 手机屏幕共享由服务端采集并注入上游，切后台不会中断；
+            // 这里只关掉下行的预览帧，避免浏览器在后台堆积几十 MB 的 JPEG。
+            if (V.adbSharing) {
+                if (V.serverSharing) {
+                    sendWs({ type: 'screen_share.preview', on: !document.hidden });
+                }
+                return;
+            }
+            if (!activeVideoStream()) return;
             if (document.hidden) {
                 if (V.camTimer) { clearInterval(V.camTimer); V.camTimer = null; }
             } else {

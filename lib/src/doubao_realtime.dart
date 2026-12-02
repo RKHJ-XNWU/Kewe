@@ -26,7 +26,9 @@ import 'dart:io';
 import 'doubao.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
+import 'realtime_screen.dart';
 import 'sha256.dart';
+import 'tools.dart';
 
 // ------------------------------------------------------------
 // 常量
@@ -42,6 +44,12 @@ const String dbDuplexModel = '1.2.6.1';
 const String dbRealtimeVideoUrl =
     'wss://openspeech.bytedance.com/api/v3/realtime';
 const String dbRealtimeVideoModel = '1.3.0.0';
+
+/// 仅用于本地联调：把上游换成本地假 WebSocket（生产环境不设置即可）。
+String get _dbRealtimeVideoUrl {
+  final v = Platform.environment['KEWE_REALTIME_UPSTREAM']?.trim() ?? '';
+  return v.isEmpty ? dbRealtimeVideoUrl : v;
+}
 
 /// 实时音视频只允许这四种官方 2.0 音色，默认 Vivi 2.0。
 const String dbRealtimeDefaultVoice = 'zh_female_vv_uranus_bigtts';
@@ -571,7 +579,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   WebSocket remote;
   try {
     remote = await WebSocket.connect(
-      dbRealtimeVideoUrl,
+      _dbRealtimeVideoUrl,
       headers: auth,
     ).timeout(const Duration(seconds: 20));
   } catch (e) {
@@ -594,9 +602,149 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   var framesUp = 0;
   var framesDown = 0;
 
+  // ---------- 手机屏幕共享：服务端 ADB 采集 + 直接注入上游 ----------
+  // 为什么不在前端编码：手机切到别的 App 后浏览器会被系统冻结，
+  // 前端定时器和 WebSocket 回调都会停；只有服务端采集才能持续共享。
+  var sessionReady = false;
+  var screenOn = false;
+  var screenStarting = false;
+  var screenPreview = true;
+  var screenSeq = 0;
+  var screenSlotHeld = false;
+
+  void releaseScreenSlot() {
+    if (!screenSlotHeld) return;
+    screenSlotHeld = false;
+    releaseAdbCaptureSlot();
+  }
+
+  void sendClient(Map<String, dynamic> m) {
+    if (closed) return;
+    try {
+      client.add(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  void sendScreenError(String code, String message) {
+    sendClient(<String, dynamic>{
+      'type': 'screen_share.error',
+      'code': code,
+      'message': message,
+    });
+  }
+
+  Future<void> screenShareLoop() async {
+    screenStarting = false;
+    screenOn = true;
+    screenSeq = 0;
+    sendClient(<String, dynamic>{
+      'type': 'screen_share.started',
+      'source': 'adb',
+      'fps': 2,
+    });
+    logp('🖥️ 通话内屏幕共享已开始（服务端 ADB 注入）');
+    var fails = 0;
+    try {
+      while (screenOn && !closed) {
+        final started = DateTime.now();
+        final jpg = await captureScreenJpeg();
+        if (!screenOn || closed) break;
+        if (jpg == null) {
+          fails++;
+          if (fails == 1) {
+            sendScreenError('capture_failed', screenEncodeError());
+          }
+          if (fails >= 3) {
+            sendScreenError('capture_stopped', screenEncodeError());
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+          continue;
+        }
+        fails = 0;
+        final b64 = base64Encode(jpg);
+        screenSeq++;
+        try {
+          remote.add(jsonEncode(<String, dynamic>{
+            'type': 'input_image_buffer.append',
+            'event_id': randomHex(8),
+            'image': b64,
+            'frame_id': 'screen_$screenSeq',
+          }));
+        } catch (e) {
+          sendScreenError('upstream_write_failed', '$e');
+          break;
+        }
+        if (screenPreview) {
+          sendClient(<String, dynamic>{
+            'type': 'screen_share.frame',
+            'seq': screenSeq,
+            'image': b64,
+          });
+        }
+        // 官方上限 2 FPS：按帧起点计时，采集+编码超过 500ms 就不再补等。
+        final used = DateTime.now().difference(started).inMilliseconds;
+        if (used < 500) {
+          await Future<void>.delayed(Duration(milliseconds: 500 - used));
+        }
+      }
+    } finally {
+      screenOn = false;
+      screenStarting = false;
+      releaseScreenSlot();
+      if (!closed) {
+        sendClient(<String, dynamic>{
+          'type': 'screen_share.stopped',
+          'reason': screenSeq > 0 ? 'done' : 'failed',
+        });
+      }
+      logp('🖥️ 通话内屏幕共享结束（已注入 $screenSeq 帧）');
+    }
+  }
+
+  Future<void> startScreenShare() async {
+    if (screenOn || screenStarting) {
+      sendScreenError('busy', '屏幕共享已在运行');
+      return;
+    }
+    if (!sessionReady) {
+      sendScreenError('not_ready', '实时会话尚未就绪');
+      return;
+    }
+    if (!acquireAdbCaptureSlot()) {
+      sendScreenError('busy', '已有屏幕采集任务在运行');
+      return;
+    }
+    screenSlotHeld = true;
+    screenStarting = true;
+    final ok = await ensureAdbChannel();
+    if (!ok) {
+      screenStarting = false;
+      releaseScreenSlot();
+      sendScreenError('adb_unavailable', adbLastError());
+      return;
+    }
+    if (!screenStarting || closed) {
+      screenStarting = false;
+      releaseScreenSlot();
+      return;
+    }
+    unawaited(screenShareLoop());
+  }
+
+  void stopScreenShare() {
+    if (!screenOn && !screenStarting) return;
+    screenOn = false;
+    screenStarting = false;
+    // 采集循环会在当前 screencap 返回后退出并释放采集锁。
+  }
+
   Future<void> shutdown(String reason) async {
     if (closed) return;
     closed = true;
+    sessionReady = false;
+    stopScreenShare();
+    releaseScreenSlot();
     logp('🎥 RealtimeVideo 结束（$reason・上行 $framesUp 帧 / 下行 $framesDown 帧）');
     try {
       await remote.close();
@@ -612,6 +760,8 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
       framesDown++;
       if (data is String) {
         final t = _str(_asMap(_safeDecode(data))['type']);
+        if (t == 'session.created') sessionReady = true;
+        if (t == 'session.closed') sessionReady = false;
         if (t == 'session.created' ||
             t == 'error' ||
             t == 'response.created' ||
@@ -634,6 +784,28 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   client.listen(
     (Object? data) {
       if (closed) return;
+      if (data is String) {
+        Map<String, dynamic>? ctrl;
+        try {
+          final decoded = jsonDecode(data);
+          if (decoded is Map) {
+            ctrl = decoded.map((k, v) => MapEntry('$k', v));
+          }
+        } catch (_) {}
+        final ct = _str(ctrl?['type']);
+        if (ct == 'screen_share.start') {
+          unawaited(startScreenShare());
+          return;
+        }
+        if (ct == 'screen_share.stop') {
+          stopScreenShare();
+          return;
+        }
+        if (ct == 'screen_share.preview') {
+          screenPreview = ctrl?['on'] != false;
+          return;
+        }
+      }
       framesUp++;
       final out = data is String
           ? dbPrepareVideoUpstream(
@@ -957,6 +1129,7 @@ Future<void> handleDbRealtimeVideoStatus(HttpRequest req) async {
         // 与官方 Web 端屏幕共享文档一致：仅 PC 端浏览器支持采集；
         // 采集后按实时视频帧协议（JPEG ≤2 FPS）上行给豆包。
         'supportedOn': 'desktop',
+        'adbFallback': true,
         'frameFormat': 'JPEG',
         'maxFps': 2,
         'recommendedWidth': 1280,

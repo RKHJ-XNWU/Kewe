@@ -69,6 +69,15 @@ const Set<String> _shellUidCmds = <String>{
 };
 
 String _resolveAdbBin() {
+  final override = getEnv('KEWE_ADB_BIN');
+  if (override != null && override.isNotEmpty) {
+    try {
+      if (File(override).existsSync()) {
+        _adbBin = override;
+        return _adbBin;
+      }
+    } catch (_) {}
+  }
   if (_adbBin.isNotEmpty && _adbBin != 'adb') return _adbBin;
   for (final p in const <String>[
     '/data/data/com.termux/files/usr/bin/adb',
@@ -179,6 +188,63 @@ Future<ProcResult> runViaAdb(String cmdStr, {Duration? timeout}) async {
   return ProcResult(out, r.code, r.timedOut);
 }
 
+/// 通过 `adb exec-out screencap -p` 抓一张 PNG（二进制安全）。
+///
+/// 返回 null 表示当前没有可用设备、adb 掉线或抓屏失败。调用方负责重试/报错。
+/// 注意：不能走 [runProcess]（它按 UTF-8 解码，会把 PNG 弄坏）。
+Future<Uint8List?> adbScreencapPng(
+    {Duration timeout = const Duration(seconds: 15)}) async {
+  Future<Uint8List?> once() async {
+    Process proc;
+    try {
+      proc = await Process.start(_resolveAdbBin(),
+          <String>['-s', dsAdbSerial, 'exec-out', 'screencap', '-p']);
+    } catch (_) {
+      return null;
+    }
+    final out = BytesBuilder(copy: false);
+    final done = Completer<void>();
+    proc.stdout.listen(out.add,
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+        onError: (_) {
+          if (!done.isCompleted) done.complete();
+        });
+    proc.stderr.listen((_) {});
+    int code;
+    try {
+      code = await proc.exitCode.timeout(timeout);
+    } catch (_) {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      return null;
+    }
+    try {
+      await done.future.timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    final bytes = out.takeBytes();
+    if (code != 0 || bytes.length < 8) return null;
+    // PNG 签名：89 50 4E 47。不是 PNG 说明拿到的是 adb 报错文本。
+    if (bytes[0] != 0x89 ||
+        bytes[1] != 0x50 ||
+        bytes[2] != 0x4E ||
+        bytes[3] != 0x47) {
+      return null;
+    }
+    return bytes;
+  }
+
+  var shot = await once();
+  if (shot != null) return shot;
+  // 掉线兜底：强制重连 adb 通道后再抓一次。
+  try {
+    if (await ensureAdbChannel(force: true)) shot = await once();
+  } catch (_) {}
+  return shot;
+}
+
 /// 引号感知的 `;` 分段：`input text 'a;b'` 不会被切开。
 List<String> splitShellSegments(String cmd) {
   final out = <String>[];
@@ -265,8 +331,14 @@ Future<ProcResult> runProcess(
     return ProcResult('$e', -1, false);
   }
   final out = BytesBuilder();
-  final s1 = p.stdout.listen(out.add);
-  final s2 = p.stderr.listen(out.add);
+  final outDone = Completer<void>();
+  final errDone = Completer<void>();
+  final s1 = p.stdout.listen(out.add, onDone: () {
+    if (!outDone.isCompleted) outDone.complete();
+  });
+  final s2 = p.stderr.listen(out.add, onDone: () {
+    if (!errDone.isCompleted) errDone.complete();
+  });
   var timedOut = false;
   int code;
   if (timeout == null) {
@@ -280,12 +352,96 @@ Future<ProcResult> runProcess(
       return -1;
     });
   }
+  // 进程退出后先等 stdout/stderr 把已缓冲的事件送完，再取字节；
+  // 直接 cancel 会丢掉最后一段输出（adb/fast shell 命令尤其明显）。
+  try {
+    await Future.wait(<Future<void>>[outDone.future, errDone.future])
+        .timeout(const Duration(milliseconds: 500));
+  } catch (_) {}
   try {
     await s1.cancel();
     await s2.cancel();
   } catch (_) {}
   return ProcResult(utf8.decode(out.takeBytes(), allowMalformed: true), code,
       timedOut);
+}
+
+/// 二进制安全的进程执行结果。stdout 不按 UTF-8 解码，供图片/音视频管道使用。
+class ProcBytesResult {
+  final Uint8List out;
+  final String err;
+  final int code;
+  final bool timedOut;
+  const ProcBytesResult(this.out, this.err, this.code, this.timedOut);
+}
+
+/// 执行进程并原样收集 stdout 字节；可选把 [stdinBytes] 写入 stdin 后关闭。
+///
+/// 与 [runProcess] 不同，这里不会对 stdout 做 UTF-8 解码，适合 ffmpeg 这类
+/// 直接输出 JPEG/PNG 的管道。调用方必须自行校验输出魔数。
+Future<ProcBytesResult> runProcessBytes(
+  String exe,
+  List<String> args, {
+  List<int>? stdinBytes,
+  Duration timeout = const Duration(seconds: 20),
+}) async {
+  Process p;
+  try {
+    p = await Process.start(exe, args, runInShell: false);
+  } catch (e) {
+    return ProcBytesResult(Uint8List(0), '$e', -1, false);
+  }
+  final out = BytesBuilder(copy: false);
+  final err = BytesBuilder(copy: false);
+  final outDone = Completer<void>();
+  final errDone = Completer<void>();
+  final s1 = p.stdout.listen(out.add, onDone: () {
+    if (!outDone.isCompleted) outDone.complete();
+  }, onError: (_) {
+    if (!outDone.isCompleted) outDone.complete();
+  });
+  final s2 = p.stderr.listen(err.add, onDone: () {
+    if (!errDone.isCompleted) errDone.complete();
+  }, onError: (_) {
+    if (!errDone.isCompleted) errDone.complete();
+  });
+  if (stdinBytes != null && stdinBytes.isNotEmpty) {
+    try {
+      p.stdin.add(stdinBytes);
+      await p.stdin.close();
+    } catch (_) {}
+  } else {
+    try {
+      await p.stdin.close();
+    } catch (_) {}
+  }
+  var timedOut = false;
+  int code;
+  try {
+    code = await p.exitCode.timeout(timeout, onTimeout: () {
+      timedOut = true;
+      try {
+        p.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      return -1;
+    });
+  } catch (_) {
+    code = -1;
+  }
+  try {
+    await Future.wait(<Future<void>>[outDone.future, errDone.future])
+        .timeout(const Duration(seconds: 2));
+  } catch (_) {}
+  try {
+    await s1.cancel();
+    await s2.cancel();
+  } catch (_) {}
+  return ProcBytesResult(
+    out.takeBytes(),
+    utf8.decode(err.takeBytes(), allowMalformed: true),
+    code,
+    timedOut,
+  );
 }
 
 // ------------------------------------------------------------
