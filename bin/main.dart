@@ -246,7 +246,13 @@ bool _isLoginPageAsset(String path) {
     '/kewe.png',
     '/favicon.ico',
   };
-  return allowed.contains(path);
+  if (allowed.contains(path)) return true;
+  // i18n 词典必须放行：登录页用的就是 index.html 这层壳，HTML 里的文案
+  // 是日语原文（源语言）。不放行 /i18n/** 时 i18n.js 会被 404 拦掉，
+  // 未登录用户看到的就是一整页没翻译的日文。i18n 目录只有词条与提示词
+  // 模板，不含账号、密钥或数据文件。
+  if (path == '/i18n' || path.startsWith('/i18n/')) return true;
+  return false;
 }
 
 bool _isPrivateStaticPath(String path) {

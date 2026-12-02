@@ -74,17 +74,23 @@ class DbSearchDoc {
 
   List<String> get images {
     final out = <String>[];
+    final seen = <String>{};
     for (final s in snippets) {
       if (s.type != 'image') continue;
-      // 优先用搜索服务返回的缩略图：它是真正给列表展示的图片，
-      // 原图地址有时是详情页/防盗链地址，直接加载会变成破图。
+      // ★ 一张图只给模型一个地址。
+      //   搜索服务对同一张图会同时返回「缩略图」和「原图」（同一资产
+      //   的不同尺寸 URL）。两个都给模型，模型就会在正文里输出两张几乎
+      //   一样的图，用户看到的就是「图片重复」。这里每个 snippet 只取
+      //   第一个可用地址，并按资产指纹跨 snippet 再去一次重。
       for (final raw in <String>[s.thumbnailUrl.trim(), s.imageUrl.trim()]) {
         if (raw.isEmpty ||
             !(raw.startsWith('http://') || raw.startsWith('https://'))) {
           continue;
         }
+        if (!seen.add(dbImageFingerprint(raw))) continue;
         final p = dbSearchImageProxyPath(raw);
         if (!out.contains(p)) out.add(p);
+        break;
       }
     }
     return out;
@@ -180,6 +186,38 @@ String dbSearchImageProxyPath(String raw) {
   if (u.isEmpty) return '';
   if (u.startsWith('/api/doubao/search/image')) return u;
   return '/api/doubao/search/image?u=${Uri.encodeComponent(u)}';
+}
+
+/// 图片 URL 指纹：判断两个地址是不是「同一张图的不同尺寸」。
+///
+/// 字节系 CDN 会把同一份资产挂上不同的变换段：
+///   .../831930a0dc184ca5...~tplv-xv4ileqgde-cpq:q30.image        （压缩预览）
+///   .../831930a0dc184ca5...~tplv-xv4ileqgde-resize:800:800.image  （大图）
+/// 去掉 `~tplv-*` 变换段、`_800x800` / `-300x300` / `@2x` 这类尺寸后缀、
+/// 查询串与图片扩展名之后，同一张原图的指纹完全一致。
+///
+/// 注意：只做「同图不同尺寸」的归并，不同资产 ID 的图（哪怕是同一道菜的
+/// 不同角度）指纹不同，不会被误删。
+String dbImageFingerprint(String url) {
+  var s = url.trim().toLowerCase();
+  if (s.isEmpty) return '';
+  // 已经是同源代理路径：先把内嵌的真实地址解出来
+  final m = RegExp(r'^/api/doubao/search/image\?u=([^&]+)').firstMatch(s);
+  if (m != null) {
+    try {
+      s = Uri.decodeComponent(m.group(1)!);
+    } catch (_) {
+      s = m.group(1)!;
+    }
+  }
+  final q = s.indexOf('?');
+  if (q >= 0) s = s.substring(0, q);
+  final h = s.indexOf('#');
+  if (h >= 0) s = s.substring(0, h);
+  s = s.replaceAll(RegExp(r'~tplv-[^/]*'), '');
+  s = s.replaceAll(RegExp(r'[_\-@]\d{2,4}[x×]\d{2,4}'), '');
+  s = s.replaceAll(RegExp(r'\.(image|img|jpe?g|png|webp|gif|avif|heic)$'), '');
+  return s;
 }
 
 bool _isPrivateImageHost(String host) {

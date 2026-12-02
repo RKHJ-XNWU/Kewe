@@ -2554,7 +2554,38 @@
         return e;
     }
 
+    // 图片 URL 指纹：判断两个地址是不是「同一张图的不同尺寸」。
+    // 字节系 CDN 会把同一份资产挂不同的变换段
+    //   .../a1b2c3~tplv-xv4ileqgde-cpq:q30.image        （压缩预览）
+    //   .../a1b2c3~tplv-xv4ileqgde-resize:800:800.image  （大图）
+    // 去掉变换段、尺寸后缀、查询串与图片扩展名后指纹相同。
+    function dscImgFingerprint(u) {
+        var s = String(u || '').trim();
+        if (!s) return '';
+        var pm = /^\/api\/doubao\/search\/image\?u=([^&]+)/i.exec(s);
+        if (pm) { try { s = decodeURIComponent(pm[1]); } catch (e) { s = pm[1]; } }
+        s = s.toLowerCase();
+        var q = s.indexOf('?'); if (q >= 0) s = s.slice(0, q);
+        var h = s.indexOf('#'); if (h >= 0) s = s.slice(0, h);
+        s = s.replace(/~tplv-[^\/]*/g, '');
+        s = s.replace(/[_\-@]\d{2,4}[x×]\d{2,4}/g, '');
+        s = s.replace(/\.(image|img|jpe?g|png|webp|gif|avif|heic)$/g, '');
+        return s;
+    }
+
+    // 同一条消息内的图片去重表（每次 renderMarkdown 全量重绘时重置）。
+    var _mdImgSeen = null;
+
     function mdImageHtml(u, alt, title) {
+        var fp = dscImgFingerprint(u);
+        if (fp && _mdImgSeen) {
+            if (_mdImgSeen[fp]) {
+                // 同一张图在同一条消息里重复出现：模型把缩略图和原图都输出，
+                // 或者写完 ![](url) 又贴了一遍裸 URL。只保留第一张。
+                return '';
+            }
+            _mdImgSeen[fp] = 1;
+        }
         var proxied = dscImageProxyUrl(u);
         // ★ 生成的图片必须能「在聊天窗口里直接看、点开放大、一键下载」：
         //   旧实现只有一张 <img>，手机上长按才能另存，等于没有下载入口。
@@ -2730,7 +2761,10 @@
             .replace(/[\u200B\uFEFF]/g, '')
             .replace(/\u0000/g, '');
         if (!src.trim()) return '';
-        if (src === _mdCacheKey) return _mdCacheVal;
+        if (src === _mdCacheKey) { _mdImgSeen = {}; return _mdCacheVal; }
+        // 每次全量重绘重置去重表：同一条消息内同图只留一张，
+        // 不同消息之间互不影响。
+        _mdImgSeen = {};
         _mdCacheVal = mdBlocks(src.split('\n'));
         _mdCacheKey = src;
         return _mdCacheVal;
@@ -3851,18 +3885,24 @@
     // 这样「抖音百科 / 头条图文」不会只剩一个灰底占位。
     function dscHarvestImages(text) {
         var out = [];
+        var seen = {};
         var s = String(text || '');
+        function push(u) {
+            if (!u) return;
+            var fp = dscImgFingerprint(u) || u;
+            if (seen[fp]) return;      // 同一张图的不同尺寸只算一张
+            seen[fp] = 1;
+            out.push(u);
+        }
         var re = /!\[[^\]]*\]\(\s*(https?:\/\/[^\s)]+|\/api\/[^\s)]+)\s*\)/g;
         var m;
         while ((m = re.exec(s)) !== null) {
-            var u = m[1];
-            if (out.indexOf(u) < 0) out.push(u);
+            push(m[1]);
             if (out.length >= 24) break;
         }
         var re2 = /<img[^>]+src=["'](https?:\/\/[^"']+|\/api\/[^"']+)["']/gi;
         while ((m = re2.exec(s)) !== null) {
-            var u2 = m[1];
-            if (out.indexOf(u2) < 0) out.push(u2);
+            push(m[1]);
             if (out.length >= 24) break;
         }
         return out;
