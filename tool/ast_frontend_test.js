@@ -270,8 +270,10 @@ test('subtitle finals coalesce within continuous speech and split after a real p
     T.appendText('source', '什么意思', true, 900);
     assert.strictEqual(V.srcText, '这是什么意思');
     T.beginLine('source', 3000);
-    assert.strictEqual(V.srcHist, '这是什么意思\n');
+    // 新句只在“正文到达”时才换行，先到的 Start 不提前切分。
+    assert.strictEqual(V.srcHist, '');
     T.appendText('source', '下一句', true, 3200);
+    assert.strictEqual(V.srcHist, '这是什么意思\n');
     T.flushCurrent('source');
     assert.strictEqual(V.srcHist, '这是什么意思\n下一句\n');
 });
@@ -286,6 +288,61 @@ test('English subtitle fragments receive a space when coalesced', () => {
     T.appendText('translation', 'What does it mean?', true, 900);
     T.flushCurrent('translation');
     assert.strictEqual(V.tgtHist, 'This is. What does it mean?\n');
+});
+
+test('same sentence revision is replaced, not displayed twice', () => {
+    // 真机复现：上游先发 “loop hole”，再发修订版 “loophole”，语音只合成一次。
+    assert.strictEqual(
+        T.mergeText('What exactly is this loop hole?',
+            'What exactly is this loophole?'),
+        'What exactly is this loophole?');
+    // 修订顺序反过来时保留空格更少（更正确）的那一版。
+    assert.strictEqual(
+        T.mergeText('What exactly is this loophole?',
+            'What exactly is this loop hole?'),
+        'What exactly is this loophole?');
+    // 中文删掉个别虚词的修订：保留信息更完整的一版。
+    assert.strictEqual(T.mergeText('这到底是什么漏洞？', '这是什么漏洞'),
+        '这到底是什么漏洞？');
+    // 真正的两句话仍然要合并成一句，不能被误当成重复。
+    assert.strictEqual(T.mergeText('这是', '什么意思'), '这是什么意思');
+    assert.strictEqual(T.mergeText('今天天气不错', '适合出门'), '今天天气不错适合出门');
+});
+
+test('duplicate revision in history replaces the previous line', () => {
+    V.srcText = V.srcHist = '';
+    V.srcLast = null;
+    V.srcEndTime = -1;
+    V.srcFinalAt = 0;
+    T.pushHistory('source', 'What exactly is this loop hole?');
+    T.pushHistory('source', 'What exactly is this loophole?');
+    assert.strictEqual(V.srcHist, 'What exactly is this loophole?\n');
+    assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
+
+    V.srcHist = '';
+    V.srcLast = null;
+    T.pushHistory('source', '这到底是什么漏洞？');
+    T.pushHistory('source', '这是什么漏洞');
+    assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
+    // 修订丢掉了“到底”，保留信息更完整的那一版。
+    assert.strictEqual(V.srcHist, '这到底是什么漏洞？\n');
+});
+
+test('late revision of the same sentence never creates a second line', () => {
+    V.tgtText = V.tgtHist = '';
+    V.tgtEndTime = -1;
+    V.tgtFinalAt = 0;
+    V.tgtLast = null;
+    V.tgtPendingNew = false;
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'What exactly is this loop hole?', true, 900);
+    // 2 秒后才到的修订稿：按旧逻辑会先换行，界面上出现两遍。
+    T.beginLine('translation', 2000);
+    T.appendText('translation', 'What exactly is this loophole?', true, 2100);
+    assert.strictEqual(V.tgtHist, '');
+    assert.strictEqual(V.tgtText, 'What exactly is this loophole?');
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'What exactly is this loophole?\n');
 });
 
 test('all 23 AST language names are localized in six UI languages', () => {

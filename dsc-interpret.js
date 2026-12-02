@@ -46,6 +46,10 @@
         tgtEndTime: -1,
         srcFinalAt: 0,
         tgtFinalAt: 0,
+        srcLast: null,
+        tgtLast: null,
+        srcPendingNew: false,
+        tgtPendingNew: false,
         // 客户端短停顿桥接：抑制上游把词间停顿误判为句尾。
         vadNoiseFloor: 0.0015,
         speechActive: false,
@@ -404,12 +408,60 @@
         if (n) { n.textContent = hist + cur; n.scrollTop = n.scrollHeight; }
     }
 
+    // 归一化：忽略大小写、空白（含全角空格/零宽字符）、标点与连字符。
+    // “loop hole” 与 “loophole” 归一化后完全相同，属于同一句的两个版本。
+    function normSub(s) {
+        return String(s || '').toLowerCase()
+            .replace(/[\s\u00a0\u200b\u200c\u200d\u3000]+/g, '')
+            .replace(/[.,!?;:'"“”‘’()\[\]{}<>，。！？；：、…—–\-_/\\|]/g, '');
+    }
+
+    // 同一字母序列的两个版本，空格更少的更可能是正确拼写（loop hole → loophole）。
+    function preferTighter(cur, text) {
+        var a = String(cur).replace(/\s+/g, '');
+        var b = String(text).replace(/\s+/g, '');
+        if (a.toLowerCase() !== b.toLowerCase()) return text;
+        var ca = (String(cur).match(/\s/g) || []).length;
+        var cb = (String(text).match(/\s/g) || []).length;
+        return cb <= ca ? text : cur;
+    }
+
+    function isSubsequence(shortS, longS) {
+        var i = 0;
+        for (var j = 0; j < longS.length && i < shortS.length; j++) {
+            if (longS.charAt(j) === shortS.charAt(i)) i++;
+        }
+        return i === shortS.length;
+    }
+
+    // 上游会对同一句先给初稿、再给修订稿（拼写/断词/个别字调整），
+    // 而且只合成一次语音。若按字面拼接就会显示两遍、听起来只有一遍。
+    // 这里按“同一句修订”处理，绝不把修订版拼成新的一句。
+    function sameSentenceRevision(cur, text) {
+        var nc = normSub(cur);
+        var nt = normSub(text);
+        if (!nc || !nt) return '';
+        if (nc === nt) return preferTighter(cur, text);
+        if (nt.indexOf(nc) === 0) return text;
+        if (nc.indexOf(nt) === 0) return cur;
+        if (nt.slice(-nc.length) === nc) return text;
+        if (nc.slice(-nt.length) === nt) return cur;
+        // 只差几个虚词/量词的修订：较短的是较长的子序列，且差距很小。
+        if (Math.min(nc.length, nt.length) >= 4) {
+            if (isSubsequence(nt, nc) && nc.length - nt.length <= 4) return cur;
+            if (isSubsequence(nc, nt) && nt.length - nc.length <= 4) return text;
+        }
+        return '';
+    }
+
     function mergeText(cur, text) {
         cur = String(cur || '');
         text = String(text || '');
         if (!text) return cur;
         if (!cur) return text;
         if (text === cur) return text;
+        var revised = sameSentenceRevision(cur, text);
+        if (revised !== '') return revised;
         // 官方字幕既有“整句替换”（累计式），也有“增量追加”（差分式），两种都兼容。
         // 累计式：新文本以旧文本开头 → 整体替换。
         if (text.indexOf(cur) === 0) return text;
@@ -433,14 +485,42 @@
         text = String(text || '').trim();
         if (!text) return;
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
+        var last = kind === 'source' ? V.srcLast : V.tgtLast;
+        // 同一句的修订稿（字面不同、归一化后只差断词/个别虚词）已经上屏：
+        // 替换最后一行，不能新增一行造成“文字两遍、语音一遍”。
+        // 完全相同的原文仍允许重复，那是用户真的说了两遍。
+        var revised = (last && last.text && last.text !== text)
+            ? sameSentenceRevision(last.text, text) : '';
+        if (revised !== '') {
+            var body = hist.endsWith('\n') ? hist.slice(0, -1) : hist;
+            var idx = body.lastIndexOf('\n');
+            hist = (idx >= 0 ? body.slice(0, idx + 1) : '') + revised + '\n';
+            var nn = normSub(revised);
+            if (kind === 'source') {
+                V.srcHist = hist;
+                V.srcLast = { text: revised, norm: nn };
+            } else {
+                V.tgtHist = hist;
+                V.tgtLast = { text: revised, norm: nn };
+            }
+            return;
+        }
         // 防止 652/655 与中间态重复写入同一句。
         if (hist.endsWith(text + '\n')) return;
         hist += text + '\n';
-        if (kind === 'source') V.srcHist = hist; else V.tgtHist = hist;
+        var tn = normSub(text);
+        if (kind === 'source') {
+            V.srcHist = hist;
+            V.srcLast = { text: text, norm: tn };
+        } else {
+            V.tgtHist = hist;
+            V.tgtLast = { text: text, norm: tn };
+        }
     }
 
     function flushCurrent(kind) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
+        if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
         if (cur && cur.trim()) pushHistory(kind, cur);
         if (kind === 'source') {
             V.srcText = '';
@@ -472,6 +552,22 @@
             return;
         }
         var cur = kind === 'source' ? V.srcText : V.tgtText;
+        var pendingNew = kind === 'source' ? V.srcPendingNew : V.tgtPendingNew;
+        if (pendingNew) {
+            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+            if (cur && cur.trim()) {
+                var rev = sameSentenceRevision(cur, text);
+                if (rev !== '') {
+                    // 上游晚到的修订版：覆盖当前行，绝不能先换行再显示第二遍。
+                    if (kind === 'source') V.srcText = rev; else V.tgtText = rev;
+                    if (isFinal) markLineFinal(kind, endTime);
+                    renderText(kind);
+                    return;
+                }
+                flushCurrent(kind);
+                cur = ''; // 已收进历史，新句从空行开始，绝不能拼到上一句后面
+            }
+        }
         var full = mergeText(cur, text);
         if (kind === 'source') V.srcText = full; else V.tgtText = full;
         if (isFinal) markLineFinal(kind, endTime);
@@ -480,7 +576,10 @@
 
     function beginLine(kind, startTime) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
-        if (!cur || !cur.trim()) return;
+        if (!cur || !cur.trim()) {
+            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+            return;
+        }
         var end = kind === 'source' ? V.srcEndTime : V.tgtEndTime;
         var finalAt = kind === 'source' ? V.srcFinalAt : V.tgtFinalAt;
         var join = false;
@@ -492,7 +591,12 @@
             // 兼容旧后端/缺失时间戳：使用本地结束到下一开始的真实间隔。
             join = Date.now() - finalAt <= 1600;
         }
-        if (!join) flushCurrent(kind);
+        if (!join) {
+            // 先不换行：等下一段正文到了再判断它是新句还是同一句的修订版。
+            if (kind === 'source') V.srcPendingNew = true; else V.tgtPendingNew = true;
+        } else {
+            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+        }
     }
 
     function playbackRateFor(backlog) {
@@ -744,6 +848,10 @@
         V.tgtEndTime = -1;
         V.srcFinalAt = 0;
         V.tgtFinalAt = 0;
+        V.srcLast = null;
+        V.tgtLast = null;
+        V.srcPendingNew = false;
+        V.tgtPendingNew = false;
         var a = $('dscAstSrcText'), b = $('dscAstTgtText');
         if (a) a.textContent = '';
         if (b) b.textContent = '';
