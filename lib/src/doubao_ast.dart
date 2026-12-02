@@ -346,7 +346,7 @@ class _AstSession {
 
   /// 统一发送队列：音频包 + null 哨兵（=FinishSession）。
   /// 一切上行数据（补发、实时、FinishSession）都走这一个 FIFO，
-  /// 由 _drainTick 按 15ms/包节流发出，严格保序、无突发。
+  /// 由 _drainTick 按 10ms/包节流发出，严格保序、无突发。
   final List<Uint8List?> _outQueue = <Uint8List?>[];
   Timer? _drainTimer;
   Timer? _flushTimer;
@@ -362,7 +362,8 @@ class _AstSession {
   /// 实时发送队列允许更多积压：这里丢一包就等于吞掉半句原话。
   /// 断线重连缓存仍只保留 2 秒，避免重连后翻译已经过时的内容。
   static const int _maxQueueAudioBytes = 16000 * 2 * 4;
-  static const int _packetBytes = 16000 * 2 * 80 ~/ 1000;
+  // 40ms 一包：比 80ms 少一大截整包等待，排队抖动也更小。
+  static const int _packetBytes = 16000 * 2 * 40 ~/ 1000;
 
   _AstSession({
     required this.browser,
@@ -481,12 +482,12 @@ class _AstSession {
     _kickDrain();
   }
 
-  /// 队列节流：按真实经过时间补发，每包 80ms 音频。
+  /// 队列节流：按真实经过时间补发，每包 40ms 音频。
   /// 后台/低电量时 Dart 定时器可能被系统降频到 1 秒一次，旧实现
   /// 每次只发一包会立刻积压并触发丢音频；现在按经过时间一次补齐。
   void _kickDrain() {
     if (closed || _drainTimer != null) return;
-    _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
+    _drainTimer = Timer(const Duration(milliseconds: 10), _drainTick);
   }
 
   void _drainTick() {
@@ -495,7 +496,7 @@ class _AstSession {
     final now = DateTime.now();
     final elapsed = now.difference(_lastDrainAt).inMilliseconds;
     _lastDrainAt = now;
-    var budget = (elapsed / 80).ceil() + 2;
+    var budget = (elapsed / 40).ceil() + 2;
     if (budget > 40) budget = 40;
     var sent = 0;
     while (_outQueue.isNotEmpty && sent < budget) {
@@ -511,7 +512,7 @@ class _AstSession {
     }
     if (_queuedAudioBytes < 0) _queuedAudioBytes = 0;
     if (_outQueue.isNotEmpty) {
-      _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
+      _drainTimer = Timer(const Duration(milliseconds: 10), _drainTick);
     }
   }
 
@@ -664,13 +665,13 @@ class _AstSession {
       pending.clear();
       final pendingBytes = merged.takeBytes();
       // 建连期间可能攒了 1 秒以上音频，绝不能一次性塞给上游：
-      // 官方建议 80ms 一包，突发连发会被网关判非法/丢包。
-      // 按 80ms（16k * 2byte * 0.08 = 2560B）切片入队，由 _drainTick
-      // 以 15ms/包节流补发（约 5 倍速追赶），且旧音频严格排在实时音频之前。
+      // 小包连发会被网关判非法/丢包。
+      // 按 40ms（16k * 2byte * 0.04 = 1280B）切片入队，由 _drainTick
+      // 以 10ms/包节流补发（约 4 倍速追赶），且旧音频严格排在实时音频之前。
       final replay = <Uint8List>[];
-      for (var off = 0; off < pendingBytes.length; off += 2560) {
-        final end = (off + 2560 < pendingBytes.length)
-            ? off + 2560
+      for (var off = 0; off < pendingBytes.length; off += _packetBytes) {
+        final end = (off + _packetBytes < pendingBytes.length)
+            ? off + _packetBytes
             : pendingBytes.length;
         replay.add(Uint8List.sublistView(pendingBytes, off, end));
       }

@@ -16,6 +16,10 @@
 (function () {
     'use strict';
 
+    // 必须在 V 初始化之前赋值：否则 new Float32Array(undefined) 会得到长度 0 的数组，
+    // 第一次 updateVoiceWindow 直接 RangeError（真机上表现为“一说就崩/没反应”）。
+    var VOICE_WIN = 480; // 30ms @16k
+
     var V = {
         open: false,
         ws: null,
@@ -60,6 +64,12 @@
         duckUntil: 0,
         duckOn: false,
         duckCooldown: 0,
+        duckProvisional: false,
+        duckConfirmed: false,
+        voiceWin: new Float32Array(VOICE_WIN),
+        voiceWinLen: 0,
+        voicePeriodicity: 0,
+        voiceZcr: 1,
         wake: null,
         langs: [],
         mode: 's2s',
@@ -235,7 +245,7 @@
         return out;
     }
 
-    var AST_TRUE_PAUSE_SAMPLES = 9600; // 0.6s：超过词间停顿才放行整段静音
+    var AST_TRUE_PAUSE_SAMPLES = 7200; // 0.45s：超过词间停顿才放行整段静音
     var AST_RESUME_GAP_SAMPLES = 1280;  // 短停顿续说：仅保留 80ms 词间间隔
     var AST_ONSET_SAMPLES = 3200;       // 新句弱句首：最多保留 200ms 预滚音频
 
@@ -245,6 +255,10 @@
         V.silenceFrames = [];
         V.silenceSamples = 0;
         V.vadNoiseFloor = 0.0015;
+        V.voiceWin = new Float32Array(VOICE_WIN);
+        V.voiceWinLen = 0;
+        V.voicePeriodicity = 0;
+        V.voiceZcr = 1;
     }
 
     function takeBufferedSilence(keepSamples) {
@@ -270,10 +284,46 @@
         return out;
     }
 
-    // AST 2.0 没开放 VAD 判停参数。短暂停顿若原样送上去，服务端会把
-    // “这是｜什么意思”切成两次独立翻译。这里先本地缓存静音：很快续说时
-    // 把间隔压缩到 80ms；达到 0.6s 才认定为真停顿并完整放行。
-    // 真停顿一旦确认，后续静音改为实时直通，收句延迟不再叠加。
+    // —— 人声判别：周期性与过零率 ——
+    // 叹气、呼吸、空调噪声是宽带噪声：过零率高、没有基音周期。
+    // 真实人声有明显谐波周期，自相关峰高、过零率低。只靠音量必然误判。
+
+    function updateVoiceWindow(buf, frame) {
+        var n = frame.length;
+        if (!buf || buf.length !== VOICE_WIN) buf = new Float32Array(VOICE_WIN);
+        if (n >= VOICE_WIN) {
+            buf.set(frame.subarray(n - VOICE_WIN));
+            return VOICE_WIN;
+        }
+        buf.copyWithin(0, n);
+        buf.set(frame, VOICE_WIN - n);
+        return n;
+    }
+
+    function voiceStats(buf, len) {
+        if (!buf || len < 120) return { periodicity: 0, zcr: 1 };
+        var i, crossings = 0;
+        for (i = 1; i < len; i++) {
+            if ((buf[i - 1] < 0) !== (buf[i] < 0)) crossings++;
+        }
+        var zcr = crossings / len;
+        var energy = 0;
+        for (i = 0; i < len; i++) energy += buf[i] * buf[i];
+        if (energy < 1e-7) return { periodicity: 0, zcr: zcr };
+        var minLag = 48;   // 16k / 333Hz
+        var maxLag = 240;  // 16k / 66Hz
+        if (maxLag > len - 60) maxLag = len - 60;
+        var best = 0;
+        for (var lag = minLag; lag <= maxLag; lag++) {
+            var sum = 0;
+            for (i = 0; i + lag < len; i++) sum += buf[i] * buf[i + lag];
+            var corr = sum / energy;
+            if (corr > best) best = corr;
+        }
+        return { periodicity: best, zcr: zcr };
+    }
+
+    // 第一阶段（短延迟）：先本地缓存静音，很快续说就只留 80ms 间隔。
     function continuousSpeechFrames(frame) {
         if (!frame || !frame.length) return [];
         var rawRms = rmsOf(frame);
@@ -332,6 +382,8 @@
     function unduckPlayback() {
         var g = V.playGain;
         V.duckOn = false;
+        V.duckProvisional = false;
+        V.duckConfirmed = false;
         // 恢复后 1.2 秒内不再压低，避免“压低→回声变小→立刻恢复→再压低”
         // 的来回抽动；真正常说话时人声会持续，不会受这一冷却影响。
         V.duckCooldown = Date.now() + 1200;
@@ -345,6 +397,16 @@
                 g.gain.value = 1;
             }
         } catch (e) {}
+    }
+
+    // 唯一可信的“真的在说话”证据：上游已经识别出原文。
+    // 本地能量、过零率与周期性只用于“试探性压低”，不能作为结论；
+    // 只有收到 SourceSubtitle 才确认，并把压低状态续到这句话结束。
+    function confirmUserSpeech(now) {
+        if (!V.duckOn) duckPlayback(0.12);
+        V.duckProvisional = false;
+        V.duckConfirmed = true;
+        V.bargeUntil = now + 900;
     }
 
     // 播报期绝不再用“静音替换麦克风”：旧实现一旦误判，就会把用户的
@@ -367,27 +429,47 @@
             return frame;
         }
         var stable = V.echoMode === 'stable';
-        var threshold = Math.max(stable ? 0.014 : 0.010,
+        var threshold = Math.max(stable ? 0.016 : 0.012,
             V.echoFloor * (stable ? 1.7 : 1.5),
             V.noiseFloor * (stable ? 3.2 : 3));
-        threshold = Math.min(stable ? 0.045 : 0.04, threshold);
-        if (rms >= threshold) {
+        threshold = Math.min(stable ? 0.05 : 0.045, threshold);
+
+        // 只有“有基音周期、过零率像人声”的能量才计入抢话。
+        // 叹气/呼吸/摩擦声是宽带噪声：过零率高、自相关峰低，直接排除。
+        // 自相关是整条链路里最贵的本地计算：安静时直接跳过，避免手机端掉帧。
+        var speechLike = false;
+        if (rms >= threshold * 0.5) {
+            V.voiceWinLen = updateVoiceWindow(V.voiceWin, frame);
+            var stats = voiceStats(V.voiceWin, V.voiceWinLen);
+            V.voicePeriodicity = stats.periodicity;
+            V.voiceZcr = stats.zcr;
+            speechLike = stats.zcr < 0.28 && stats.periodicity >= 0.32;
+        }
+
+        if (rms >= threshold && speechLike) {
             V.bargeMs += frameMs;
-            V.bargeUntil = now + 700;
+            // 试探期内不延长截止时间，否则一声长叹会被误当成持续说话。
+            if (V.duckConfirmed) V.bargeUntil = Math.max(V.bargeUntil, now + 900);
         } else {
             // 只学习“明显不是人声”的回声，避免把用户声音学成新的底噪。
             V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
             V.bargeMs = Math.max(0, V.bargeMs - frameMs * 1.2);
         }
-        var needMs = stable ? 110 : 90;
+        // 300ms 持续人声才算抢话：一声叹气、一次呼吸都不足以触发。
+        var needMs = stable ? 300 : 240;
         if (!V.duckOn && V.bargeMs >= needMs && now >= V.duckCooldown) {
+            // 只做“试探性压低”。叹气、深呼吸也可能同时满足能量与周期性门槛，
+            // 本地信号永远无法证明“这是人在说话”，必须等上游真正返回原文。
+            // 确认之前绝不提示“检测到你说话”，避免把呼吸声说成说话。
             duckPlayback(0.12);
             V.bargeMs = 0;
-            setStatus(T('检测到你说话，译文已自动降低音量'), 'ok');
+            V.duckProvisional = true;
+            V.duckConfirmed = false;
+            V.bargeUntil = now + 1500;
         }
-        // 只要还能听到人声（含轻声），就续上压低状态，避免译文重新盖住用户。
-        if (V.duckOn && rms > 0.006) {
-            V.bargeUntil = Math.max(V.bargeUntil, now + 500);
+        // 只有上游已确认的说话才允许续期；试探期固定 1.5 秒内自证，逾期立即恢复音量。
+        if (V.duckOn && V.duckConfirmed && rms > 0.006 && speechLike) {
+            V.bargeUntil = Math.max(V.bargeUntil, now + 900);
         }
         if (V.duckOn && now >= V.bargeUntil) unduckPlayback();
         return frame;
@@ -1096,6 +1178,8 @@
                 flushPendingChunks();
                 setStatus(T('同传中 · {0} → {1}', langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
             } else if (m.type === 'subtitle') {
+                // 上游返回原文 = 用户确实在说话，这是唯一不失真的判据。
+                if (m.kind === 'source') confirmUserSpeech(Date.now());
                 var subStart = typeof m.startTime === 'number' && Number.isFinite(m.startTime)
                     ? m.startTime : NaN;
                 var subEnd = typeof m.endTime === 'number' && Number.isFinite(m.endTime)
@@ -1410,6 +1494,7 @@
             playPcm: playPcm,
             playbackRateFor: playbackRateFor,
             localizedLangName: localizedLangName,
+            confirmUserSpeech: confirmUserSpeech,
             langNames: AST_LANG_NAMES,
             uiLangs: AST_UI_LANGS
         }

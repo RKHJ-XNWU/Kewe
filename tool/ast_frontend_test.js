@@ -55,7 +55,8 @@ test('playback never replaces the microphone with silence; it only ducks', () =>
     V.playCtx = { currentTime: 0 };
     const input = frame(0.2);
     assert.strictEqual(T.filterEcho(input, 1000), input);
-    for (let i = 0; i < 14; i++) assert.strictEqual(T.filterEcho(input, 1010 + i * 10), input);
+    // 300ms 持续人声才算抢话：32 帧 × 10ms，避免一声叹气误触发。
+    for (let i = 0; i < 31; i++) assert.strictEqual(T.filterEcho(input, 1010 + i * 10), input);
     assert.strictEqual(V.duckOn, true);
     assert(V.playGain.gain.value < 0.2);
     assert.strictEqual(V.playUntilWall, 4000);
@@ -138,12 +139,12 @@ test('default continuous mode ducks playback but keeps every spoken frame', () =
     V.playGain = { gain: { value: 1 } };
     V.playCtx = { currentTime: 0 };
     let spokenFrames = 0;
-    for (let i = 0; i < 17; i++) {
+    for (let i = 0; i < 32; i++) {
         const input = frame(0.12);
         assert.strictEqual(T.filterEcho(input, 1000 + i * 10), input);
         spokenFrames++;
     }
-    assert.strictEqual(spokenFrames, 17);
+    assert.strictEqual(spokenFrames, 32);
     assert.strictEqual(V.duckOn, true);
     assert.strictEqual(V.playUntilWall, 10000);
     V.playGain = null;
@@ -162,13 +163,81 @@ test('loud speech never stops queued translation audio', () => {
     V.playCtx = { currentTime: 0 };
     let stopped = false;
     V.sources = [{ stop() { stopped = true; } }];
-    for (let i = 0; i < 20; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
+    for (let i = 0; i < 32; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
     assert.strictEqual(stopped, false);
     assert.strictEqual(V.sources.length, 1);
     assert.strictEqual(V.playUntilWall, 10000);
     V.sources = [];
     V.playGain = null;
     V.playCtx = null;
+});
+
+test('breathing noises never trigger ducking or a speech claim', () => {
+    V.echoMode = 'stable';
+    V.playUntilWall = 10000;
+    V.duckOn = false;
+    V.duckCooldown = 0;
+    V.bargeMs = 0;
+    V.echoFloor = 0.02;
+    V.noiseFloor = 0.004;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
+    // 叹气/呼气是宽带气息：每个采样都过零，周期性接近 0。
+    // 音量可以很大，但绝不能被判成“有人在说话”。
+    const breath = new Float32Array(160);
+    for (let i = 0; i < 160; i++) breath[i] = (i % 2 ? -1 : 1) * 0.08;
+    for (let i = 0; i < 120; i++) {
+        assert.strictEqual(T.filterEcho(breath, 1000 + i * 10), breath);
+    }
+    assert.strictEqual(V.duckOn, false);
+    assert(V.voiceZcr > 0.8);
+    V.playGain = null;
+    V.playCtx = null;
+});
+
+test('unconfirmed loud energy restores volume within 1.5s', () => {
+    V.echoMode = 'stable';
+    V.playUntilWall = 10000;
+    V.duckOn = false;
+    V.duckCooldown = 0;
+    V.bargeMs = 0;
+    V.echoFloor = 0.02;
+    V.noiseFloor = 0.004;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
+    for (let i = 0; i < 32; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
+    assert.strictEqual(V.duckOn, true);
+    // 本地只是“试探性压低”；上游没有返回任何原文，就不算说话。
+    assert.strictEqual(V.duckConfirmed, false);
+    for (let t = 1500; t <= 3200; t += 20) T.filterEcho(frame(0), t);
+    assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.playGain.gain.value, 1);
+    V.playGain = null;
+    V.playCtx = null;
+});
+
+test('only upstream source subtitles confirm real speech', () => {
+    V.playUntilWall = 10000;
+    V.duckOn = false;
+    V.duckConfirmed = false;
+    V.duckCooldown = 0;
+    V.playGain = { gain: { value: 1 } };
+    V.playCtx = { currentTime: 0 };
+    T.confirmUserSpeech(5000);
+    assert.strictEqual(V.duckOn, true);
+    assert.strictEqual(V.duckConfirmed, true);
+    T.filterEcho(frame(0), 5500);
+    assert.strictEqual(V.duckOn, true);
+    T.filterEcho(frame(0), 6000);
+    assert.strictEqual(V.duckOn, false);
+    V.playGain = null;
+    V.playCtx = null;
+});
+
+test('no local energy path claims the user is speaking', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
+    assert(!/setStatus\(T\('检测到你说话/.test(src));
+    assert(!/setStatus\(T\('检测到持续人声/.test(src));
 });
 
 test('large playback backlog never cancels queued audio', () => {
@@ -227,14 +296,14 @@ test('short pause is bridged so speech resumes in the same upstream utterance', 
     assert.strictEqual(V.speechActive, true);
 });
 
-test('real 0.6 second pause is released so sentences still finalize quickly', () => {
+test('real 0.45 second pause is released so sentences still finalize quickly', () => {
     T.resetContinuousSpeech();
     T.continuousSpeechFrames(frame(0.03));
-    for (let i = 0; i < 59; i++) {
+    for (let i = 0; i < 44; i++) {
         assert.strictEqual(T.continuousSpeechFrames(frame(0)).length, 0);
     }
     const out = T.continuousSpeechFrames(frame(0));
-    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 9600);
+    assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 7200);
     assert.strictEqual(V.speechActive, false);
     assert.strictEqual(V.pauseOpen, true);
 });
@@ -254,7 +323,8 @@ test('silence after a confirmed pause streams in real time instead of re-bufferi
 
 test('new utterance keeps 200ms onset pre-roll instead of eating weak syllables', () => {
     T.resetContinuousSpeech();
-    for (let i = 0; i < 50; i++) T.continuousSpeechFrames(frame(0.001));
+    // 40 帧 = 400ms，仍小于 0.45s 真停顿门限，静音仍处于预滚缓存中。
+    for (let i = 0; i < 40; i++) T.continuousSpeechFrames(frame(0.001));
     const out = T.continuousSpeechFrames(frame(0.03));
     assert.strictEqual(out.reduce((n, f) => n + f.length, 0), 21 * 160);
 });
