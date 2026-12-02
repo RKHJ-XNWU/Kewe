@@ -2401,15 +2401,23 @@
 .dsc-lightbox {
     position: fixed;
     inset: 0;
-    z-index: 99999;
+    /* ★ 必须高于所有 app 级浮层：
+       #deepseekChatApp=100000、同传面板=100100、全屏媒体=100200。
+       旧值 99999 比聊天面板还低，灯箱其实已经 display:flex，
+       却被面板整块盖住 —— 用户感知就是「点了放大完全没反应」。 */
+    z-index: 100300;
     display: none;
     align-items: center;
     justify-content: center;
     background: rgba(3, 7, 18, .88);
     backdrop-filter: blur(4px);
     padding: 16px;
+    overscroll-behavior: contain;
 }
 .dsc-lightbox.on { display: flex; }
+/* 灯箱打开时锁住底层滚动，避免手机上背景跟着滑 */
+body.dsc-lb-open { overflow: hidden; }
+.dsc-lb-img { cursor: zoom-out; }
 .dsc-lb-inner {
     position: relative;
     max-width: 96vw;

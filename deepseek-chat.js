@@ -3869,12 +3869,19 @@
             box.addEventListener('click', function (ev) {
                 var t = ev.target;
                 if (!t) return;
-                if (t === box || (t.closest && t.closest('[data-lb-close]'))) {
+                // 点背景、点「关闭」、点图片本身都收起：手机上图片铺满屏幕，
+                // 只允许点四角背景关闭会让人觉得「关不掉」。
+                if (t === box || (t.closest && t.closest('[data-lb-close]'))
+                    || (t.classList && t.classList.contains('dsc-lb-img'))) {
                     box.classList.remove('on');
+                    document.body.classList.remove('dsc-lb-open');
                 }
             });
             document.addEventListener('keydown', function (ev) {
-                if (ev.key === 'Escape') box.classList.remove('on');
+                if (ev.key === 'Escape') {
+                    box.classList.remove('on');
+                    document.body.classList.remove('dsc-lb-open');
+                }
             });
         }
         var img = box.querySelector('.dsc-lb-img');
@@ -3891,6 +3898,7 @@
                 : raw;
         }
         box.classList.add('on');
+        document.body.classList.add('dsc-lb-open');
     }
 
     // 调试与自动化测试入口（只读渲染，不改变业务状态）
