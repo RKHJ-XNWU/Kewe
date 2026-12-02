@@ -31,8 +31,11 @@ third_party/volc_ast/
 
 ## 用途
 
-1. **字段号的唯一权威**：`lib/src/doubao_ast.dart` 手写 wire-format，
-   字段号必须与 `ast_service.proto` 完全一致。本目录就是比对基准。
+1. **字段号的唯一权威 + 代码生成源**：`lib/src/gen/ast_proto.dart` 由
+   `tool/gen_ast_proto.dart` **直接解析本目录的 `.proto`** 自动生成，
+   Dart 侧编解码只引用生成出来的常量（`AstF` / `AstEvent` / `AstW`），
+   不再有任何手抄字段号。proto 改了不重新生成，
+   `dart tool/gen_ast_proto.dart --check` 会直接失败。
 2. **回归测试**：`python_protogen/` 可直接构造/解析官方报文，
    用于端到端假上游（校验 Kewe 发出的帧能被官方 pb2 正确解析）。
 3. **可复现**：新环境 checkout 后无需联网下载依赖即可复现协议层测试。

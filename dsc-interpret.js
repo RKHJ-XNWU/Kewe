@@ -28,6 +28,10 @@
         ready: false,
         active: false,
         nextTime: 0,
+        // 译文播报的墙钟终点（Date.now() 口径）。
+        // 不用 AudioContext.currentTime：上下文被系统挂起时 currentTime 会停走，
+        // 一旦用它判定，上行会被永久静音，用户就"突然没人听见"了。
+        playUntilWall: 0,
         sources: [],
         srcText: '',
         tgtText: '',
@@ -233,6 +237,9 @@
             if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
             try { src.start(V.nextTime); } catch (e) { return; }
             V.nextTime += buf.duration;
+            // 记录「喇叭还会响多久」（墙钟），供采集端做回声判定。
+            var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000;
+            if (wall > V.playUntilWall) V.playUntilWall = wall;
             V.sources.push(src);
             while (V.sources.length > 24) {
                 try { V.sources.shift().stop(); } catch (e) {}
@@ -250,6 +257,7 @@
         }
         V.sources = [];
         V.nextTime = 0;
+        V.playUntilWall = 0;
     }
 
     function resumeCtx() {
@@ -710,6 +718,24 @@
         if (!V.active || V.stopping) return;
         V.lastAudioAt = Date.now();
         var input = ev.inputBuffer.getChannelData(0);
+        // ★ 回声自打断抑制（外放场景的头号问题）：
+        //   喇叭正在播译文时，麦克风必然收到译文回声。服务端 VAD 会把它
+        //   当成「用户又说话了」，于是立刻打断当前译文 —— 表现就是
+        //   「翻译刚出一句就被掐断」。getUserMedia 的 echoCancellation
+        //   在安卓 WebView 上对 WebAudio 播放的参考信号覆盖并不完整，
+        //   必须再加一层软件判据：播放期内若采集能量处于「回声量级」，
+        //   就送上等长静音帧维持流，绝不把回声喂给上游；若用户真的
+        //   开口抢话（能量显著高于回声），照常上行，由服务端正常打断。
+        if (V.playUntilWall > 0 && Date.now() < V.playUntilWall + 120) {
+            var sum = 0;
+            for (var k = 0; k < input.length; k++) sum += input[k] * input[k];
+            var rms = input.length ? Math.sqrt(sum / input.length) : 0;
+            // 0.035 ≈ -29 dBFS：外放译文回声典型在 -40 dBFS 以下，
+            // 正常说话在 -25 dBFS 以上，留出足够间隔防误伤。
+            if (rms < 0.035) {
+                input = new Float32Array(input.length);
+            }
+        }
         var f32 = downsample(input, V.inRate, 16000);
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
         while (V.pend.length >= 320) {

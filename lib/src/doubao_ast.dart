@@ -32,6 +32,7 @@ import 'dart:typed_data';
 
 import 'call_languages.dart';
 import 'doubao.dart';
+import 'gen/ast_proto.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
 import 'termux_keepalive.dart';
@@ -77,16 +78,17 @@ void _pMsg(BytesBuilder b, int field, List<int> v) => _pBytes(b, field, v);
 
 Uint8List _reqMeta(String sessionId) {
   final b = BytesBuilder(copy: false);
-  // RequestMeta.session_id = 6（官方文档 request_meta.session_id）
-  _pStr(b, 6, sessionId);
+  // 字段号全部取自 third_party/volc_ast/protos/common/rpcmeta.proto
+  // （由 tool/gen_ast_proto.dart 自动生成到 gen/ast_proto.dart）。
+  _pStr(b, AstF.common_RequestMeta_SessionID, sessionId);
   return b.takeBytes();
 }
 
 Uint8List _user(String uid, String did) {
   final b = BytesBuilder(copy: false);
-  _pStr(b, 1, uid);
-  _pStr(b, 2, did);
-  _pStr(b, 3, Platform.operatingSystem);
+  _pStr(b, AstF.understanding_User_uid, uid);
+  _pStr(b, AstF.understanding_User_did, did);
+  _pStr(b, AstF.understanding_User_platform, Platform.operatingSystem);
   return b.takeBytes();
 }
 
@@ -99,12 +101,14 @@ Uint8List _audio({
   Uint8List? data,
 }) {
   final b = BytesBuilder(copy: false);
-  _pStr(b, 4, format);
-  _pStr(b, 5, codec);
-  _pInt(b, 7, rate);
-  if (bits > 0) _pInt(b, 8, bits);
-  if (channel > 0) _pInt(b, 9, channel);
-  if (data != null && data.isNotEmpty) _pBytes(b, 14, data);
+  _pStr(b, AstF.understanding_Audio_format, format);
+  _pStr(b, AstF.understanding_Audio_codec, codec);
+  _pInt(b, AstF.understanding_Audio_rate, rate);
+  if (bits > 0) _pInt(b, AstF.understanding_Audio_bits, bits);
+  if (channel > 0) _pInt(b, AstF.understanding_Audio_channel, channel);
+  if (data != null && data.isNotEmpty) {
+    _pBytes(b, AstF.understanding_Audio_binary_data, data);
+  }
   return b.takeBytes();
 }
 
@@ -115,23 +119,28 @@ Uint8List _reqParams({
   String speaker = '',
   int speechRate = 0,
   bool detect = false,
+  bool customSpeaker = false,
   List<String> hotWords = const <String>[],
 }) {
   final b = BytesBuilder(copy: false);
-  _pStr(b, 1, mode);
-  _pStr(b, 2, source);
-  _pStr(b, 3, target);
-  if (speaker.isNotEmpty) _pStr(b, 4, speaker);
-  if (speechRate != 0) _pInt(b, 5, speechRate);
-  if (detect) _pBool(b, 6, true);
+  _pStr(b, AstF.ast_ReqParams_mode, mode);
+  _pStr(b, AstF.ast_ReqParams_source_language, source);
+  _pStr(b, AstF.ast_ReqParams_target_language, target);
+  if (speaker.isNotEmpty) _pStr(b, AstF.ast_ReqParams_speaker_id, speaker);
+  if (speechRate != 0) _pInt(b, AstF.ast_ReqParams_speech_rate, speechRate);
+  if (detect) _pBool(b, AstF.ast_ReqParams_enable_source_language_detect, true);
+  // 目标语种不是 zh/en 时，官方不允许指定公版音色播报，
+  // 只能复刻说话人本音：用 is_custom_speaker 明确告诉服务端走复刻。
+  if (customSpeaker) {
+    _pBool(b, AstF.ast_ReqParams_is_custom_speaker, true);
+  }
   if (hotWords.isNotEmpty) {
     final c = BytesBuilder(copy: false);
     for (final w in hotWords) {
       if (w.trim().isEmpty) continue;
-      _pStr(c, 9, w.trim());
+      _pStr(c, AstF.understanding_Corpus_hot_words_list, w.trim());
     }
-    // ReqParams.corpus = 100（官方 proto）
-    _pMsg(b, 100, c.takeBytes());
+    _pMsg(b, AstF.ast_ReqParams_corpus, c.takeBytes());
   }
   return b.takeBytes();
 }
@@ -145,15 +154,17 @@ Uint8List _translateRequest({
   Uint8List? audioData,
   String speaker = '',
   int speechRate = 0,
+  bool customSpeaker = false,
+  bool denoise = true,
   List<String> hotWords = const <String>[],
 }) {
   final b = BytesBuilder(copy: false);
-  _pMsg(b, 1, _reqMeta(sessionId));
-  _pInt(b, 2, event);
-  _pMsg(b, 3, _user('kewe_web', 'kewe_termux'));
+  _pMsg(b, AstF.ast_TranslateRequest_request_meta, _reqMeta(sessionId));
+  _pInt(b, AstF.ast_TranslateRequest_event, event);
+  _pMsg(b, AstF.ast_TranslateRequest_user, _user('kewe_web', 'kewe_termux'));
   _pMsg(
       b,
-      4,
+      AstF.ast_TranslateRequest_source_audio,
       _audio(
         format: 'wav',
         codec: 'raw',
@@ -163,20 +174,31 @@ Uint8List _translateRequest({
         data: audioData,
       ));
   if (mode == 's2s') {
-    _pMsg(b, 5,
-        _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 32, channel: 1));
+    _pMsg(
+        b,
+        AstF.ast_TranslateRequest_target_audio,
+        _audio(
+            format: 'pcm',
+            codec: 'raw',
+            rate: 24000,
+            bits: 32,
+            channel: 1));
   }
   _pMsg(
       b,
-      6,
+      AstF.ast_TranslateRequest_request,
       _reqParams(
         mode: mode,
         source: source,
         target: target,
         speaker: speaker,
         speechRate: speechRate,
+        customSpeaker: customSpeaker,
         hotWords: hotWords,
       ));
+  // 生产环境外放场景必有回声：不开 denoise 时，服务端 VAD 会把播出来的
+  // 译文当成"用户又说话了"，直接打断当前译文（表现为"翻译一句就被掐断"）。
+  if (denoise) _pBool(b, AstF.ast_TranslateRequest_denoise, true);
   return b.takeBytes();
 }
 
@@ -316,6 +338,7 @@ class _AstSession {
   final String source;
   final String target;
   final String speaker;
+  final bool customSpeaker;
   final int rate;
   final List<String> hotWords;
   final String key;
@@ -342,6 +365,7 @@ class _AstSession {
     required this.source,
     required this.target,
     required this.speaker,
+    required this.customSpeaker,
     required this.rate,
     required this.hotWords,
     required this.key,
@@ -392,7 +416,7 @@ class _AstSession {
     if (!_sentFirstAudio && _outQueue.isEmpty) {
       _sentFirstAudio = true;
       _lastAudioFlush = DateTime.now();
-      _sendEvent(200, pcm);
+      _sendEvent(AstEvent.TaskRequest, pcm);
       return;
     }
     _audioBatch.add(pcm);
@@ -440,10 +464,10 @@ class _AstSession {
     final pkt = _outQueue.removeAt(0);
     if (pkt == null) {
       // FinishSession 哨兵：必须排在全部音频之后才能发。
-      _sendEvent(102, null);
+      _sendEvent(AstEvent.FinishSession, null);
       return;
     }
-    _sendEvent(200, pkt);
+    _sendEvent(AstEvent.TaskRequest, pkt);
     if (_outQueue.isNotEmpty) {
       _drainTimer = Timer(const Duration(milliseconds: 15), _drainTick);
     }
@@ -456,7 +480,7 @@ class _AstSession {
     _finished = true;
     _flushAudio();
     if (_outQueue.isEmpty && _drainTimer == null) {
-      _sendEvent(102, null);
+      _sendEvent(AstEvent.FinishSession, null);
       return;
     }
     _outQueue.add(null);
@@ -476,6 +500,7 @@ class _AstSession {
         audioData: audio,
         speaker: speaker,
         speechRate: rate,
+        customSpeaker: customSpeaker,
         hotWords: hotWords,
       );
       ws.add(msg);
@@ -501,7 +526,11 @@ class _AstSession {
     }
 
     final ws = up!;
-    ws.pingInterval = const Duration(seconds: 20);
+    // 官方 demo 用 ping_interval=None 建连：火山网关不响应客户端主动 Ping，
+    // 一旦我们按 20s 发 Ping 而对方不回 Pong，dart:io 会在下一个周期
+    // 直接判定连接失效并关闭 —— 表现就是「同传说着说着自己断开」。
+    // 保活交给业务音频本身（持续上行就不会空闲超时）。
+    ws.pingInterval = null;
     ws.listen(
       (Object? data) async {
         if (closed) return;
@@ -530,7 +559,7 @@ class _AstSession {
     );
 
     // 官方要求：建连后先发 StartSession，等 SessionStarted 后才能发音频。
-    _sendEvent(100, null);
+    _sendEvent(AstEvent.StartSession, null);
   }
 
   void _onResponse(Uint8List raw) {
@@ -541,27 +570,29 @@ class _AstSession {
       unawaited(fail('解析同传响应失败：$e'));
       return;
     }
-    final event = _i1(m, 2);
-    final meta = _b1(m, 1);
+    final event = _i1(m, AstF.ast_TranslateResponse_event);
+    final meta = _b1(m, AstF.ast_TranslateResponse_response_meta);
     var status = 0;
     var message = '';
     var billingMs = 0;
     if (meta != null) {
       final mm = _decode(meta);
-      status = _i1(mm, 3);
-      message = _s1(mm, 4);
-      // Billing 是嵌套 message（不是字符串）：{ items=1, duration_msec=2, word_count=3 }
-      final billingRaw = _b1(mm, 5);
+      status = _i1(mm, AstF.common_ResponseMeta_StatusCode);
+      message = _s1(mm, AstF.common_ResponseMeta_Message);
+      // Billing 是嵌套 message（不是字符串）：
+      // { items=1, duration_msec=2, word_count=3 }
+      final billingRaw = _b1(mm, AstF.common_ResponseMeta_Billing);
       if (billingRaw != null) {
-        billingMs = _i1(_decode(billingRaw), 2);
+        billingMs = _i1(
+            _decode(billingRaw), AstF.common_Billing_DurationMsec);
       }
     }
-    final text = _s1(m, 4);
-    final data = _b1(m, 3);
-    final detected = _s1(m, 10);
+    final text = _s1(m, AstF.ast_TranslateResponse_text);
+    final data = _b1(m, AstF.ast_TranslateResponse_data);
+    final detected = _s1(m, AstF.ast_TranslateResponse_detected_language);
     final statusOk = status == 0 || status == dbAstStatusOk;
 
-    if (event == 150) {
+    if (event == AstEvent.SessionStarted) {
       if (!statusOk) {
         unawaited(
             fail('同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}'));
@@ -600,25 +631,36 @@ class _AstSession {
       }
       return;
     }
-    if (event == 153) {
+    if (event == AstEvent.SessionFailed) {
       final detail = (!statusOk && message.isNotEmpty && message != 'OK')
           ? message
           : '服务端未返回可读原因';
       unawaited(fail('同声传译会话失败（$status）：$detail'));
       return;
     }
-    if (event == 152) {
+    // ★ SessionCanceled=151：官方 demo 把它和 SessionFailed 同级处理。
+    //   以前漏了这个分支，会话被上游取消后本地仍以为在跑，
+    //   继续往上送音频却再也收不到译文 —— 用户看到的就是「翻译被掐断、
+    //   界面还显示同传中」。必须显式失败，让前端走重连。
+    if (event == AstEvent.SessionCanceled) {
+      final detail = message.isNotEmpty && message != 'OK' ? message : '会话被服务端取消';
+      unawaited(fail('同声传译会话取消（$status）：$detail'));
+      return;
+    }
+    if (event == AstEvent.SessionFinished) {
       send(<String, dynamic>{'type': 'finished'});
       unawaited(close());
       return;
     }
-    if (event == 650 ||
-        event == 651 ||
-        event == 652 ||
-        event == 653 ||
-        event == 654 ||
-        event == 655) {
-      final kind = (event == 650 || event == 651 || event == 652)
+    if (event == AstEvent.SourceSubtitleStart ||
+        event == AstEvent.SourceSubtitleResponse ||
+        event == AstEvent.SourceSubtitleEnd ||
+        event == AstEvent.TranslationSubtitleStart ||
+        event == AstEvent.TranslationSubtitleResponse ||
+        event == AstEvent.TranslationSubtitleEnd) {
+      final kind = (event == AstEvent.SourceSubtitleStart ||
+              event == AstEvent.SourceSubtitleResponse ||
+              event == AstEvent.SourceSubtitleEnd)
           ? 'source'
           : 'translation';
       send(<String, dynamic>{
@@ -632,7 +674,7 @@ class _AstSession {
       });
       return;
     }
-    if (event == 352 && data != null && data.isNotEmpty) {
+    if (event == AstEvent.TTSResponse && data != null && data.isNotEmpty) {
       send(<String, dynamic>{
         'type': 'audio',
         'audio': base64Encode(data),
@@ -641,7 +683,7 @@ class _AstSession {
       });
       return;
     }
-    if (event == 154) {
+    if (event == AstEvent.UsageResponse) {
       send(<String, dynamic>{
         'type': 'usage',
         'event': event,
@@ -652,7 +694,7 @@ class _AstSession {
     }
     // AudioMuted=250：VAD 静音事件（首次静音 2s 后、之后约每秒一次），
     // 是正常的节律信号而不是错误，必须静默吞掉，绝不能弹给用户。
-    if (event == 250) return;
+    if (event == AstEvent.AudioMuted) return;
     // 官方成功码是 20000000，message 固定为 OK；绝不能把 OK 当错误弹给用户。
     if (!statusOk && message.isNotEmpty && message != 'OK') {
       send(<String, dynamic>{
@@ -762,12 +804,24 @@ Future<void> handleDbAst(HttpRequest req) async {
   final browser = browser0;
   unawaited(retainTermuxCallKeepAlive());
 
+  // ★ 官方 S2S 音色约束（同声传译2.0 文档）：
+  //   只有目标语种为 zh/en（含 zhen 中英互译）时才允许用公版音色播报，
+  //   可选音色仅 zh_female_vv_uranus_bigtts / zh_male_jingqiangkanye_emo_mars_bigtts。
+  //   目标语种是 ja/ko/fr/de/es/pt/id 等时，服务端只支持「复刻说话人本音」，
+  //   此时再传 speaker_id 会被直接拒绝并中断会话（现象就是「翻译一句就被打断」）。
+  //   因此这里按目标语种决定：能公版播报才带音色，否则显式走 is_custom_speaker。
+  final bool publicVoiceOk =
+      target == 'zh' || target == 'en' || target == 'zhen';
+  final String effectiveSpeaker = publicVoiceOk ? speaker : '';
+  final bool customSpeaker = mode == 's2s' && !publicVoiceOk;
+
   final s = _AstSession(
     browser: browser,
     mode: mode,
     source: source,
     target: target,
-    speaker: speaker,
+    speaker: effectiveSpeaker,
+    customSpeaker: customSpeaker,
     rate: rate,
     hotWords: hotWords,
     key: key,

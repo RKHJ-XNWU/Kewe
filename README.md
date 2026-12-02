@@ -62,7 +62,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 以下限制来自上游服务、设备音频管线与 Android 后台策略，不是配置项能完全消除的；遇到问题时可先按对应说明降级使用。
 
 - **同声传译**：协议层已与官方 proto 逐字段对齐并全链路自动化回归，实时逐句传译、多语言、断线重连、尾音保留均已覆盖。极端情况（Android 厂商激进省电直接杀死浏览器音频线程、上游服务本身长时间故障）下仍可能断流，但音频回调停滞看门狗会在 3 秒内自动重建采集链，回前台自动恢复，无需手动重启。
-- **音视频通话 / 实时语音可能导致多语言通话不可用**：开启摄像头视频或实时语音后，部分设备/通道无法稳定同时处理多语言切换，可能表现为目标语言不生效、回落中文/英语或直接不可用。遇到时建议关闭视频、改用纯文本或同声传译，或退出重进后再选语言。
+- **音视频通话的多语言边界**：端到端实时语音的公版精品音色（Vivi / 小何 / 云舟 / 小天）官方只保证中文与英语。目标语言是 `ja`/`ko`/`fr` 等其它语种时，后端会自动**不指定 voice**，让服务端复刻说话人本音——这样模型能正常切换语种，也不会再被「当前音色不支持回复该语言」拒绝。若某种语言仍失败，优先用同声传译（S2S 目标语种覆盖 8 种）。
 - **豆包共享屏幕可能极其不稳定、容易中断**：手机端共享依赖 ADB + ffmpeg 连续抓屏，受 Android 安全窗口、厂商省电策略、ADB 连接抖动与 ffmpeg 编码负载影响，可能随时中断、黑屏或掉帧。它不适合作为长时间、强实时的唯一共享方式；重要场景请准备截图/录屏或改用 PC 端 `getDisplayMedia`。
 
 ## 实时视频通话：手电筒与屏幕共享
@@ -96,7 +96,11 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 同声传译 AST 2.0
 
-- **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，手写最小 Protobuf wire-format（不引入第三方 Pub 依赖），完整覆盖 `TranslateRequest/TranslateResponse` 用到的字段。
+- **后端**：`lib/src/doubao_ast.dart` 直连官方 WebSocket，最小 Protobuf wire-format 编解码（不引入第三方 Pub 依赖），字段号**全部来自官方 proto 自动生成的常量**（见下条），不再手抄。
+- **协议真源**：`third_party/volc_ast/protos/` 是随仓库版本控制的官方 `.proto`；`tool/gen_ast_proto.dart` 直接解析它生成 `lib/src/gen/ast_proto.dart`（`AstF` 字段号 / `AstEvent` 事件码 / `AstW` wire type）。改 proto 后跑 `dart tool/gen_ast_proto.dart`，CI 用 `--check` 校验同步；生成物已入仓，运行期不需要 protoc、Python 或联网。
+- **回调与取消**：`151 SessionCanceled` 与 `153 SessionFailed` 同级处理（官方 Demo 语义），被上游取消会显式失败并触发前端重连，不再出现「界面显示同传中、实际已断流」。
+- **回声自打断抑制**：建会话即开 `TranslateRequest.denoise`，前端在译文播报窗口内按能量判据（RMS < 0.035）把上行替换为等长静音帧——外放时喇叭回声不会再被 VAD 当成用户抢话，杜绝「翻译一句就被掐断」。
+- **音色与语种**：只有目标语种为 `zh`/`en`/`zhen` 才允许公版音色播报；`ja`/`ko`/`fr`/`de`/`es`/`pt`/`id` 等目标语种自动不传 `speaker_id` 并置 `is_custom_speaker=true`，走官方「复刻说话人本音」路径。
 - **鉴权**：默认 `X-Api-Key` + `X-Api-Resource-Id: volc.service_type.10053` + `X-Api-Connect-Id`；Key 优先使用“同声传译 API Key”，留空时回退豆包音声/全双工 Key。Key 填 `APPID|AccessToken`（竖线分隔）时自动改用官方 Demo 鉴权头 `X-Api-App-Key` + `X-Api-Access-Key`，两种控制台凭据形态均兼容。
 - **协议**：建连后 `StartSession(100)` → 等 `SessionStarted(150)` → `TaskRequest(200)` 送 16k PCM16 → `FinishSession(102)`；解析源字幕 `650/651/652`、译文字幕 `653/654/655`、TTS `352`、用量 `154`、结束 `152`、失败 `153`、静音 `250`（静默吞掉）。
 - **音频**：上行 16kHz/16bit/单声道；首包立即发送，后续 80ms 合包，建连期间积压音频经统一位序 FIFO 按 15ms/包节流补发（不突发、不乱序），FinishSession 严格排在全部音频之后；前端采集缓冲 1024。S2S 下行 24kHz PCM（官方默认 32float），浏览器用 WebAudio 按 Float32 排队播放，队列超过 0.35s 自动回拉。

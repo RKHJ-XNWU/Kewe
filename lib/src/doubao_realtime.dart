@@ -276,9 +276,13 @@ String dbPrepareUpstream(
   if (_str(outFmt['type']).isEmpty) outFmt['type'] = 'pcm_s16le';
   outFmt['rate'] = 24000;
   output['format'] = outFmt;
-  if (skipVoice) {
-    // ★ 前端由 Edge TTS 负责出声时，不向服务端索要豆包音色：
-    //   账号没有该音色权限时，硬塞音色 id 会让 session.create 直接被拒。
+  if (skipVoice || !dbDuplexVoiceLangOk(lang)) {
+    // ★ 两种情况都不向服务端索要豆包音色：
+    //   1) skipVoice：前端由 Edge TTS 负责出声，账号没有该音色权限时
+    //      硬塞音色 id 会让 session.create 直接被拒。
+    //   2) 目标语言不是中文/英语：公版精品音色只保证中英，指定音色会被
+    //      服务端以「当前音色不支持回复该语言」拒绝。不指定 voice 时
+    //      服务端按「复刻说话人本音」处理，模型可以正常说日语/韩语/法语等。
     output.remove('voice');
   } else {
     // 端到端通话音色：只认 duplexVoice / voice，绝不回退到普通 TTS 音色（cfg.voice）。
@@ -376,13 +380,19 @@ String dbPrepareVideoUpstream(
   outFmt['type'] = 'pcm_s16le';
   outFmt['rate'] = 24000;
   output['format'] = outFmt;
-  var v = _str(output['voice']);
-  if (v.isEmpty) v = _str(voice);
-  if (v.isEmpty) v = _str(cfg.duplexVoice);
-  if (v.isEmpty) v = dbRealtimeDefaultVoice;
-  v = dbNormalizeDuplexVoice(v);
-  if (!dbRealtimeVoices.contains(v)) v = dbRealtimeDefaultVoice;
-  output['voice'] = v;
+  if (!dbDuplexVoiceLangOk(lang)) {
+    // 视频通话同理：非中英目标语言不能指定公版中文音色，
+    // 否则 session.create 会被「当前音色不支持回复该语言」拒绝。
+    output.remove('voice');
+  } else {
+    var v = _str(output['voice']);
+    if (v.isEmpty) v = _str(voice);
+    if (v.isEmpty) v = _str(cfg.duplexVoice);
+    if (v.isEmpty) v = dbRealtimeDefaultVoice;
+    v = dbNormalizeDuplexVoice(v);
+    if (!dbRealtimeVoices.contains(v)) v = dbRealtimeDefaultVoice;
+    output['voice'] = v;
+  }
   if (cfg.duplexSpeechRate != 0) {
     output['speed'] = cfg.duplexSpeechRate;
   }

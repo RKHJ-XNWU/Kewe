@@ -476,6 +476,22 @@ Future<({List<int> bytes, String format})> dbPrepareAudioForArk(
 String get dbConfigFile => '$dsChatDir/doubao_config.sts';
 String get dbVideoTasksFile => '$dsChatDir/doubao_video_tasks.sts';
 
+/// 端到端实时语音的公版精品音色（Vivi / 小何 / 云舟 / 小天）只保证中文与英语。
+///
+/// 目标语言是其它语种时必须**完全不指定 voice**，让服务端复刻说话人本音或
+/// 由模型自选音色；一旦硬塞中文精品音色，`session.create` 会被服务端以
+/// 「当前音色不支持回复该语言」直接拒绝，用户看到的就是通话建立失败。
+///
+/// 入参用原始语言码（zh-CN / ja / en-US / auto 等），不做 6 语言归一化——
+/// 归一化会把 ja/ko/fr 全部折叠成 zh，正好抹掉这里要判断的信息。
+bool dbDuplexVoiceLangOk(String lang) {
+  final t = lang.trim().toLowerCase().replaceAll('_', '-');
+  if (t.isEmpty || t == 'auto') return true;
+  if (t == 'zhen') return true;
+  final head = t.split('-').first;
+  return head == 'zh' || head == 'en' || head == 'cmn' || head == 'yue';
+}
+
 /// 把 S2S-O 旧版音色（jupiter，官方仅中文）归一化到 S2S 全双工多语种音色（uranus）。
 /// 旧版音色在非中文对话时会被服务端拒绝（"当前音色不支持回复该语言"）。
 String dbNormalizeDuplexVoice(String v) {
