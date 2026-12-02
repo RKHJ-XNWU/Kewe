@@ -62,6 +62,23 @@
         } catch (e) { return s; }
     }
 
+    // 后端错误消息是中文（含动态尾部，如「官方不支持源语种：xx」）。
+    // 先精确匹配整句；失败则拆出「xx：」前缀单独翻译，尾部（语言码/状态码）原样保留。
+    function astErrText(msg) {
+        var m = String(msg || '').trim();
+        if (!m) return '';
+        var whole = T(m);
+        if (whole !== m) return whole;
+        var i = m.search(/[：:]/);
+        if (i > 0 && i < m.length - 1) {
+            var head = m.slice(0, i + 1);
+            var rest = m.slice(i + 1);
+            var th = T(head);
+            if (th !== head) return th + rest;
+        }
+        return m;
+    }
+
     function langLabel(code) {
         code = String(code || '');
         for (var i = 0; i < (V.langs || []).length; i++) {
@@ -278,6 +295,8 @@
             opts.forEach(function (x) {
                 var o = document.createElement('option');
                 o.value = x.code;
+                // 语种名的本地化交给 i18n 的 DOM 翻译层（translateTree 的部分匹配），
+                // 这里不要重复翻译，避免双重处理。
                 o.textContent = x.label + ' (' + x.code + ')';
                 sel.appendChild(o);
             });
@@ -524,7 +543,15 @@
                 playPcm(m.audio, m.rate || 24000, m.bits || 32);
             } else if (m.type === 'error') {
                 var emsg = String(m.message || '').trim();
-                if (emsg && emsg !== 'OK') setStatus(T('同传错误：{0}', emsg), 'err');
+                if (m.fatal) {
+                    // 致命错误（Key 未配置 / 语种不支持 / 鉴权失败）：
+                    // 绝不能自动重连，否则会无限重连刷日志且用户永远看不到原因。
+                    // cleanup() 会把 V.active 置 false 并解绑 onclose，天然阻断重连。
+                    cleanup();
+                    setStatus(T('同传错误：{0}', emsg ? astErrText(emsg) : T('未知错误')), 'err');
+                    return;
+                }
+                if (emsg && emsg !== 'OK') setStatus(T('同传错误：{0}', astErrText(emsg)), 'err');
                 // 上游会话失败时连接通常马上关闭；这里不主动停麦克风，
                 // 由 onclose 统一自动重连，保证用户还在说话时不中断。
             } else if (m.type === 'finished') {

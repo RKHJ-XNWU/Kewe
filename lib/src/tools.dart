@@ -1249,7 +1249,10 @@ List<Map<String, dynamic>> buildDsTools() {
         }, [
           'query'
         ])),
-    fnTool('fetch', 'DeepSeek 官方网页抓取（返回 Markdown 正文）。',
+    fnTool('fetch',
+        '网页抓取（返回 Markdown 正文）。使用 DeepSeek 官方抓取通道，'
+        '豆包维度同样可以调用；需要先配置 DeepSeek API Key。'
+        '适合需要页面全文/细节的场景；只要检索摘要时用 web_search 更省额度。',
         objSchema({'url': str('页面 URL')}, ['url'])),
     fnTool(
         'cosplay_show',
@@ -2620,14 +2623,36 @@ Future<String> execToolFetch(Map<String, dynamic> args) async {
   final url = mStr(args, 'url').trim();
   if (url.isEmpty) return 'url 不能为空';
 
-  // ★ 豆包维度：不允许走 DeepSeek 抓取。
-  //   模型过去会拿 fetch 去抓图片网站，既失败又绕过原生图搜。
-  //   这里直接改道：图片 URL → 豆包原生图搜图；网页 → 豆包原生文搜文（带正文）。
+  // ★ fetch = 真正的网页抓取能力，全维度统一使用 DeepSeek 官方抓取。
+  //   豆包维度**也可以**调用（用户明确要求：可以调用，不是必须调用）。
+  //   DeepSeek 的 fetch 返回干净的 Markdown 正文，是目前唯一能真正“抓页面”的通道，
+  //   豆包原生搜索只能给检索摘要，不能替代抓取。
+  final dsKey = getDsConfig().apiKey.trim();
+  if (dsKey.isNotEmpty) {
+    try {
+      final r = await deepseekOfficialFetch(dsKey, url);
+      var content = r.content;
+      if (content.length > 60000) {
+        content = '${content.substring(0, 60000)}\n...[截断]';
+      }
+      return '✅ 已获取 $url\n标题: ${r.title}\n\n$content';
+    } catch (e) {
+      // 抓取失败时给出可执行的替代路径，不静默改道、不假装成功。
+      if (DsToolGate.activeDim == 'db') {
+        return '抓取失败：$e\n'
+            '替代方案：1) 用 web_search(need_content=true) 拿检索摘要；'
+            '2) 检查 设置 → DeepSeek API Key 是否有效（fetch 走 DeepSeek 官方抓取）。';
+      }
+      return '获取失败: $e';
+    }
+  }
+
+  // 没有 DeepSeek Key 时，豆包维度退化为豆包原生搜索，保证不至于完全不可用。
   if (DsToolGate.activeDim == 'db') {
     final dbKey = getDbConfig().doubaoSearchApiKey.trim();
     if (dbKey.isEmpty) {
-      return '【豆包维度】fetch 不可用：豆包搜索 API Key 未配置。'
-          '请到 设置 → 豆包設定 → 豆包搜索 API Key 填写。';
+      return '未配置 DeepSeek API Key —— fetch（网页抓取）依赖它。'
+          '豆包搜索 API Key 也未配置。请到 设置 填写其中之一后重试。';
     }
     if (_looksLikeImageUrl(url)) {
       final r = await dbGlobalSearch(
@@ -2638,7 +2663,8 @@ Future<String> execToolFetch(Map<String, dynamic> args) async {
         docCount: 10,
         maxSnippetLength: 1000,
       );
-      return '【豆包原生图搜图替代 fetch】\n${dbSearchToolText(r)}';
+      return '【未配置 DeepSeek API Key，已改用豆包原生图搜图】\n'
+          '${dbSearchToolText(r)}';
     }
     final host = Uri.tryParse(url)?.host ?? url;
     final r = await dbGlobalSearch(
@@ -2648,23 +2674,12 @@ Future<String> execToolFetch(Map<String, dynamic> args) async {
       docCount: 5,
       maxSnippetLength: 3000,
     );
-    return '【豆包维度不使用网页抓取】已改用豆包原生搜索获取该页相关信息。\n'
-        '如需图片请用 web_search(search_type=image/visual)。\n\n'
+    return '【未配置 DeepSeek API Key，已改用豆包原生搜索（仅摘要，非全文抓取）】\n'
+        '如需完整正文，请到 设置 → DeepSeek API Key 配置后重试 fetch。\n\n'
         '${dbSearchToolText(r)}';
   }
 
-  final cfg = getDsConfig();
-  if (cfg.apiKey.isEmpty) return '未配置 DeepSeek API Key';
-  try {
-    final r = await deepseekOfficialFetch(cfg.apiKey, url);
-    var content = r.content;
-    if (content.length > 60000) {
-      content = '${content.substring(0, 60000)}\n...[截断]';
-    }
-    return '✅ 已获取 $url\n标题: ${r.title}\n\n$content';
-  } catch (e) {
-    return '获取失败: $e';
-  }
+  return '未配置 DeepSeek API Key';
 }
 
 Future<String> execToolAdbStatus() async {

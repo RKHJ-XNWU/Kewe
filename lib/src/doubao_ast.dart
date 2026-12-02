@@ -413,7 +413,16 @@ class _AstSession {
     final bytes = _audioBatch.takeBytes();
     if (bytes.isEmpty) return;
     _lastAudioFlush = DateTime.now();
-    _outQueue.add(bytes);
+    // 极端突发保护：若合批超过 12800B（400ms 音频），强制切成 2560B/包。
+    // 官方网关对单包体积有上限，一次性塞大包会被判非法/丢包。
+    if (bytes.length <= 12800) {
+      _outQueue.add(bytes);
+    } else {
+      for (var off = 0; off < bytes.length; off += 2560) {
+        final end = (off + 2560 < bytes.length) ? off + 2560 : bytes.length;
+        _outQueue.add(Uint8List.sublistView(bytes, off, end));
+      }
+    }
     _kickDrain();
   }
 
@@ -662,6 +671,27 @@ Future<void> handleDbAst(HttpRequest req) async {
     await errJson(req.response, 400, '该接口需要 WebSocket 连接');
     return;
   }
+  // ★ 先升级 WebSocket，再做参数校验。
+  //   原因：浏览器的 WebSocket 无法读取 HTTP 400 的响应体，只会在 onerror
+  //   里拿到一个"无原因"的错误，用户看到的是"连接失败"而不是"语种不支持"。
+  //   必须把拒绝原因通过 WS 消息送出，前端才能显示可读提示并停止重连。
+  WebSocket browser0;
+  try {
+    browser0 = await WebSocketTransformer.upgrade(req);
+  } catch (e) {
+    logp('🗣️ 同传浏览器 WebSocket 升级失败: $e');
+    return;
+  }
+  Future<void> reject(String msg) async {
+    try {
+      browser0.add(jsonEncode(
+          <String, dynamic>{'type': 'error', 'message': msg, 'fatal': true}));
+      // 留出落盘时间，避免 close 抢在消息前面
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await browser0.close(4001, 'rejected');
+    } catch (_) {}
+  }
+
   final cfg = getDbConfig();
   final key = cfg.astApiKey.trim().isNotEmpty
       ? cfg.astApiKey.trim()
@@ -669,8 +699,7 @@ Future<void> handleDbAst(HttpRequest req) async {
           ? cfg.duplexApiKey.trim()
           : cfg.audioGenApiKey.trim());
   if (key.isEmpty) {
-    await errJson(
-        req.response, 400, '同声传译 API Key 未配置（设置 → 豆包設定 → 同声传译 API Key）');
+    await reject('同声传译 API Key 未配置（设置 → 豆包設定 → 同声传译 API Key）');
     return;
   }
   final q = req.uri.queryParameters;
@@ -686,39 +715,39 @@ Future<void> handleDbAst(HttpRequest req) async {
       .where((e) => e.isNotEmpty)
       .toList();
   if (source.isEmpty || target.isEmpty) {
-    await errJson(req.response, 400, 'source/target 不能为空');
+    await reject('source/target 不能为空');
     return;
   }
   final srcLang = dbAstLanguages.where((l) => l.code == source).toList();
   final tgtLang = dbAstLanguages.where((l) => l.code == target).toList();
   if (srcLang.isEmpty) {
-    await errJson(req.response, 400, '官方不支持源语种：$source');
+    await reject('官方不支持源语种：$source');
     return;
   }
   if (tgtLang.isEmpty) {
-    await errJson(req.response, 400, '官方不支持目标语种：$target');
+    await reject('官方不支持目标语种：$target');
     return;
   }
   if (target == 'yue-CN' || target == 'sh-CN') {
-    await errJson(req.response, 400, '粤语/上海话只能作为源语种');
+    await reject('粤语/上海话只能作为源语种');
     return;
   }
   if (mode == 's2s' && !srcLang.first.s2s) {
-    await errJson(req.response, 400, 'S2S 模式不支持源语种：$source');
+    await reject('S2S 模式不支持源语种：$source');
     return;
   }
   if (mode == 's2s' && !tgtLang.first.s2s) {
-    await errJson(req.response, 400, 'S2S 模式不支持目标语种：$target');
+    await reject('S2S 模式不支持目标语种：$target');
     return;
   }
   // 官方特殊值 zhen（中英反转互译）：source 与 target 必须同时传 zhen。
   final isZhen = source == 'zhen' || target == 'zhen';
   if ((source == 'zhen') != (target == 'zhen')) {
-    await errJson(req.response, 400, '中英反转互译要求源和目标同时选择「中英互译」');
+    await reject('中英反转互译要求源和目标同时选择「中英互译」');
     return;
   }
   if (!isZhen && source == target) {
-    await errJson(req.response, 400, '官方约束：源语种与目标语种不能相同');
+    await reject('官方约束：源语种与目标语种不能相同');
     return;
   }
   if (!isZhen &&
@@ -726,17 +755,11 @@ Future<void> handleDbAst(HttpRequest req) async {
       source != 'en' &&
       target != 'zh' &&
       target != 'en') {
-    await errJson(req.response, 400, '官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
+    await reject('官方 S2T/S2S 约束：源语种或目标语种必须是中文(zh)或英语(en)');
     return;
   }
 
-  WebSocket browser;
-  try {
-    browser = await WebSocketTransformer.upgrade(req);
-  } catch (e) {
-    logp('🗣️ 同传浏览器 WebSocket 升级失败: $e');
-    return;
-  }
+  final browser = browser0;
   unawaited(retainTermuxCallKeepAlive());
 
   final s = _AstSession(

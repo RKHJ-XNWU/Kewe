@@ -4386,7 +4386,7 @@
         if (thinkPanel && t.reasoningBuf.trim() !== '') {
             if (thinkLabel) {
                 if (toolModeActive) {
-                    thinkLabel.textContent = dscT('🤖 思考チェーンとツール呼び出しの記録（全 ' + toolRound + ' ラウンド）');
+                    thinkLabel.textContent = dscT('🤖 思考チェーンとツール呼び出しの記録（全 {0} ラウンド）', toolRound);
                 } else {
                     thinkLabel.textContent = dscT('msg_reasoning_card_title');
                 }
@@ -5268,7 +5268,7 @@
             }, aiMsgEl, {
                 onEvent: function (ev, obj) {
                     if (ev === 'novel_progress') {
-                        tipEl.textContent = dscT('📖 執筆済み ' + obj.done.toLocaleString() + ' / ' + obj.target.toLocaleString() + ' 字');
+                        tipEl.textContent = dscT('📖 執筆済み {0} / {1} 字', obj.done.toLocaleString(), obj.target.toLocaleString());
                     } else if (ev === 'novel_segment') {
                         tipEl.textContent = '📖 執筆中：第 ' + obj.index + ' 段落...';
                     }
@@ -7050,7 +7050,7 @@
         h.innerHTML = '';
         var label = document.createElement('span');
         label.className = 'dsc-model-hint-label';
-        label.textContent = dscT('追加済み ' + arr.length + ' 件：');
+        label.textContent = dscT('追加済み {0} 件：', arr.length);
         h.appendChild(label);
         for (var i = 0; i < arr.length; i++) {
             (function (name) {
@@ -9007,8 +9007,8 @@ function renderSearchHits(data, q, append) {
 
         var totalEl = document.createElement('div');
         totalEl.className = 'dsc-search-total';
-        totalEl.textContent = dscT('全 ' + searchState.total + ' 件ヒット' +
-            (searchState.total > searchState.limit ? '（スクロールでさらに読み込み）' : ''));
+        totalEl.textContent = dscT('全 {0} 件ヒット{1}', searchState.total,
+            (searchState.total > searchState.limit ? dscT('（スクロールでさらに読み込み）') : ''));
         searchState.body.appendChild(totalEl);
     }
 
