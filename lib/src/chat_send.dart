@@ -350,7 +350,9 @@ Future<void> handleDsChatSendStream(
     //   模型可以继续调用其他 function tools。
     // preSources 非空说明上层 handleDsChatSend 已经检索过（同一请求），
     // 这里不再重复检索：重复会双倍消耗搜索额度并拖慢首包。
-    if (forcedSources.isNotEmpty && apiUrl == DS_API_URL && preSources.isEmpty) {
+    if ((webSearch || forcedSources.isNotEmpty) &&
+        apiUrl == DS_API_URL &&
+        preSources.isEmpty) {
       try {
         final prefixCtx = await buildWebSearchContext(content);
         if (prefixCtx.trim().isNotEmpty) {
@@ -419,7 +421,8 @@ Future<void> handleDsChatSendStream(
             level: reasoningLevel,
           ),
           mediaParts: mediaParts,
-          forceWikiSearch: forcedSources.isNotEmpty,
+          // 强制搜索：只要开了联网，第 0 轮就只给 web_search 并强制调用。
+          forceWikiSearch: webSearch || forcedSources.isNotEmpty,
           onSources: (list) {
             mergeSources(list);
             final pg = dbSourcePluginOf(toolWikiSources);
@@ -627,7 +630,8 @@ Future<void> handleDsChatSendStream(
           level: reasoningLevel,
         ),
         mediaParts: mediaParts,
-        forceSearch: forcedSources.isNotEmpty,
+        // 强制搜索：开联网即第 0 轮强制检索。
+        forceSearch: webSearch || forcedSources.isNotEmpty,
         onSources: (list) {
           mergeSources(list);
           final pg = dbSourcePluginOf(dbEffectiveSources(forcedSources));
@@ -1293,7 +1297,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   } else if (webSearch && !effectiveWebSearch) {
     logp('🧭 智能搜索：跳过联网（${searchIntent.reason}）');
   } else if (effectiveWebSearch) {
-    logp('🧭 智能搜索：允许联网（${searchIntent.reason}）');
+    logp('🧭 强制搜索：本轮必定检索（${searchIntent.reason}）');
   }
 
   // ========== 小说模式分流 ==========
@@ -1536,26 +1540,13 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ★ 三种类型：visual（带图找相似/识别）/ image（文搜图）/ web
   final dbSearchMode = dbSearchModeOfQuery(content,
       hasImage: hasImageAttachment);
-  final dbImageIntent = dbSearchMode == 'image' || dbSearchMode == 'visual';
-  final needNativeImageSearch = effectiveWebSearch &&
-      chatDim == DS_DIM_DB &&
-      !dbWikiPluginUsableNow &&
-      (dbQueryImage != null || dbImageIntent);
 
-  if (effectiveWebSearch &&
-      chatDim == DS_DIM_DB &&
-      !dbWikiPluginUsableNow &&
-      (!enableTools || needNativeImageSearch)) {
+  // ★★ 强制搜索（2026-12-03 用户要求）：
+  //   DeepSeek 维度与豆包维度一致 —— 只要联网开关打开，本轮必定先检索一次。
+  //   工具模式也不再跳过：先把结果搜回来注入本轮上下文，模型再决定是否
+  //   继续调用其他工具，避免「模型想了想不搜，凭记忆答」。
+  if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow) {
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
-    if (searchKey.isEmpty) {
-      await dsJSONErr(
-          res,
-          400,
-          '豆包维度已开启联网搜索，但「豆包搜索 API Key」未配置。'
-          '请在 设置 → 豆包設定 → 豆包搜索 API Key 填写（每月 500 次免费，'
-          '超出 0.020 元/次）。豆包维度不会回退到 DeepSeek 搜索。');
-      return;
-    }
     final queryImage = dbQueryImage;
     final searchType = queryImage != null
         ? 'visual'
@@ -1563,31 +1554,40 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     final searchQuery = content.trim().isEmpty
         ? (searchType == 'visual' ? '同款图片' : '图片')
         : content.trim();
-    final sr = await dbGlobalSearch(
-      apiKey: searchKey,
-      query: searchQuery,
-      searchType: searchType,
-      imageBytes: queryImage,
-      docCount: 10,
-      maxSnippetLength: 800,
-    );
-    if (!sr.ok) {
-      await dsJSONErr(res, 502,
-          '豆包搜索失败：${sr.error}${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
-      return;
+    if (searchKey.isEmpty) {
+      // 强制搜索下不能把对话堵死：Key 没配就降级为普通回答，只记日志。
+      logp('⚠️ 强制搜索：豆包搜索 Key 未配置，本轮降级为普通回答'
+          '（设置 → 豆包設定 → 豆包搜索 API Key）');
+    } else {
+      final sr = await dbGlobalSearch(
+        apiKey: searchKey,
+        query: searchQuery,
+        searchType: searchType,
+        imageBytes: queryImage,
+        docCount: 10,
+        maxSnippetLength: 800,
+      );
+      if (!sr.ok) {
+        // 上游偶发失败也不能中断对话：降级继续，并如实标注检索失败。
+        logp('⚠️ 强制搜索失败（$searchType）：${sr.error}'
+            '${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
+        userPrompt += '\n\n【本轮联网检索失败：${sr.error}。'
+            '请用已有知识回答，并明确告知用户本次未能联网核对。】';
+      } else {
+        final searchCtx = dbSearchContext(sr);
+        if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
+        if (searchType == 'image' || searchType == 'visual') {
+          userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
+              '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
+              '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
+        }
+        doubaoSearchHandled = true;
+        logp('🔍 豆包搜索 Global 版（强制）：type=$searchType '
+            'docs=${sr.docs.length}/${sr.total} request_id=${sr.requestId}');
+      }
     }
-    final searchCtx = dbSearchContext(sr);
-    if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
-    if (searchType == 'image' || searchType == 'visual') {
-      userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
-          '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
-          '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
-    }
-    doubaoSearchHandled = true;
-    logp('🔍 豆包搜索 Global 版：type=$searchType docs=${sr.docs.length}/'
-        '${sr.total} request_id=${sr.requestId}');
   } else if (effectiveWebSearch && chatDim != DS_DIM_DB) {
-    logp('🔍 非豆包维度：搜索保持该维度原有通道');
+    logp('🔍 非豆包维度：搜索保持该维度原有通道（强制搜索已开启）');
   }
 
   if (longTextMode) {
@@ -2135,7 +2135,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
           level: level,
         ),
         mediaParts: dbMediaParts,
-        forceSearch: forcedSources.isNotEmpty,
+        // 强制搜索：开联网即第 0 轮强制检索。
+        forceSearch: webSearch || forcedSources.isNotEmpty,
       );
       reply = cb.toString();
       reasoning = rb.toString();

@@ -18,6 +18,15 @@
 
 import 'doubao_search.dart';
 
+/// ★ 强制搜索总开关（2026-12-03 用户要求）。
+///
+/// DeepSeek 维度与豆包维度一视同仁：只要「联网搜索」开关打开，本轮
+/// **一律先检索一次**，不再由智能判定把消息拦下来。智能判定从此只负责
+/// 「搜什么类型」（web / image / visual），不再负责「搜不搜」。
+///
+/// 关掉它即可回到旧的“按需检索”行为（纯问候、创作、代码不搜）。
+const bool DS_FORCE_WEB_SEARCH = true;
+
 /// 强正信号：用户明确在要求“去外面找东西”（六语）。
 ///
 /// 只收「动词 / 动词短语」，不裸收“找”“查”单字：
@@ -230,12 +239,28 @@ final RegExp _urlRe = RegExp(r'https?://|www\.', caseSensitive: false);
 }) {
   final text = raw.trim();
   if (forced) {
-    return (need: true, mode: '', reason: '用户显式指定信源/插件，必须检索');
+    final m = _imageModeOf(text, hasImage: hasImage);
+    return (
+      need: true,
+      mode: m.isEmpty ? 'web' : m,
+      reason: '用户显式指定信源/插件，必须检索',
+    );
   }
   if (text.isEmpty) {
     return (need: false, mode: '', reason: '空消息');
   }
   final low = text.toLowerCase();
+
+  // 0) 强制搜索：联网开关已开 → 本轮一律先检索。
+  //    这里只判“搜哪种”，不再判“搜不搜”。
+  if (DS_FORCE_WEB_SEARCH) {
+    final m = _imageModeOf(text, hasImage: hasImage);
+    return (
+      need: true,
+      mode: m.isEmpty ? 'web' : m,
+      reason: '强制搜索：联网开关已开，本轮一律先检索',
+    );
+  }
 
   // 1) 链接：用户给了 URL，默认需要抓取/核对。
   if (_urlRe.hasMatch(low)) {
