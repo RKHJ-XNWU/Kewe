@@ -31,9 +31,25 @@
         sources: [],
         srcText: '',
         tgtText: '',
+        srcHist: '',
+        tgtHist: '',
         wake: null,
         langs: [],
-        mode: 's2s'
+        mode: 's2s',
+        runMode: 's2s',
+        runSource: 'zh',
+        runTarget: 'en',
+        userStopped: false,
+        stopping: false,
+        stoppingTimer: null,
+        stopTimer: null,
+        reconnectTimer: null,
+        reconnectAttempts: 0,
+        watchdog: null,
+        rebuildBusy: false,
+        lastAudioAt: 0,
+        pendingChunks: [],
+        bgAnchor: null
     };
 
     function $(id) { return document.getElementById(id); }
@@ -105,36 +121,59 @@
         if (n) { n.textContent = hist + cur; n.scrollTop = n.scrollHeight; }
     }
 
-    function appendText(kind, text, isFinal) {
+    function mergeText(cur, text) {
+        cur = String(cur || '');
+        text = String(text || '');
+        if (!text) return cur;
+        if (!cur) return text;
+        if (text === cur) return text;
+        // 官方字幕既有“整句替换”，也有“增量追加”；两种都兼容。
+        if (text.indexOf(cur) === 0) return text;
+        if (cur.indexOf(text) === 0) return cur;
+        return cur + text;
+    }
+
+    function pushHistory(kind, text) {
+        text = String(text || '').trim();
         if (!text) return;
+        var hist = kind === 'source' ? V.srcHist : V.tgtHist;
+        // 防止 652/655 与中间态重复写入同一句。
+        if (hist.endsWith(text + '\n')) return;
+        hist += text + '\n';
+        if (kind === 'source') V.srcHist = hist; else V.tgtHist = hist;
+    }
+
+    function flushCurrent(kind) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
-        var next;
+        if (cur && cur.trim()) pushHistory(kind, cur);
+        if (kind === 'source') V.srcText = ''; else V.tgtText = '';
+        renderText(kind);
+    }
+
+    function appendText(kind, text, isFinal) {
+        if (!text) {
+            // 结束事件偶尔只带时间戳、不带文本；此时必须把当前行收进历史，
+            // 不能让它停留在“当前行”里被下一句覆盖。
+            if (isFinal) flushCurrent(kind);
+            return;
+        }
+        var cur = kind === 'source' ? V.srcText : V.tgtText;
+        var full = mergeText(cur, text);
         if (isFinal) {
-            // 652/655 是整句结束文本：整句入历史，当前行清空，避免下一句
-            // 的中间态和上一句粘在一起。
-            var hist = kind === 'source' ? V.srcHist : V.tgtHist;
-            if (!hist.endsWith(text + '\n')) {
-                hist += text + '\n';
-                if (kind === 'source') V.srcHist = hist; else V.tgtHist = hist;
-            }
+            // 关键修复：结束事件可能只带最后半句，不能只把 text 入历史，
+            // 否则前面已经显示的中间结果会被直接丢掉。
+            pushHistory(kind, full);
             if (kind === 'source') V.srcText = ''; else V.tgtText = '';
             renderText(kind);
             return;
         }
-        if (text === cur || (cur && text.indexOf(cur) === 0)) {
-            next = text;
-        } else if (cur && cur.indexOf(text) === 0) {
-            next = cur;
-        } else {
-            next = cur + text;
-        }
-        if (kind === 'source') V.srcText = next; else V.tgtText = next;
+        if (kind === 'source') V.srcText = full; else V.tgtText = full;
         renderText(kind);
     }
 
     function beginLine(kind) {
-        if (kind === 'source') V.srcText = ''; else V.tgtText = '';
-        renderText(kind);
+        // 新一句开始时，先把上一句没等到结束事件的残留收进历史，绝不丢字。
+        flushCurrent(kind);
     }
 
     function playPcm(b64, rate, bits) {
@@ -194,6 +233,7 @@
         if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) {
             try { V.playCtx.resume(); } catch (e) {}
         }
+        resumeBgAnchor();
     }
 
     async function requestWake() {
@@ -318,6 +358,246 @@
         if (b) b.textContent = '';
     }
 
+    function startBgAnchor() {
+        if (!V.playCtx || V.bgAnchor) return;
+        try {
+            var dest = V.playCtx.createMediaStreamDestination();
+            var osc = V.playCtx.createOscillator();
+            var gain = V.playCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 40;
+            gain.gain.value = 0.00001;
+            osc.connect(gain);
+            gain.connect(dest);
+            osc.start(0);
+            var a = document.createElement('audio');
+            a.id = 'dscAstBgAnchor';
+            a.srcObject = dest.stream;
+            a.autoplay = true;
+            a.setAttribute('playsinline', '');
+            a.volume = 0.001;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            var play = function () { try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} };
+            play();
+            V.bgAnchor = { osc: osc, audio: a, play: play };
+        } catch (e) {
+            V.bgAnchor = null;
+        }
+    }
+
+    function resumeBgAnchor() {
+        if (V.bgAnchor && V.bgAnchor.play) V.bgAnchor.play();
+    }
+
+    function stopBgAnchor() {
+        var b = V.bgAnchor;
+        V.bgAnchor = null;
+        if (!b) return;
+        try { if (b.osc) b.osc.stop(); } catch (e) {}
+        try {
+            if (b.audio) {
+                b.audio.pause();
+                b.audio.srcObject = null;
+                if (b.audio.parentNode) b.audio.parentNode.removeChild(b.audio);
+            }
+        } catch (e) {}
+    }
+
+    function setupAudio(stream) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        var ac = new AC();
+        V.inRate = ac.sampleRate || 48000;
+        V.ac = ac;
+        V.stream = stream;
+        V.src = ac.createMediaStreamSource(stream);
+        V.proc = ac.createScriptProcessor(1024, 1, 1);
+        V.proc.onaudioprocess = onAudio;
+        V.src.connect(V.proc);
+        // ScriptProcessor 必须直接连到 destination 才会被音频线程持续拉取。
+        // 之前接 0 增益节点会被 Chrome 优化成静音分支，回调在首包后停掉，
+        // 表现就是“同传刚开始就断、后面的语音全丢”。这里恢复直连。
+        V.proc.connect(ac.destination);
+        if (!V.playCtx || V.playCtx.state === 'closed') {
+            stopBgAnchor();
+            V.playCtx = new AC();
+            V.nextTime = 0;
+        }
+        startBgAnchor();
+        resumeCtx();
+    }
+
+    function sendPcmChunk(i16) {
+        if (!i16 || !i16.length) return;
+        var payload;
+        try {
+            payload = JSON.stringify({
+                type: 'audio',
+                audio: b64FromBytes(new Uint8Array(i16.buffer))
+            });
+        } catch (e) { return; }
+        if (V.ws && V.ws.readyState === 1) {
+            try { V.ws.send(payload); } catch (e) {
+                if (V.pendingChunks.length < 250) V.pendingChunks.push(payload);
+            }
+        } else {
+            // 建连/重连期间先缓存，最多约 5 秒，连上后由后端在 SessionStarted
+            // 之前排队，避免“第一句话开头被吃掉”。
+            if (V.pendingChunks.length < 250) V.pendingChunks.push(payload);
+        }
+    }
+
+    function flushPendingChunks() {
+        if (!V.ws || V.ws.readyState !== 1) return;
+        while (V.pendingChunks.length) {
+            var payload = V.pendingChunks.shift();
+            try { V.ws.send(payload); } catch (e) { V.pendingChunks.unshift(payload); break; }
+        }
+    }
+
+    function flushTail() {
+        if (V.pend.length) {
+            var chunk = V.pend.slice(0);
+            while (chunk.length < 320) chunk.push(0);
+            var i16 = new Int16Array(320);
+            for (var j = 0; j < 320; j++) {
+                var v = Math.max(-1, Math.min(1, chunk[j]));
+                i16[j] = v < 0 ? v * 0x8000 : v * 0x7fff;
+            }
+            sendPcmChunk(i16);
+            V.pend = [];
+        }
+        flushPendingChunks();
+    }
+
+    function connectWs() {
+        if (!V.active || V.stopping) return;
+        if (V.ws) {
+            try { V.ws.onclose = null; V.ws.onerror = null; V.ws.close(); } catch (e) {}
+            V.ws = null;
+        }
+        V.ready = false;
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
+            encodeURIComponent(V.runMode) + '&source=' + encodeURIComponent(V.runSource) +
+            '&target=' + encodeURIComponent(V.runTarget);
+        setStatus(V.reconnectAttempts > 0 ? T('同传重连中…') : T('连接火山引擎同声传译…'), 'busy');
+        try {
+            V.ws = new WebSocket(url);
+        } catch (e) {
+            scheduleReconnect();
+            return;
+        }
+        V.ws.onopen = function () {
+            flushPendingChunks();
+        };
+        V.ws.onmessage = function (ev) {
+            var m;
+            try { m = JSON.parse(ev.data); } catch (e) { return; }
+            if (m.type === 'ready') {
+                V.ready = true;
+                V.reconnectAttempts = 0;
+                if (m.target) V.runTarget = String(m.target);
+                if (m.source) V.runSource = String(m.source);
+                flushPendingChunks();
+                setStatus(T('同传中 · {0} → {1}', langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
+            } else if (m.type === 'subtitle') {
+                if (m.event === 650 || m.event === 653) {
+                    beginLine(m.kind);
+                } else {
+                    var isFinal = m.event === 652 || m.event === 655;
+                    appendText(m.kind, m.text || '', isFinal);
+                }
+            } else if (m.type === 'audio') {
+                playPcm(m.audio, m.rate || 24000, m.bits || 32);
+            } else if (m.type === 'error') {
+                var emsg = String(m.message || '').trim();
+                if (emsg && emsg !== 'OK') setStatus(T('同传错误：{0}', emsg), 'err');
+                // 上游会话失败时连接通常马上关闭；这里不主动停麦克风，
+                // 由 onclose 统一自动重连，保证用户还在说话时不中断。
+            } else if (m.type === 'finished') {
+                if (V.userStopped || V.stopping) {
+                    setStatus(T('同传已结束'), '');
+                    cleanup();
+                } else {
+                    setStatus(T('同传会话结束，正在自动恢复…'), 'busy');
+                    scheduleReconnect();
+                }
+            }
+        };
+        V.ws.onerror = function () {
+            if (V.active && !V.userStopped) {
+                V.ready = false;
+                setStatus(T('同传连接错误，正在自动重连…'), 'err');
+            }
+        };
+        V.ws.onclose = function () {
+            V.ws = null;
+            if (!V.active) return;
+            if (V.userStopped || V.stopping) {
+                cleanup();
+                return;
+            }
+            V.ready = false;
+            setStatus(T('同传连接断开，正在自动重连…'), 'busy');
+            scheduleReconnect();
+        };
+    }
+
+    function scheduleReconnect() {
+        if (!V.active || V.userStopped || V.stopping) return;
+        if (V.reconnectTimer) return;
+        var attempt = V.reconnectAttempts++;
+        var delay = Math.min(5000, 500 + attempt * 500);
+        V.reconnectTimer = setTimeout(function () {
+            V.reconnectTimer = null;
+            if (!V.active || V.userStopped || V.stopping) return;
+            connectWs();
+        }, delay);
+    }
+
+    async function ensureAudio() {
+        if (!V.active || V.stopping || V.rebuildBusy) return;
+        var track = V.stream && V.stream.getAudioTracks && V.stream.getAudioTracks()[0];
+        var need = !V.ac || V.ac.state === 'closed' || !V.stream || !track || track.readyState === 'ended' || !V.proc;
+        if (!need) {
+            if (V.ac.state === 'suspended') resumeCtx();
+            return;
+        }
+        V.rebuildBusy = true;
+        var oldStream = V.stream, oldAc = V.ac, oldSrc = V.src, oldProc = V.proc;
+        try {
+            var stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                    channelCount: 1
+                }
+            });
+            try { if (oldProc) { oldProc.onaudioprocess = null; oldProc.disconnect(); } } catch (e) {}
+            try { if (oldSrc) oldSrc.disconnect(); } catch (e) {}
+            try { if (oldStream) oldStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+            try { if (oldAc && oldAc.close) oldAc.close(); } catch (e) {}
+            setupAudio(stream);
+            setStatus(T('麦克风已恢复，继续同传'), 'ok');
+        } catch (e) {
+            setStatus(T('麦克风恢复失败，继续重试：{0}', e.message || e), 'err');
+        } finally {
+            V.rebuildBusy = false;
+        }
+    }
+
+    function startWatchdog() {
+        stopWatchdog();
+        V.watchdog = setInterval(ensureAudio, 1500);
+    }
+
+    function stopWatchdog() {
+        if (V.watchdog) clearInterval(V.watchdog);
+        V.watchdog = null;
+    }
+
     async function start() {
         if (V.active) return;
         resetText();
@@ -342,10 +622,20 @@
         if (stopBtn) stopBtn.disabled = false;
         V.active = true;
         V.ready = false;
+        V.userStopped = false;
+        V.stopping = false;
+        V.reconnectAttempts = 0;
+        V.pendingChunks = [];
+        V.pend = [];
+        if (V.stopTimer) { clearTimeout(V.stopTimer); V.stopTimer = null; }
+        if (V.reconnectTimer) { clearTimeout(V.reconnectTimer); V.reconnectTimer = null; }
+        V.runMode = mode;
+        V.runSource = source;
+        V.runTarget = target;
         setStatus(T('请求麦克风…'), 'busy');
 
         try {
-            V.stream = await navigator.mediaDevices.getUserMedia({
+            var stream = await navigator.mediaDevices.getUserMedia({
                 audio: {
                     echoCancellation: true,
                     noiseSuppression: true,
@@ -353,78 +643,21 @@
                     channelCount: 1
                 }
             });
+            setupAudio(stream);
         } catch (e) {
             setStatus(T('无法使用麦克风：{0}', e.message || e), 'err');
             cleanup();
             return;
         }
 
-        try {
-            var AC = window.AudioContext || window.webkitAudioContext;
-            V.ac = new AC();
-            V.inRate = V.ac.sampleRate || 48000;
-            V.src = V.ac.createMediaStreamSource(V.stream);
-            V.proc = V.ac.createScriptProcessor(1024, 1, 1);
-            V.proc.onaudioprocess = onAudio;
-            V.src.connect(V.proc);
-            V.proc.connect(V.ac.destination);
-            V.playCtx = new AC();
-            V.nextTime = 0;
-            resumeCtx();
-        } catch (e) {
-            setStatus(T('音频初始化失败：{0}', e.message || e), 'err');
-            cleanup();
-            return;
-        }
-
         requestWake();
-        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
-            encodeURIComponent(mode) + '&source=' + encodeURIComponent(source) +
-            '&target=' + encodeURIComponent(target);
-        setStatus(T('连接火山引擎同声传译…'), 'busy');
-        try {
-            V.ws = new WebSocket(url);
-        } catch (e) {
-            setStatus(T('WebSocket 创建失败：{0}', e.message || e), 'err');
-            cleanup();
-            return;
-        }
-        V.ws.onmessage = function (ev) {
-            var m;
-            try { m = JSON.parse(ev.data); } catch (e) { return; }
-            if (m.type === 'ready') {
-                V.ready = true;
-                setStatus(T('同传中 · {0} → {1}', langLabel(source), langLabel(target)), 'ok');
-            } else if (m.type === 'subtitle') {
-                if (m.event === 650 || m.event === 653) {
-                    beginLine(m.kind);
-                } else {
-                    var isFinal = m.event === 652 || m.event === 655;
-                    appendText(m.kind, m.text || '', isFinal);
-                }
-            } else if (m.type === 'audio') {
-                playPcm(m.audio, m.rate || 24000, m.bits || 32);
-            } else if (m.type === 'error') {
-                var emsg = String(m.message || '').trim();
-                // 兼容旧后端：官方成功码会带 message=OK，绝不能显示成错误。
-                if (emsg && emsg !== 'OK') setStatus(T('同传错误：{0}', emsg), 'err');
-            } else if (m.type === 'finished') {
-                setStatus(T('同传已结束'), '');
-                cleanup();
-            }
-        };
-        V.ws.onerror = function () {
-            if (V.active) setStatus(T('同传连接错误'), 'err');
-        };
-        V.ws.onclose = function () {
-            if (V.active) setStatus(T('同传连接已断开'), 'err');
-            cleanup();
-        };
+        startWatchdog();
+        connectWs();
     }
 
     function onAudio(ev) {
-        if (!V.active || !V.ready || !V.ws || V.ws.readyState !== 1) return;
+        if (!V.active || V.stopping) return;
+        V.lastAudioAt = Date.now();
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, V.inRate, 16000);
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
@@ -436,40 +669,44 @@
                 var v = Math.max(-1, Math.min(1, chunk[j]));
                 i16[j] = v < 0 ? v * 0x8000 : v * 0x7fff;
             }
-            try {
-                V.ws.send(JSON.stringify({
-                    type: 'audio',
-                    audio: b64FromBytes(new Uint8Array(i16.buffer))
-                }));
-            } catch (e) {}
+            sendPcmChunk(i16);
         }
     }
 
     function stop() {
         if (!V.active) return;
+        if (V.stopping) return;
+        V.stopping = true;
+        V.userStopped = true;
+        flushCurrent('source');
+        flushCurrent('translation');
+        flushTail();
         try {
             if (V.ws && V.ws.readyState === 1) V.ws.send(JSON.stringify({ type: 'finish' }));
         } catch (e) {}
         setStatus(T('正在结束…'), 'busy');
-        // 官方要求：发 FinishSession 后等服务端 SessionFinished(152) 再断开；
-        // 这里不再 1.2 秒强断，最多等 8 秒，避免上游 ContextCanceled。
         if (V.stopTimer) clearTimeout(V.stopTimer);
-        V.stopTimer = setTimeout(function () { cleanup(); }, 8000);
+        V.stopTimer = setTimeout(function () { cleanup(); }, 12000);
     }
 
     function cleanup() {
         if (V.stopTimer) { clearTimeout(V.stopTimer); V.stopTimer = null; }
+        if (V.reconnectTimer) { clearTimeout(V.reconnectTimer); V.reconnectTimer = null; }
+        stopWatchdog();
         V.active = false;
         V.ready = false;
+        V.stopping = false;
         V.pend = [];
+        V.pendingChunks = [];
         stopAudio();
+        stopBgAnchor();
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         try { if (V.src) V.src.disconnect(); } catch (e) {}
         try { if (V.stream) V.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         try { if (V.ac && V.ac.close) V.ac.close(); } catch (e) {}
         try { if (V.playCtx && V.playCtx.close) V.playCtx.close(); } catch (e) {}
         V.ac = null; V.playCtx = null; V.src = null; V.proc = null; V.stream = null;
-        try { if (V.ws) { V.ws.onclose = null; V.ws.close(); } } catch (e) {}
+        try { if (V.ws) { V.ws.onclose = null; V.ws.onerror = null; V.ws.close(); } } catch (e) {}
         V.ws = null;
         releaseWake();
         var s = $('dscAstStart'), e = $('dscAstStop');
@@ -502,6 +739,7 @@
     window.dscInterpret = {
         open: open,
         close: close,
-        isActive: function () { return V.active; }
+        isActive: function () { return V.active; },
+        _debug: function () { return V; }
     };
 })();

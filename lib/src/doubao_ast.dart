@@ -164,7 +164,7 @@ Uint8List _translateRequest({
       ));
   if (mode == 's2s') {
     _pMsg(b, 5,
-        _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 0, channel: 0));
+        _audio(format: 'pcm', codec: 'raw', rate: 24000, bits: 32, channel: 1));
   }
   _pMsg(
       b,
@@ -346,7 +346,9 @@ class _AstSession {
   void sendAudio(Uint8List pcm) {
     if (closed || pcm.isEmpty) return;
     if (!ready) {
-      if (pending.length < 50) pending.add(pcm);
+      // 握手期间最多缓存 5 秒（250 × 20ms），避免用户一按开始就说话时
+      // 开头被 1 秒的旧上限吃掉；连上后再按 80ms 切片补发。
+      if (pending.length < 250) pending.add(pcm);
       return;
     }
     // 官方建议 80ms 一包。首包立即发以压低首字延迟；之后按 80ms 合包，
@@ -502,7 +504,18 @@ class _AstSession {
         merged.add(p);
       }
       pending.clear();
-      if (merged.length > 0) sendAudio(merged.takeBytes());
+      final pendingBytes = merged.takeBytes();
+      // 建连期间可能攒了 1 秒以上音频，绝不能一次性塞给上游：
+      // 官方建议 80ms 一包，过大的首包会被网关判非法/截断。
+      // 按 80ms（16k * 2byte * 0.08 = 2560B）切片发送。
+      for (var off = 0; off < pendingBytes.length; off += 2560) {
+        final end = (off + 2560 < pendingBytes.length)
+            ? off + 2560
+            : pendingBytes.length;
+        _sendEvent(200, Uint8List.sublistView(pendingBytes, off, end));
+        _sentFirstAudio = true;
+        _lastAudioFlush = DateTime.now();
+      }
       return;
     }
     if (event == 153) {
@@ -670,7 +683,9 @@ Future<void> handleDbAst(HttpRequest req) async {
         } catch (_) {}
       } else if (type == 'finish' || type == 'stop') {
         s.finish();
-        Future<void>.delayed(const Duration(seconds: 3), () {
+        // 官方要求发 FinishSession 后等 SessionFinished；过早掐断会吞掉
+        // 最后一句译文/TTS。最多再等 10 秒，正常 152 会立即关闭。
+        Future<void>.delayed(const Duration(seconds: 10), () {
           if (!s.closed) unawaited(s.close());
         });
       }

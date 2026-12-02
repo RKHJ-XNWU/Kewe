@@ -2516,6 +2516,13 @@
         } catch (e) {}
     };
 
+    function mdImageHtml(u, alt, title) {
+        var proxied = dscImageProxyUrl(u);
+        return '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
+            (title ? ' title="' + escapeHtml(title) + '"' : '') +
+            ' style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:8px 0;object-fit:contain" decoding="async" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">';
+    }
+
     function mdInline(s) {
         s = String(s == null ? '' : s);
         var out = '';
@@ -2571,10 +2578,7 @@
             if (ch === '!' && s.charAt(i + 1) === '[') {
                 var img = mdParseLinkAt(s, i + 1);
                 if (img) {
-                    var proxied = dscImageProxyUrl(img.url);
-                    out += '<img src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(img.url) + '" alt="' + escapeHtml(img.text) + '"' +
-                        (img.title ? ' title="' + escapeHtml(img.title) + '"' : '') +
-                        ' style="max-width:100%;border-radius:8px" loading="lazy" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">';
+                    out += mdImageHtml(img.url, img.text, img.title);
                     i = img.end;
                     continue;
                 }
@@ -2584,6 +2588,17 @@
             if (ch === '[') {
                 var lnk = mdParseLinkAt(s, i);
                 if (lnk) {
+                    // 兼容模型旧输出：把“查看原图/代理图片”链接直接变成可见图片。
+                    // 用户要的是打开就能看到图，不是再点一次链接。
+                    var linkText = String(lnk.text || '').trim();
+                    var mustInline = /^\/api\/doubao\/search\/image\?/i.test(lnk.url) ||
+                        /\.(png|jpe?g|webp|gif|avif|image)(\?|#|$)/i.test(lnk.url) ||
+                        /查看原图|view original|original image|元の画像|원본\s*보기|оригинал|voir l'original/i.test(linkText);
+                    if (mustInline) {
+                        out += mdImageHtml(lnk.url, linkText || '图片', lnk.title);
+                        i = lnk.end;
+                        continue;
+                    }
                     out += '<a href="' + escapeHtml(lnk.url) + '" target="_blank" rel="noopener"' +
                         (lnk.title ? ' title="' + escapeHtml(lnk.title) + '"' : '') + '>' +
                         mdInline(lnk.text) + '</a>';
@@ -2618,11 +2633,16 @@
             if ((ch === 'h' || ch === 'H') && /^https?:\/\//i.test(s.slice(i, i + 8))) {
                 var before = i === 0 ? ' ' : s.charAt(i - 1);
                 // 日本語（ひらがな・カタカナ・漢字）の直後に URL が続くケースも拾う
-                if (/[\s(（\[<"'、。，\u3040-\u30FF\u4E00-\u9FFF]/.test(before)) {
+                if (/[\s(（\[<"'、。，：:|\u3040-\u30FF\u4E00-\u9FFF]/.test(before)) {
                     var um = s.slice(i).match(/^https?:\/\/[^\s<>"'`]+/i);
                     if (um) {
                         var url = um[0].replace(/[.,;:!?、。，）)\]】」』]+$/, '');
-                        out += '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a>';
+                        // 模型偶尔会丢掉 Markdown 图片语法，只留裸图片 URL；
+                        // 这里也直接渲染成图片，避免用户还要点链接。
+                        var bareImg = /^\/api\/doubao\/search\/image\?/i.test(url) ||
+                            /\.(png|jpe?g|webp|gif|avif|image)(\?|#|$)/i.test(url);
+                        if (bareImg) out += mdImageHtml(url, '图片');
+                        else out += '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a>';
                         i += url.length;
                         continue;
                     }

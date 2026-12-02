@@ -37,6 +37,7 @@
         '[data-no-i18n]',
         '.dsc-msg-bubble',      // AI / ユーザーの本文（Markdown レンダリング結果）
         '.dsc-msg-translation', // 翻訳結果表示
+        '.dsc-ast-text',        // 同传原文/译文：目标语言由 AST 决定，禁止 UI 语言层再翻译
         '.dsc-ann-content',     // お知らせ本文（ユーザー生成コンテンツ）
         '.dsc-forum-content',   // フォーラム本文
         '.dsc-stream-bubble',

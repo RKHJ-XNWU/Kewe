@@ -2110,12 +2110,22 @@
         renderSubs();
     }
 
+    function subDisplayText(t) {
+        var text = String((t && t.text) || '');
+        // 豆包实时字幕经常是一整段没有换行；在句末标点后插入视觉分段，
+        // 让“已分片”的句子一眼可读，同时不改变落库原文。
+        if (t && t.role === 'assistant') {
+            text = text.replace(/([。！？!?])(?=[^\n])/g, '$1\n');
+        }
+        return text;
+    }
+
     function subNeedsExpand(text) {
         return String(text || '').length > 110 || String(text || '').indexOf('\n') >= 0;
     }
 
     function syncSubRow(row, t) {
-        var can = subNeedsExpand(t.text);
+        var can = subNeedsExpand(subDisplayText(t));
         row.classList.toggle('can-expand', can);
         var expanded = !!(V.expandedSeqs && V.expandedSeqs[t.seq]);
         row.classList.toggle('expanded', expanded);
@@ -2162,7 +2172,7 @@
         who.textContent = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
         var txt = document.createElement('span');
         txt.className = 'txt';
-        txt.textContent = t.text;
+        txt.textContent = subDisplayText(t);
         var more = document.createElement('button');
         more.type = 'button';
         more.className = 'dsc-vc-more';
@@ -2197,7 +2207,8 @@
             if (who && who.textContent !== whoText) who.textContent = whoText;
             var txt = row.querySelector('.txt');
             // 不再截掉开头 180 字：那会让消息看起来从半句话开始。
-            if (txt && txt.textContent !== t.text) txt.textContent = t.text;
+            var shown = subDisplayText(t);
+            if (txt && txt.textContent !== shown) txt.textContent = shown;
             syncSubRow(row, t);
             keep.push(row);
         });

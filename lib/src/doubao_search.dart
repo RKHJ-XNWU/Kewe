@@ -76,14 +76,16 @@ class DbSearchDoc {
     final out = <String>[];
     for (final s in snippets) {
       if (s.type != 'image') continue;
-      final raw = s.imageUrl.trim().isNotEmpty
-          ? s.imageUrl.trim()
-          : s.thumbnailUrl.trim();
-      if (raw.isEmpty ||
-          !(raw.startsWith('http://') || raw.startsWith('https://'))) {
-        continue;
+      // 优先用搜索服务返回的缩略图：它是真正给列表展示的图片，
+      // 原图地址有时是详情页/防盗链地址，直接加载会变成破图。
+      for (final raw in <String>[s.thumbnailUrl.trim(), s.imageUrl.trim()]) {
+        if (raw.isEmpty ||
+            !(raw.startsWith('http://') || raw.startsWith('https://'))) {
+          continue;
+        }
+        final p = dbSearchImageProxyPath(raw);
+        if (!out.contains(p)) out.add(p);
       }
-      out.add(dbSearchImageProxyPath(raw));
     }
     return out;
   }
@@ -246,39 +248,64 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
   // 图片 CDN 绝大多数可直连；系统代理配置损坏时（Termux 常见），
   // 绝不能因为一个坏的 PROXY 环境变量把图片全部判死。
   client.findProxy = (Uri uri) => 'DIRECT';
+
+  var lastErr = '图片不可查看';
   try {
-    final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
-    req.headers.set('Accept',
-        'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8');
-    req.headers.set('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
-    req.headers.set('Referer', '${uri.scheme}://${uri.host}/');
-    final res = await req.close().timeout(const Duration(seconds: 15));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      return (null, '', '图片源返回 HTTP ${res.statusCode}');
-    }
-    final headerMime =
-        (res.headers.contentType?.mimeType ?? '').toLowerCase().trim();
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in res.timeout(const Duration(seconds: 15))) {
-      builder.add(chunk);
-      if (builder.length > 12 * 1024 * 1024) {
-        return (null, '', '图片超过 12MB');
+    // 很多图床对“带站内 Referer”做防盗链，但对空 Referer 放行；
+    // 先不带 Referer，失败再用源站根路径重试一次。
+    final headerVariants = <Map<String, String>>[
+      const <String, String>{},
+      <String, String>{'Referer': '${uri.scheme}://${uri.host}/'},
+    ];
+    for (final extra in headerVariants) {
+      try {
+        final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+        req.headers.set('Accept',
+            'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8');
+        req.headers.set('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8');
+        extra.forEach(req.headers.set);
+        final res = await req.close().timeout(const Duration(seconds: 15));
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          lastErr = '图片源返回 HTTP ${res.statusCode}';
+          try {
+            await res.drain<void>();
+          } catch (_) {}
+          continue;
+        }
+        final headerMime =
+            (res.headers.contentType?.mimeType ?? '').toLowerCase().trim();
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in res.timeout(const Duration(seconds: 15))) {
+          builder.add(chunk);
+          if (builder.length > 12 * 1024 * 1024) {
+            lastErr = '图片超过 12MB';
+            break;
+          }
+        }
+        if (builder.length > 12 * 1024 * 1024) continue;
+        final bytes = builder.takeBytes();
+        if (bytes.length < 16) {
+          lastErr = '图片内容为空';
+          continue;
+        }
+        final mime = _imageMimeOf(bytes, headerMime);
+        if (mime.isEmpty) {
+          lastErr = '返回内容不是可识别图片';
+          continue;
+        }
+        if (_imageCache.length >= _imageCacheMaxEntries ||
+            _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
+                    bytes.length >
+                _imageCacheMaxBytes) {
+          _imageCache.clear();
+        }
+        _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
+        return (bytes, mime, '');
+      } catch (e) {
+        lastErr = '拉取图片失败：$e';
       }
     }
-    final bytes = builder.takeBytes();
-    if (bytes.length < 16) return (null, '', '图片内容为空');
-    final mime = _imageMimeOf(bytes, headerMime);
-    if (mime.isEmpty) return (null, '', '返回内容不是可识别图片');
-    if (_imageCache.length >= _imageCacheMaxEntries ||
-        _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
-                bytes.length >
-            _imageCacheMaxBytes) {
-      _imageCache.clear();
-    }
-    _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
-    return (bytes, mime, '');
-  } catch (e) {
-    return (null, '', '拉取图片失败：$e');
+    return (null, '', lastErr);
   } finally {
     client.close(force: true);
   }
@@ -538,15 +565,24 @@ Future<DbSearchResult> dbGlobalSearch({
   }
 }
 
+List<String> _snippetImageCandidates(DbSearchSnippet s) {
+  final out = <String>[];
+  for (final raw in <String>[s.thumbnailUrl.trim(), s.imageUrl.trim()]) {
+    if (raw.isEmpty ||
+        !(raw.startsWith('http://') || raw.startsWith('https://'))) {
+      continue;
+    }
+    if (!out.contains(raw)) out.add(raw);
+  }
+  return out;
+}
+
 Future<DbSearchResult> _filterUnviewableImages(DbSearchResult r) async {
   final raws = <String>{};
   for (final d in r.docs) {
     for (final s in d.snippets) {
       if (s.type != 'image') continue;
-      final u = s.imageUrl.trim().isNotEmpty
-          ? s.imageUrl.trim()
-          : s.thumbnailUrl.trim();
-      if (u.startsWith('http://') || u.startsWith('https://')) raws.add(u);
+      raws.addAll(_snippetImageCandidates(s));
     }
   }
   if (raws.isEmpty) return r;
@@ -564,10 +600,22 @@ Future<DbSearchResult> _filterUnviewableImages(DbSearchResult r) async {
     final snippets = <DbSearchSnippet>[];
     for (final s in d.snippets) {
       if (s.type == 'image') {
-        final u = s.imageUrl.trim().isNotEmpty
-            ? s.imageUrl.trim()
-            : s.thumbnailUrl.trim();
-        if (!(ok[u] ?? false)) continue;
+        final valid = _snippetImageCandidates(s)
+            .where((u) => ok[u] ?? false)
+            .toList(growable: false);
+        if (valid.isEmpty) continue;
+        // 只保留验证成功的地址，并让缩略图排第一：前端第一眼看到的是
+        // 真正能解码的图片，而不是可能的详情页/防盗链原图。
+        snippets.add(DbSearchSnippet(
+          type: 'image',
+          text: s.text,
+          alt: s.alt,
+          imageUrl: valid.length > 1 ? valid[1] : '',
+          thumbnailUrl: valid.first,
+          width: s.width,
+          height: s.height,
+        ));
+        continue;
       }
       snippets.add(s);
     }
@@ -634,9 +682,13 @@ String dbSearchContext(DbSearchResult r, {int maxDocs = 8}) {
     }
     final imgs = d.images;
     for (var j = 0; j < imgs.length && j < 4; j++) {
-      sb.writeln('   图片: ${imgs[j]}');
+      // 直接给模型 Markdown 图片语法，避免它把图片改写成“查看原图”文字链接。
+      final alt = d.title.isEmpty ? '搜索结果图片' : d.title;
+      sb.writeln('   图片: ![$alt](${imgs[j]})');
     }
   }
+  sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'
+      '让前端直接显示图片；禁止把图片改写成“查看原图”或其他文字链接。');
   if (r.total > n) sb.writeln('……另有 ${r.total - n} 条结果未展开。');
   return sb.toString();
 }
@@ -655,7 +707,8 @@ String dbSearchToolText(DbSearchResult r) {
       sb.writeln('   摘要：${t.replaceAll('\n', ' ')}');
     }
     for (final u in d.images.take(3)) {
-      sb.writeln('   图片：$u');
+      final alt = d.title.isEmpty ? '搜索结果图片' : d.title;
+      sb.writeln('   图片：![$alt]($u)');
     }
   }
   if (r.requestId.isNotEmpty) sb.writeln('request_id：${r.requestId}');
