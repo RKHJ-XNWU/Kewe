@@ -111,6 +111,20 @@
         } catch (e) { return s; }
     }
 
+    // 后端错误是中文原文 + 动态原因，直接显示会在英文/韩文界面漏中文。
+    // 统一走共享本地化（dscCallErrorText），失败时才回退原文。
+    function errText(raw) {
+        var s = String(raw == null ? '' : raw);
+        if (!s) return '';
+        if (typeof window.dscCallErrorText === 'function') {
+            try {
+                var v = window.dscCallErrorText(s);
+                if (v) return v;
+            } catch (e) {}
+        }
+        return s;
+    }
+
     function el(tag, cls, text) {
         var n = document.createElement(tag);
         if (cls) n.className = cls;
@@ -490,6 +504,30 @@
         }, 3500);
     }
 
+    // 服务端文本流既可能是增量，也可能是累计全文或带重叠的修订。
+    // 语音链路原来直接 `+= delta`，重发片段会被拼进正文和 Edge 兜底朗读；
+    // 与视频通话统一按累计/重叠关系合并，正常增量仍原样保留。
+    function transcriptKey(s) {
+        return String(s || '').toLowerCase()
+            .replace(/[\s，,。.？?！!、；;：:…·\-—~～'"“”‘’（）()\[\]【】]/g, '');
+    }
+
+    function mergeTranscript(prev, incoming) {
+        prev = String(prev || '').replace(/\r/g, '');
+        incoming = String(incoming || '').replace(/\r/g, '');
+        if (!incoming) return prev;
+        if (!prev) return incoming;
+        var a = transcriptKey(prev);
+        var b = transcriptKey(incoming);
+        if (b && a && b.indexOf(a) === 0) return incoming; // 累计全文 / 更长修订
+        if (b && a && (a.indexOf(b) === 0 || a.slice(-b.length) === b)) return prev;
+        var maxK = Math.min(prev.length, incoming.length, 160);
+        for (var k = maxK; k > 0; k--) {
+            if (prev.slice(-k) === incoming.slice(0, k)) return prev + incoming.slice(k);
+        }
+        return prev + incoming;
+    }
+
     // ------------------------------------------------------------
     // 下行事件
     // ------------------------------------------------------------
@@ -519,7 +557,7 @@
         if (t === 'conversation.item.input_audio_transcription.delta') {
             var dt = m.delta || m.text || '';
             if (dt) {
-                D.userTranscript += dt;
+                D.userTranscript = mergeTranscript(D.userTranscript, dt);
                 uiStatus(T('聞き取り中…') + ' ' + dt, 'listening');
             }
             return;
@@ -540,7 +578,7 @@
             var dl = m.delta || '';
             if (dl) {
                 if (!D.curText) D.curText = '';
-                D.curText += dl;
+                D.curText = mergeTranscript(D.curText, dl);
                 uiStatus(T('応答中…'), 'thinking');
             }
             return;
@@ -563,14 +601,7 @@
                 //   1) 还没有内容          → 直接作为第一段
                 //   2) 新文本包含已有内容  → 用新文本替换（服务端重复发整句）
                 //   3) 已有内容不含新片段  → 追加（正常的后续分段）
-                var prevSay = D.pendingSay;
-                if (!prevSay) {
-                    D.pendingSay = tx;
-                } else if (tx.indexOf(prevSay) === 0) {
-                    D.pendingSay = tx;
-                } else if (prevSay.indexOf(tx) < 0) {
-                    D.pendingSay = prevSay + tx;
-                }
+                D.pendingSay = mergeTranscript(D.pendingSay, tx);
                 saySoon();
             }
             return;
@@ -645,10 +676,10 @@
             var msg = m.message || (m.error && (m.error.message || m.error)) || T('不明なエラー');
             var code = m.code || '';
             if (code === 'upstream_connect_failed') {
-                uiBubble('sys', T('接続に失敗しました：{0}', msg));
+                uiBubble('sys', T('接続に失敗しました：{0}', errText(msg)));
                 uiStatus(T('接続失敗'), '');
             } else {
-                uiBubble('sys', T('豆包エラー：{0}', msg));
+                uiBubble('sys', T('豆包エラー：{0}', errText(msg)));
             }
             return;
         }
@@ -696,7 +727,8 @@
                 audio: {
                     echoCancellation: true,
                     noiseSuppression: true,
-                    autoGainControl: true,
+                    // 保留硬件 AEC/ANS；关闭 AGC，避免静音段被抬增益后产生底噪呼吸感。
+                    autoGainControl: false,
                     channelCount: 1
                 }
             });
@@ -1078,7 +1110,7 @@
                 return { ok: true, taskId: R.taskId, requestId: d.requestId || '' };
             }
             var em = (d && (d.error || d.message)) || T('不明なエラー');
-            rlog(T('❌ RTC 起動失敗：{0}', T(String(em))), 'sys');
+            rlog(T('❌ RTC 起動失敗：{0}', errText(em)), 'sys');
             rstatus(T('RTC 起動失敗'), '');
             return { ok: false, error: em, raw: d };
         } catch (e) {
@@ -1113,7 +1145,7 @@
                 return { ok: true };
             }
             var em = (d && (d.error || d.message)) || T('不明なエラー');
-            rlog(T('❌ RTC 停止失敗：{0}', T(String(em))), 'sys');
+            rlog(T('❌ RTC 停止失敗：{0}', errText(em)), 'sys');
             return { ok: false, error: em };
         } catch (e) {
             var m3 = (e && e.message) || String(e);

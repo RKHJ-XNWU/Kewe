@@ -262,23 +262,23 @@ test('large playback backlog never cancels queued audio', () => {
     V.playCtx = null;
 });
 
-test('barge-in window queues translated audio instead of dropping it', () => {
-    // 漏译根因回归：旧实现在 bargeMuteUntil 内直接 return，译文帧永久丢失。
+test('smart barge-in is the default and old in-flight TTS is never replayed', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
-    assert(!/if \(Date\.now\(\) < \(V\.bargeMuteUntil \|\| 0\)\) return;/.test(src),
-        'translated frames must never be silently discarded');
-    assert(/deferAudio\(b64, rate, bits\)/.test(src), 'barge window must defer audio');
-    assert(/function flushDeferred/.test(src), 'deferred audio must be replayed later');
-    V.deferred = [];
-    V.deferredMs = 0;
-    V.playCtx = { currentTime: 0, destination: {} };
+    assert(/echoMode: 'smart'/.test(src), 'runtime default must be smart barge-in');
+    assert(/dsc_ast_echo'\) \|\| 'smart'/.test(src), 'first-open selector must default to smart');
+    assert(!/function (deferAudio|flushDeferred)/.test(src), 'old audio must not have a replay queue');
+    let buffersCreated = 0;
+    V.playCtx = {
+        currentTime: 0,
+        destination: {},
+        createBuffer() { buffersCreated++; throw new Error('old audio reached the decoder'); }
+    };
     V.bargeMuteUntil = Date.now() + 500;
+    V.sources = [];
     const pcm = Buffer.alloc(4); pcm.writeFloatLE(0.2, 0);
     T.playPcm(pcm.toString('base64'), 24000, 32);
-    assert.strictEqual(V.deferred.length, 1, 'frame must be queued, not dropped');
-    if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
-    V.deferred = [];
-    V.deferredMs = 0;
+    assert.strictEqual(buffersCreated, 0, 'old in-flight audio must be discarded before decoding');
+    assert.strictEqual(V.sources.length, 0, 'interrupted round must leave an empty playback queue');
     V.bargeMuteUntil = 0;
     V.playCtx = null;
 });

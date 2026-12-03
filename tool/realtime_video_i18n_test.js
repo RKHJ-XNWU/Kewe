@@ -105,6 +105,9 @@ test('video audio avoids clipping and mic bleed', () => {
     assert(/playComp\.ratio\.value = 20/.test(js), 'limiter ratio must be high enough to stop clipping');
     assert(/playHead/.test(js), 'playback needs a jitter buffer lead');
     assert(/linearRampToValueAtTime\(0\.0001/.test(js), 'stopping playback must fade out to avoid pops');
+    assert(!/autoGainControl: true/.test(js), 'capture AGC must not pump background noise');
+    const agcOff = js.match(/autoGainControl: false/g) || [];
+    assert.strictEqual(agcOff.length, 2, 'initial mic and mic recovery must both disable AGC');
 });
 
 test('call never answers before the user finishes speaking', () => {

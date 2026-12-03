@@ -4325,6 +4325,37 @@ var EDGE_VOICE_POOL = {
 
     window.dscLangName = dscLangName;
 
+    // 通话代理的错误由中文描述 + 动态原因组成，不能只对整句做一次词典查询。
+    // 先翻译完整文案，再拆出可翻译前缀；未知系统错误交给统一错误兜底，
+    // 避免非中文界面直接显示后端中文，同时尽量保留连接失败的具体原因。
+    function dscCallErrorText(raw) {
+        var s = String(raw == null ? '' : raw).trim();
+        if (!s) return '';
+        function gt(v) {
+            try {
+                if (window.I18N && typeof window.I18N.t === 'function') return window.I18N.t(v);
+            } catch (e) {}
+            return v;
+        }
+        var whole = gt(s);
+        if (whole !== s) return whole;
+        var m = /^([^:：]+[：:])([\s\S]*)$/.exec(s);
+        if (m) {
+            var head = gt(m[1]);
+            if (head !== m[1]) {
+                var tail = String(m[2] || '').trim();
+                var localizedTail = tail ? gt(tail) : '';
+                if (tail && localizedTail === tail && typeof window.dscLocalizeError === 'function') {
+                    localizedTail = window.dscLocalizeError(tail);
+                }
+                return head + (localizedTail || '');
+            }
+        }
+        if (typeof window.dscLocalizeError === 'function') return window.dscLocalizeError(s);
+        return whole;
+    }
+    window.dscCallErrorText = dscCallErrorText;
+
     function dscLangOptions() {
         return TRANSLATE_LANGS.map(function (x) {
             return { value: x.value, label: dscLangName(x.value) };

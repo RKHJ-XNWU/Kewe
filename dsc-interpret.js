@@ -83,10 +83,6 @@
         // 当成“太轻”而放大，听感就是持续的滋滋底噪与呼吸感。
         sentPeak: 0,
         sentActive: false,
-        // 抢话窗口内到达的译文：不再丢弃，排队等窗口结束补播（漏译根因）。
-        deferred: [],
-        deferredMs: 0,
-        deferTimer: null,
         // 播放接缝与停止的防爆音状态
         stopToken: 0,
         lastTail: null,
@@ -127,12 +123,13 @@
         bargeFrames: [],
         barging: false,
         bargeUntil: 0,
-        // 智能抢话确认后短暂丢弃在途 TTS，避免刚停掉又被下一包接上。
+        // 抢话确认后的短暂旧 TTS 隔离窗：窗内音频属于被打断的上一轮，
+        // 必须丢弃而不是延时补播，否则旧半句会在新一轮前重新响起。
         bargeMuteUntil: 0,
         // 智能抢话在播报期暂存的最近 0.5 秒麦克风帧（打断后补发）。
         bargeBuf: [],
         bargeBufSamples: 0,
-        echoMode: 'stable',
+        echoMode: 'smart',
         // 连续播报模式下的上行硬门控：播报期间麦克风整体不上行，
         // 防止外放被自己收回去形成“一句读十遍”的回授。
         echoGateActive: false,
@@ -506,8 +503,8 @@
             V.bargeBufSamples = 0;
             return frame;
         }
-        // 抢话确认后的 800ms 内，在途 TTS 包进入 deferred 队列延时补播，
-        // 不再直接丢弃（旧行为会把那半句译文永久丢掉，表现为漏译）。
+        // 抢话确认后的 800ms 隔离窗只拦截上一轮在途 TTS；新一轮上行
+        // 立即恢复，旧音频不再进入任何待播队列。
         var muteTts = now < (V.bargeMuteUntil || 0);
         // 200ms 尾音覆盖最后一包的房间混响；不用 ttsOn 的 UI 尾灯做门控。
         var playing = !muteTts && (Number(V.playUntilWall) || 0) + 200 > now;
@@ -561,8 +558,8 @@
                 V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
         }
         if (V.bargeMs >= 240 && now >= V.duckCooldown) {
-            // 真打断：停播 + 在途 TTS 转入 deferred 延时补播，并补发打断前 0.5 秒缓冲，
-            // 保证从第一个字开始，而不是从确认抢话那一刻才开始。
+            // 真打断：停播并清空旧音频队列，随后立即补发打断前 0.5 秒
+            // 麦克风缓冲，保证新一轮从第一个字开始识别。
             V.bargeMuteUntil = now + 800;
             stopAudio();
             V.bargeMs = 0;
@@ -983,40 +980,11 @@
         return 1;
     }
 
-    // 抢话窗口内不丢译文：排队，窗口结束后按原顺序补播。
-    // 旧实现 `if (now < bargeMuteUntil) return;` 直接把在途 TTS 帧扔掉，
-    // 那半句译文永远不会再出声 —— 这就是“偶尔漏译、短句丢失”的根因。
-    function deferAudio(b64, rate, bits) {
-        V.deferred.push({ b64: b64, rate: rate, bits: bits });
-        V.deferredMs += 120;
-        // 上限 8 秒：超出时丢最旧的一帧并记日志，字幕仍然完整保留。
-        while (V.deferredMs > 8000 && V.deferred.length) {
-            V.deferred.shift();
-            V.deferredMs -= 120;
-        }
-        if (V.deferTimer) clearTimeout(V.deferTimer);
-        var wait = Math.max(30, (V.bargeMuteUntil || 0) - Date.now() + 40);
-        V.deferTimer = setTimeout(flushDeferred, wait);
-    }
-
-    function flushDeferred() {
-        if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
-        if (!V.deferred.length) return;
-        if (Date.now() < (V.bargeMuteUntil || 0)) {
-            V.deferTimer = setTimeout(flushDeferred, 120);
-            return;
-        }
-        var list = V.deferred;
-        V.deferred = [];
-        V.deferredMs = 0;
-        for (var i = 0; i < list.length; i++) {
-            playPcm(list[i].b64, list[i].rate, list[i].bits);
-        }
-    }
-
     function playPcm(b64, rate, bits) {
         if (!V.playCtx || !b64) return;
-        if (Date.now() < (V.bargeMuteUntil || 0)) { deferAudio(b64, rate, bits); return; }
+        // 旧轮在途 TTS 不得延时补播：补播会让被打断的半句重新响起，
+        // 与新一轮译文串音。新一轮原话已在抢话瞬间完整补发给上游。
+        if (Date.now() < (V.bargeMuteUntil || 0)) return;
         try {
             var bytes = bytesFromB64(b64);
             var buf, ch, i;
@@ -1137,8 +1105,7 @@
         V.sentPeak = 0;
         V.lastTail = null;
         V.prevEnd = 0;
-        // 注意：deferred 队列刻意保留 —— 抢话只停“正在响的”，未播的译文
-        // 等窗口结束由 flushDeferred 补播，避免打断一次就漏一句。
+        // 不保留任何旧轮待播状态；下一轮从空队列开始，杜绝叠音和半句残留。
         var g = V.playGain, ctx = V.playCtx;
         var base = Number(V.playBaseGain) || 1;
         var token = ++V.stopToken;
@@ -1350,8 +1317,8 @@
             '    <label>' + esc(T('源语言')) + '<select id="dscAstSrc"></select></label>',
             '    <label>' + esc(T('目标语言')) + '<select id="dscAstTgt"></select></label>',
             '    <label>' + esc(T('播报与抢话')) + '<select id="dscAstEcho">',
-            '      <option value="stable">' + esc(T('连续播报（推荐，不误打断）')) + '</option>',
             '      <option value="smart">' + esc(T('智能抢话（持续人声才打断）')) + '</option>',
+            '      <option value="stable">' + esc(T('连续播报（推荐，不误打断）')) + '</option>',
             '      <option value="off">' + esc(T('耳机模式（关闭软件回声门控）')) + '</option>',
             '    </select></label>',
             '    <label id="dscAstVoiceRow">' + esc(T('音色')) + '<select id="dscAstVoice">',
@@ -1388,7 +1355,7 @@
         $('dscAstStop').addEventListener('click', stop);
         var echoSel = $('dscAstEcho');
         try {
-            var savedEcho = localStorage.getItem('dsc_ast_echo') || 'stable';
+            var savedEcho = localStorage.getItem('dsc_ast_echo') || 'smart';
             if (['smart', 'stable', 'off'].indexOf(savedEcho) >= 0) echoSel.value = savedEcho;
         } catch (e) {}
         V.echoMode = echoSel.value;
@@ -2102,9 +2069,6 @@
         V.barging = false;
         V.bargeUntil = 0;
         V.bargeMuteUntil = 0;
-        if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
-        V.deferred = [];
-        V.deferredMs = 0;
         stopAudio();
         if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
         V.ttsOn = false;
@@ -2192,8 +2156,6 @@
             drainPendingNow: drainPendingNow,
             onAudioFrame: onAudioFrame,
             playPcm: playPcm,
-            deferAudio: deferAudio,
-            flushDeferred: flushDeferred,
             playbackRateFor: playbackRateFor,
             astWsUrl: astWsUrl,
             publicVoiceOk: publicVoiceOk,

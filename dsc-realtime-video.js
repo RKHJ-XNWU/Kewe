@@ -445,6 +445,20 @@
         });
     }
 
+    // 后端错误是中文原文 + 动态原因，直接显示会在英文/韩文界面漏中文。
+    // 统一走共享本地化（dscCallErrorText），失败时才回退原文。
+    function callErr(raw) {
+        var s = String(raw == null ? '' : raw);
+        if (!s) return '';
+        if (typeof window.dscCallErrorText === 'function') {
+            try {
+                var v = window.dscCallErrorText(s);
+                if (v) return v;
+            } catch (e) {}
+        }
+        return s;
+    }
+
     function $(id) { return document.getElementById(id); }
 
     function newId() {
@@ -745,7 +759,7 @@
                 } else {
                     sb.disabled = true;
                     sb.textContent = tr('start');
-                    $('dscVcHint').textContent = (V.status && V.status.reason) ? V.status.reason : tr('configMissing');
+                    $('dscVcHint').textContent = (V.status && V.status.reason) ? callErr(V.status.reason) : tr('configMissing');
                 }
             })
             .catch(function () {
@@ -856,7 +870,7 @@
     async function startCall() {
         if (V.active || V.connecting) return;
         if (!V.status || !V.status.available) {
-            $('dscVcHint').textContent = (V.status && V.status.reason) ? V.status.reason : tr('configMissing');
+            $('dscVcHint').textContent = (V.status && V.status.reason) ? callErr(V.status.reason) : tr('configMissing');
             return;
         }
         V.connecting = true;
@@ -885,7 +899,8 @@
                 audio: {
                     echoCancellation: true,
                     noiseSuppression: true,
-                    autoGainControl: true,
+                    // 保留硬件 AEC/ANS；关闭 AGC，避免静音段被抬增益后产生底噪呼吸感。
+                    autoGainControl: false,
                     channelCount: 1
                 },
                 video: false
@@ -1048,7 +1063,8 @@
                 audio: {
                     echoCancellation: true,
                     noiseSuppression: true,
-                    autoGainControl: true,
+                    // 保留硬件 AEC/ANS；关闭 AGC，避免静音段被抬增益后产生底噪呼吸感。
+                    autoGainControl: false,
                     channelCount: 1
                 },
                 video: false
@@ -1804,7 +1820,7 @@
         if (!code && /^未找到 ffmpeg|ffmpeg.*(not found|No such file or directory|ENOENT)/i.test(msg)) {
             return tr('shareFfmpegMissing');
         }
-        return tr('shareAdbFail', msg || code);
+        return tr('shareAdbFail', msg ? callErr(msg) : code);
     }
 
     function startAdbScreenShare() {
@@ -2342,7 +2358,7 @@
         }
         if (t === 'error') {
             var msg = m.message || (m.error && (m.error.message || m.error)) || tr('network');
-            vcToast(msg, 'error');
+            vcToast(callErr(msg), 'error');
             return;
         }
     }

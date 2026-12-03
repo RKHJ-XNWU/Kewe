@@ -1539,3 +1539,86 @@ I18N.add('en', { '聚维': 'KEWE' });
 I18N.add('ko', { '聚维': 'KEWE' });
 I18N.add('ru', { '聚维': 'KEWE' });
 I18N.add('fr', { '聚维': 'KEWE' });
+
+// ------------------------------------------------------------------
+// 2026-12-03 通话代理动态错误：中文原文 + 后端原因，六语必须能整句/前缀翻译
+//   （dscCallErrorText 先整句查、再拆「前缀：原因」查，避免非中文界面漏中文）
+// ------------------------------------------------------------------
+I18N.add('zh', {
+    "无法连接到端到端语音服务：": "无法连接到端到端语音服务：",
+    "无法连接到实时音视频服务：": "无法连接到实时音视频服务：",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。",
+    "RTC AppId 未设置": "RTC AppId 未设置",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId 未设置（请在设置界面或请求中指定）",
+    "通话记录保存失败：{0}": "通话记录保存失败：{0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "通话记录格式无效：需要五段并以 | 结尾"
+});
+I18N.add('ja', {
+    "无法连接到端到端语音服务：": "エンドツーエンド音声サービスに接続できません：",
+    "无法连接到实时音视频服务：": "リアルタイム音声映像サービスに接続できません：",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "エンドツーエンド音声サービスの認証情報が未設定です。設定画面で豆包音声 API Key を入力してください。",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "リアルタイム音声映像サービスの認証情報が未設定です。設定画面で豆包音声 API Key を入力してください。",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "エンドツーエンド音声サービスには豆包音声コンソールの API Key が別途必要です（方舟の API Key では 401 が返ります）",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "リアルタイム音声映像サービスには豆包音声コンソールの API Key が必要です（方舟の API Key では通常 401 になります）",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "RTC の AccessKey / SecretKey が未設定です。設定画面で入力してください。",
+    "RTC AppId 未设置": "RTC AppId が未設定です",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId が未設定です（設定画面またはリクエストで指定してください）",
+    "通话记录保存失败：{0}": "通話記録の保存に失敗しました：{0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "通話記録の形式が無効です：5 区切りで | で終わる必要があります"
+});
+I18N.add('en', {
+    "无法连接到端到端语音服务：": "Cannot connect to the end-to-end voice service: ",
+    "无法连接到实时音视频服务：": "Cannot connect to the realtime video service: ",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "End-to-end voice service credentials are not set. Enter the Doubao voice API key in Settings.",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "Realtime video service credentials are not set. Enter the Doubao voice API key in Settings.",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "The end-to-end voice service needs a separate Doubao voice console API key (an Ark API key returns 401)",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "The realtime video service needs a Doubao voice console API key (an Ark API key usually returns 401)",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "RTC AccessKey / SecretKey are not set. Enter them in Settings.",
+    "RTC AppId 未设置": "RTC AppId is not set",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId is not set (specify it in Settings or in the request)",
+    "通话记录保存失败：{0}": "Failed to save the call record: {0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "Invalid call record format: five fields ending with |"
+});
+I18N.add('ko', {
+    "无法连接到端到端语音服务：": "엔드투엔드 음성 서비스에 연결할 수 없습니다: ",
+    "无法连接到实时音视频服务：": "실시간 음성영상 서비스에 연결할 수 없습니다: ",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "엔드투엔드 음성 서비스 인증 정보가 설정되지 않았습니다. 설정 화면에서 더우바오 음성 API Key를 입력하세요.",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "실시간 음성영상 서비스 인증 정보가 설정되지 않았습니다. 설정 화면에서 더우바오 음성 API Key를 입력하세요.",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "엔드투엔드 음성 서비스에는 더우바오 음성 콘솔 API Key가 별도로 필요합니다 (아크 API Key는 401을 반환합니다)",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "실시간 음성영상 서비스에는 더우바오 음성 콘솔 API Key가 필요합니다 (아크 API Key는 보통 401이 됩니다)",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "RTC AccessKey / SecretKey가 설정되지 않았습니다. 설정 화면에서 입력하세요.",
+    "RTC AppId 未设置": "RTC AppId가 설정되지 않았습니다",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId가 설정되지 않았습니다 (설정 화면 또는 요청에서 지정하세요)",
+    "通话记录保存失败：{0}": "통화 기록 저장에 실패했습니다: {0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "통화 기록 형식이 잘못되었습니다: 5개 구분이며 | 로 끝나야 합니다"
+});
+I18N.add('ru', {
+    "无法连接到端到端语音服务：": "Не удалось подключиться к сквозному голосовому сервису: ",
+    "无法连接到实时音视频服务：": "Не удалось подключиться к сервису видеозвонка в реальном времени: ",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "Учётные данные сквозного голосового сервиса не заданы. Введите API-ключ голосового сервиса Doubao в настройках.",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "Учётные данные сервиса видеозвонка не заданы. Введите API-ключ голосового сервиса Doubao в настройках.",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "Сквозному голосовому сервису нужен отдельный API-ключ консоли Doubao (ключ Ark возвращает 401)",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "Сервису видеозвонка нужен API-ключ консоли Doubao (ключ Ark обычно даёт 401)",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "RTC AccessKey / SecretKey не заданы. Введите их в настройках.",
+    "RTC AppId 未设置": "RTC AppId не задан",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId не задан (укажите в настройках или в запросе)",
+    "通话记录保存失败：{0}": "Не удалось сохранить запись звонка: {0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "Неверный формат записи звонка: нужно пять полей и завершающий |"
+});
+I18N.add('fr', {
+    "无法连接到端到端语音服务：": "Connexion au service vocal de bout en bout impossible : ",
+    "无法连接到实时音视频服务：": "Connexion au service vidéo en temps réel impossible : ",
+    "端到端语音服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "Les identifiants du service vocal de bout en bout ne sont pas configurés. Saisissez la clé API vocale Doubao dans les réglages.",
+    "端到端实时音视频服务的认证信息未设置。请在设置界面输入豆包语音 API Key。": "Les identifiants du service vidéo ne sont pas configurés. Saisissez la clé API vocale Doubao dans les réglages.",
+    "端到端语音服务需要另外提供豆包语音控制台的 API Key（用方舟的 API Key 会返回 401）": "Le service vocal de bout en bout exige une clé API de la console vocale Doubao (une clé Ark renvoie 401)",
+    "实时音视频服务需要豆包语音控制台的 API Key（方舟 API Key 通常会 401）": "Le service vidéo exige une clé API de la console vocale Doubao (une clé Ark renvoie généralement 401)",
+    "RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。": "Les AccessKey / SecretKey RTC ne sont pas configurés. Saisissez-les dans les réglages.",
+    "RTC AppId 未设置": "RTC AppId non configuré",
+    "RoomId 未设置（请在设置界面或请求中指定）": "RoomId non configuré (précisez-le dans les réglages ou la requête)",
+    "通话记录保存失败：{0}": "Échec de l'enregistrement de l'appel : {0}",
+    "通话记录格式无效：需要五段并以 | 结尾": "Format d'enregistrement d'appel invalide : cinq champs terminés par |"
+});

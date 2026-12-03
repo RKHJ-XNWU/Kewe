@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
+const vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-duplex.js'), 'utf8');
 assert(src.includes('D.micSink'), 'duplex mic sink must exist');
 assert(/D\.micSink\.gain\.value = 0/.test(src), 'duplex mic sink must be zero gain');
@@ -16,10 +17,28 @@ assert(src.includes('ensurePlayGraph'), 'duplex playback graph must exist');
 assert(/threshold\.value = -2\.5/.test(src), 'duplex limiter threshold must only catch peaks');
 assert(/ratio\.value = 20/.test(src), 'duplex limiter ratio must be high enough to stop clipping');
 assert(src.includes('D.playHead'), 'duplex playback must use a jitter buffer lead');
+assert(/echoCancellation: true[\s\S]{0,180}noiseSuppression: true[\s\S]{0,220}autoGainControl: false/.test(src),
+    'keep hardware AEC/ANS but disable gain pumping');
+assert(!/autoGainControl: true/.test(src), 'capture AGC must stay disabled');
 assert(/function noteMicLevel/.test(src), 'duplex call must detect local speech before answering');
 assert(/function resolveHold/.test(src), 'duplex call must hold premature responses');
 assert(/type: 'response\.cancel'/.test(src), 'duplex premature response must be cancelled');
 assert(!src.includes('0.00002'), 'duplex background anchor must not hum');
 assert(!src.includes('0.000001'), 'duplex keepalive must not hum');
 
-console.log('DUPLEX_AUDIO_TEST_PASS=1');
+// 文本流必须兼容增量、累计全文和重叠修订；重复片段不能进入气泡或兜底 TTS。
+const mergeStart = src.indexOf('    function transcriptKey(s)');
+const mergeEnd = src.indexOf('    // ------------------------------------------------------------\n    // 下行事件', mergeStart);
+assert(mergeStart >= 0 && mergeEnd > mergeStart, 'duplex transcript merge must exist');
+const mergeContext = vm.createContext({});
+vm.runInContext(src.slice(mergeStart, mergeEnd), mergeContext);
+const merge = mergeContext.mergeTranscript;
+assert.strictEqual(merge('Goodbye. ', 'See you next time.'), 'Goodbye. See you next time.');
+assert.strictEqual(merge('Goodbye. ', 'Goodbye. See you next time.'), 'Goodbye. See you next time.');
+assert.strictEqual(merge('Goodbye. See ', 'See you next time.'), 'Goodbye. See you next time.');
+assert.strictEqual(merge('Goodbye. See you next time.', 'See you next time.'), 'Goodbye. See you next time.');
+assert.strictEqual(merge('Goodbye. See you next time.', ''), 'Goodbye. See you next time.');
+assert(src.includes('D.curText = mergeTranscript(D.curText, dl)'), 'output deltas must use dedup merge');
+assert(src.includes('D.pendingSay = mergeTranscript(D.pendingSay, tx)'), 'fallback TTS must use dedup merge');
+
+console.log('DUPLEX_AUDIO_TEST_PASS=6');

@@ -207,6 +207,17 @@ String _callLangSuffix(String lang) {
   return dbCallLangInstruction(raw, uiLang: code);
 }
 
+// 告别语是模型实时生成的，不是前端 locale 词条。把约束放在默认通话
+// 提示词里，才能同时约束原生 PCM 与文字流，而不是事后只修字幕。
+const String _dbFarewellRule = '\nFarewell rule: keep call-ending farewells natural and concise; '
+    'do not repeat words or phrases. In English, use "Goodbye. See you next time." '
+    'without adding another farewell fragment.';
+
+String _withFarewellRule(String base, String extra) {
+  final prompt = extra.isEmpty ? base : '$base$extra';
+  return '$prompt$_dbFarewellRule';
+}
+
 String dbDuplexSystemPrompt(String lang) {
   final raw = lang.trim().toLowerCase();
   final code = dsNormalizeLang(lang);
@@ -214,7 +225,7 @@ String dbDuplexSystemPrompt(String lang) {
   // 6 种界面语言之外还有 31 种通话语言：基础提示用英文，再追加硬约束，
   // 防止模型把德语/西班牙语/印地语等自动折叠成英语。
   final extra = raw == 'auto' ? '' : dbCallLangInstruction(raw, uiLang: code);
-  return extra.isEmpty ? base : '$base$extra';
+  return _withFarewellRule(base, extra);
 }
 
 /// 实时音视频提示词：在语音版本上增加「看画面」的行为约束。
@@ -223,7 +234,7 @@ String dbVideoSystemPrompt(String lang) {
   final code = dsNormalizeLang(lang);
   final base = _dbVideoCallPrompt[code] ?? _dbVideoCallPrompt['en']!;
   final extra = raw == 'auto' ? '' : dbCallLangInstruction(raw, uiLang: code);
-  return extra.isEmpty ? base : '$base$extra';
+  return _withFarewellRule(base, extra);
 }
 
 // ------------------------------------------------------------
