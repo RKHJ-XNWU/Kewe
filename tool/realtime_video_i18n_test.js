@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+/* 实时视频通话 UI 回归：六语文案齐全、顶部消息栏、错误 Toast 不铺满屏。 */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const js = fs.readFileSync(path.join(__dirname, '..', 'dsc-realtime-video.js'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '..', 'dsc-realtime-video.css'), 'utf8');
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('ok', passed, name); }
+
+function langBlocks() {
+    const start = js.indexOf('    var L = {');
+    const end = js.indexOf('    };', start);
+    assert(start > 0 && end > start, 'L dictionary missing');
+    const block = js.slice(start, end);
+    const langs = ['zh', 'ja', 'en', 'ko', 'ru', 'fr'];
+    const pos = {};
+    for (const l of langs) {
+        const m = new RegExp('^        ' + l + ': \\{', 'm').exec(block);
+        assert(m, 'language block missing: ' + l);
+        pos[l] = m.index;
+    }
+    const out = {};
+    for (let i = 0; i < langs.length; i++) {
+        const a = pos[langs[i]];
+        const b = i + 1 < langs.length ? pos[langs[i + 1]] : block.length;
+        const body = block.slice(a, b);
+        out[langs[i]] = new Set(Array.from(body.matchAll(/(?:^|[,{]\s*)([A-Za-z][A-Za-z0-9_]*)\s*:/gm), m => m[1]));
+    }
+    return out;
+}
+
+test('six languages expose exactly the same key set', () => {
+    const packs = langBlocks();
+    const base = packs.zh;
+    assert(base.size >= 80, 'unexpectedly small dictionary: ' + base.size);
+    for (const l of Object.keys(packs)) {
+        assert.deepStrictEqual([...packs[l]].sort(), [...base].sort(), 'key mismatch: ' + l);
+    }
+});
+
+test('every tr() key is defined in all six languages', () => {
+    const packs = langBlocks();
+    const used = new Set(Array.from(js.matchAll(/\btr\(\s*'([A-Za-z][A-Za-z0-9_]*)'/g), m => m[1]));
+    assert(used.size > 50, 'too few tr() calls found: ' + used.size);
+    for (const l of Object.keys(packs)) {
+        const missing = [...used].filter(k => !packs[l].has(k));
+        assert.deepStrictEqual(missing, [], 'missing tr key in ' + l + ': ' + missing.join(','));
+    }
+});
+
+test('config-missing hint exists in every language and is not Chinese in ja', () => {
+    const a = js.indexOf('        ja: {');
+    const b = js.indexOf('        en: {');
+    const ja = js.slice(a, b);
+    assert(/configMissing: '[^']*API Key/.test(ja), 'ja configMissing missing');
+    assert(!/configMissing: '[^']*(配置不完整|请检查)/.test(ja), 'ja configMissing contains Chinese');
+});
+
+test('Japanese no longer falls back to Chinese for fatal call errors', () => {
+    const a = js.indexOf('        ja: {');
+    const b = js.indexOf('        en: {');
+    assert(a > 0 && b > a);
+    const ja = js.slice(a, b);
+    assert(!/upstreamFail: '[^']*无法连接/.test(ja), 'ja upstreamFail still Chinese');
+    assert(!/endedRemote: '通话已断开'/.test(ja), 'ja endedRemote still Chinese');
+    assert(/upstreamFail: 'リアルタイム映像通話サービスに接続できません/.test(ja));
+    assert(/endedRemote: '通話が切断されました'/.test(ja));
+});
+
+test('message strip is pinned to the top, not the bottom controls', () => {
+    assert(/\.dsc-vc-subs\s*\{[^}]*top:\s*calc\(64px/.test(css), 'subs should sit under the top bar');
+    assert(!/\.dsc-vc-subs\s*\{[^}]*bottom:\s*calc\(148px/.test(css), 'subs still pinned to bottom');
+    assert(/\.dsc-vc-sub \.txt\s*\{[^}]*-webkit-line-clamp:\s*2/.test(css), 'default caption should clamp to 2 lines');
+    assert(/\.dsc-vc-subs\s*\{[^}]*box-sizing:\s*border-box/.test(css), 'subs max-height must include padding');
+});
+
+test('long errors cannot cover the video', () => {
+    assert(/\.dsc-vc-toast\s*\{[^}]*max-height:\s*min\(24vh, 200px\)/.test(css), 'toast needs a height cap');
+    assert(/\.dsc-vc-toast\s*\{[^}]*overflow-y:\s*auto/.test(css), 'toast should scroll instead of growing');
+    assert(/full\.length > 360/.test(js), 'front-end should compact huge stderr');
+    assert(/\.dsc-vc-toast\.show\s*\{[^}]*pointer-events:\s*auto/.test(css), 'only visible toast should accept taps');
+});
+
+console.log('REALTIME_VIDEO_UI_TESTS_PASS=' + passed);

@@ -680,13 +680,9 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
     screenStarting = false;
     screenOn = true;
     screenSeq = 0;
-    sendClient(<String, dynamic>{
-      'type': 'screen_share.started',
-      'source': 'adb',
-      'fps': 2,
-    });
     logp('🖥️ 通话内屏幕共享已开始（服务端 ADB 注入）');
     var fails = 0;
+    var announced = false;
     try {
       while (screenOn && !closed) {
         final started = DateTime.now();
@@ -717,6 +713,16 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
         } catch (e) {
           sendScreenError('upstream_write_failed', '$e');
           break;
+        }
+        // 第一帧真正编码并成功写入上游后再宣告 started：否则用户会先看到
+        // “已开启”，紧接着又收到“采集失败/写入失败”，误以为共享成功过。
+        if (!announced) {
+          announced = true;
+          sendClient(<String, dynamic>{
+            'type': 'screen_share.started',
+            'source': 'adb',
+            'fps': 2,
+          });
         }
         if (screenPreview) {
           sendClient(<String, dynamic>{

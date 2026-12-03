@@ -128,6 +128,31 @@ String ffmpegLookupTried() => _ffmpegTried;
 int _pngInt(Uint8List b, int at) =>
     (b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3];
 
+/// 错误信息落库/回前端前压成一行，避免 ffmpeg 多行 stderr 撑爆 Toast。
+String _shortErr(String s, [int max = 280]) {
+  var t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (t.length > max) t = '${t.substring(0, max)}…';
+  return t;
+}
+
+/// PNG 必须完整到 IEND；缺尾的截图 ffmpeg 会报 0 bytes left。
+bool _completePng(Uint8List b) {
+  if (b.length < 20) return false;
+  final n = b.length;
+  return b[n - 12] == 0 &&
+      b[n - 11] == 0 &&
+      b[n - 10] == 0 &&
+      b[n - 9] == 0 &&
+      b[n - 8] == 0x49 &&
+      b[n - 7] == 0x45 &&
+      b[n - 6] == 0x4E &&
+      b[n - 5] == 0x44 &&
+      b[n - 4] == 0xAE &&
+      b[n - 3] == 0x42 &&
+      b[n - 2] == 0x60 &&
+      b[n - 1] == 0x82;
+}
+
 /// 把 `screencap -p` 的 PNG 转成官方推荐的 720p JPEG。
 ///
 /// · 竖屏按短边 720 缩放（720×N），横屏按高 720 缩放（N×720），
@@ -144,6 +169,10 @@ Future<Uint8List?> pngToJpeg720(Uint8List png) async {
     _screenErr = '截图不是有效 PNG';
     return null;
   }
+  if (!_completePng(png)) {
+    _screenErr = '截图不完整（PNG 缺少 IEND，adb 传输被截断）';
+    return null;
+  }
   final w = _pngInt(png, 16);
   final h = _pngInt(png, 20);
   if (w <= 0 || h <= 0) {
@@ -157,6 +186,12 @@ Future<Uint8List?> pngToJpeg720(Uint8List png) async {
       '-hide_banner',
       '-loglevel',
       'error',
+      // 强制 PNG 管道解码；部分 Termux ffmpeg 对无扩展名 stdin 会误探测。
+      '-f',
+      'png_pipe',
+      // 截图偶发 CRC 小错误时尽量解出可用帧，而不是整帧丢弃。
+      '-err_detect',
+      'ignore_err',
       '-i',
       'pipe:0',
       '-vf',
@@ -180,7 +215,7 @@ Future<Uint8List?> pngToJpeg720(Uint8List png) async {
   if (r.code != 0 || out.length < 4) {
     final detail = r.err.trim();
     _screenErr = detail.isNotEmpty
-        ? 'ffmpeg 编码失败：$detail'
+        ? 'ffmpeg 编码失败：${_shortErr(detail)}'
         : 'ffmpeg 编码失败（退出码 ${r.code}）';
     if (r.timedOut) {
       _screenErr = 'ffmpeg 编码超时';
@@ -205,7 +240,7 @@ Future<Uint8List?> captureScreenJpeg() async {
   final png = await adbScreencapPng();
   if (png == null) {
     final adbErr = adbLastError().trim();
-    _screenErr = adbErr.isEmpty ? 'adb 抓屏失败' : adbErr;
+    _screenErr = adbErr.isEmpty ? 'adb 抓屏失败（截图被截断或 adb 掉线）' : _shortErr(adbErr);
     return null;
   }
   return pngToJpeg720(png);

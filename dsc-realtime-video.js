@@ -108,7 +108,10 @@
         savePromise: null,
         pageHideBound: false,
         connectTimer: null,
-        bgAnchor: null
+        bgAnchor: null,
+        wakeLock: null,
+        micWatchdog: null,
+        micBusy: false
     };
 
     // ------------------------------------------------------------
@@ -153,7 +156,7 @@
             saveFail: '通话记录保存失败：{0}', camFail: '无法打开摄像头：{0}',
             micFail: '无法使用麦克风：{0}', connFail: '连接失败：{0}',
             upstreamFail: '实时音视频服务连接失败：{0}', endedRemote: '通话已断开',
-            loading: '正在检查配置…', network: '网络异常', mins: '分钟', secs: '秒',
+            configMissing: '配置不完整，请检查 API Key', loading: '正在检查配置…', network: '网络异常', mins: '分钟', secs: '秒',
             noRecords: '暂无记录', historySub: '只读 · 支持单条/批量删除与一键清空',
             userFallback: '用户', saved: '通话记录已保存', selected: '已选 {0} 条',
             camUnsupported: '当前环境不支持摄像头（需要 HTTPS 或 localhost）',
@@ -196,8 +199,8 @@
             readonly: '閲覧専用・編集不可', detail: '通話詳細', back: '戻る',
             saveFail: '通話記録の保存に失敗：{0}', camFail: 'カメラを開けません：{0}',
             micFail: 'マイクを使用できません：{0}', connFail: '接続に失敗：{0}',
-            upstreamFail: '无法连接实时音视频服务：{0}', endedRemote: '通话已断开',
-            loading: '設定を確認しています…', network: 'ネットワーク異常', mins: '分', secs: '秒',
+            upstreamFail: 'リアルタイム映像通話サービスに接続できません：{0}', endedRemote: '通話が切断されました',
+            configMissing: '設定が不完全です。API Key を確認してください', loading: '設定を確認しています…', network: 'ネットワーク異常', mins: '分', secs: '秒',
             noRecords: '記録なし', historySub: '閲覧専用・単件/一括削除と全削除に対応',
             userFallback: 'ユーザー', saved: '通話記録を保存しました', selected: '{0} 件選択中',
             camUnsupported: 'この環境ではカメラを使用できません（HTTPS または localhost が必要）',
@@ -241,7 +244,7 @@
             saveFail: 'Failed to save call record: {0}', camFail: 'Cannot open camera: {0}',
             micFail: 'Cannot use microphone: {0}', connFail: 'Connection failed: {0}',
             upstreamFail: 'Realtime video service connection failed: {0}', endedRemote: 'Call disconnected',
-            loading: 'Checking configuration…', network: 'Network error', mins: 'min', secs: 'sec',
+            configMissing: 'Configuration incomplete. Check the API key', loading: 'Checking configuration…', network: 'Network error', mins: 'min', secs: 'sec',
             noRecords: 'No records', historySub: 'Read-only · single/batch delete and clear all',
             userFallback: 'User', saved: 'Call record saved', selected: '{0} selected',
             camUnsupported: 'Camera is unavailable in this environment (HTTPS or localhost required)',
@@ -285,7 +288,7 @@
             saveFail: '통화 기록 저장 실패: {0}', camFail: '카메라를 열 수 없습니다: {0}',
             micFail: '마이크를 사용할 수 없습니다: {0}', connFail: '연결 실패: {0}',
             upstreamFail: '실시간 영상 통화 서비스 연결 실패: {0}', endedRemote: '통화가 끊겼습니다',
-            loading: '설정 확인 중…', network: '네트워크 오류', mins: '분', secs: '초',
+            configMissing: '구성이 불완전합니다. API Key를 확인하세요', loading: '설정 확인 중…', network: '네트워크 오류', mins: '분', secs: '초',
             noRecords: '기록 없음', historySub: '읽기 전용 · 단일/일괄 삭제 및 전체 삭제 지원',
             userFallback: '사용자', saved: '통화 기록이 저장되었습니다', selected: '{0}개 선택됨',
             camUnsupported: '현재 환경에서는 카메라를 사용할 수 없습니다(HTTPS 또는 localhost 필요)',
@@ -329,7 +332,7 @@
             saveFail: 'Не удалось сохранить запись: {0}', camFail: 'Не удалось открыть камеру: {0}',
             micFail: 'Не удалось использовать микрофон: {0}', connFail: 'Ошибка подключения: {0}',
             upstreamFail: 'Нет подключения к сервису видеозвонка: {0}', endedRemote: 'Звонок прерван',
-            loading: 'Проверка настроек…', network: 'Ошибка сети', mins: 'мин', secs: 'сек',
+            configMissing: 'Конфигурация неполная. Проверьте API-ключ', loading: 'Проверка настроек…', network: 'Ошибка сети', mins: 'мин', secs: 'сек',
             noRecords: 'Нет записей', historySub: 'Только чтение · удаление по одной, пакетно и полностью',
             userFallback: 'Пользователь', saved: 'Запись звонка сохранена', selected: 'Выбрано: {0}',
             camUnsupported: 'Камера недоступна в этой среде (нужен HTTPS или localhost)',
@@ -373,7 +376,7 @@
             saveFail: 'Échec de l’enregistrement : {0}', camFail: 'Impossible d’ouvrir la caméra : {0}',
             micFail: 'Impossible d’utiliser le micro : {0}', connFail: 'Échec de connexion : {0}',
             upstreamFail: 'Connexion au service vidéo impossible : {0}', endedRemote: 'Appel interrompu',
-            loading: 'Vérification de la configuration…', network: 'Erreur réseau', mins: 'min', secs: 's',
+            configMissing: 'Configuration incomplète. Vérifiez la clé API', loading: 'Vérification de la configuration…', network: 'Erreur réseau', mins: 'min', secs: 's',
             noRecords: 'Aucun enregistrement', historySub: 'Lecture seule · suppression unitaire, groupée et totale',
             userFallback: 'Utilisateur', saved: 'Appel enregistré', selected: '{0} sélectionné(s)',
             camUnsupported: 'Caméra indisponible dans cet environnement (HTTPS ou localhost requis)',
@@ -556,6 +559,8 @@
         updateMicUi();
         updateTorchUi();
         updateShareUi();
+        // 通话中切换界面语言时，顶部消息栏的“你/豆包”和展开按钮也要跟着变。
+        if (V.turns && V.turns.length) renderSubs();
     }
 
     // ------------------------------------------------------------
@@ -823,6 +828,8 @@
             endToStart();
             return;
         }
+        requestWakeLock();
+        startMicWatchdog();
 
         // 摄像头是可选能力：拒绝也不阻断语音，只显示“摄像头已关闭”。
         await tryCamera(V.camFacing, true);
@@ -890,6 +897,8 @@
 
     function endToStart() {
         if (V.connectTimer) { clearTimeout(V.connectTimer); V.connectTimer = null; }
+        stopMicWatchdog();
+        releaseWakeLock();
         cleanupAudio();
         stopCamera();
         var st = $('dscVcStart');
@@ -905,6 +914,85 @@
     // ------------------------------------------------------------
     // 音频采集 / 播放
     // ------------------------------------------------------------
+    // ------------------------------------------------------------
+    // 后台保活：屏幕 Wake Lock + 麦克风轨看门狗
+    // ------------------------------------------------------------
+    async function requestWakeLock() {
+        if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+        if (V.wakeLock) return;
+        try {
+            var lock = await navigator.wakeLock.request('screen');
+            V.wakeLock = lock;
+            lock.addEventListener('release', function () {
+                if (V.wakeLock === lock) V.wakeLock = null;
+                // 系统在切后台/锁屏时会主动释放；回到前台再申请。
+                if (V.active && !document.hidden) requestWakeLock();
+            });
+        } catch (e) {}
+    }
+
+    function releaseWakeLock() {
+        try { if (V.wakeLock) V.wakeLock.release(); } catch (e) {}
+        V.wakeLock = null;
+    }
+
+    function startMicWatchdog() {
+        stopMicWatchdog();
+        V.micWatchdog = setInterval(function () {
+            if (!V.active && !V.connecting) return;
+            if (document.hidden) return;
+            ensureMicAlive();
+        }, 2500);
+    }
+
+    function stopMicWatchdog() {
+        if (V.micWatchdog) clearInterval(V.micWatchdog);
+        V.micWatchdog = null;
+    }
+
+    async function ensureMicAlive() {
+        if (V.micBusy) return;
+        var live = false;
+        try {
+            live = !!(V.micStream && V.micStream.getAudioTracks().some(function (t) {
+                return t.readyState === 'live';
+            }));
+        } catch (e) {}
+        if (live) {
+            resumeAudio();
+            return;
+        }
+        if (!V.active && !V.connecting) return;
+        V.micBusy = true;
+        try {
+            var mic = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                    channelCount: 1
+                },
+                video: false
+            });
+            var old = V.micStream;
+            V.micStream = mic;
+            if (V.ac && V.proc) {
+                try { if (V.src) V.src.disconnect(); } catch (e) {}
+                V.src = V.ac.createMediaStreamSource(mic);
+                V.src.connect(V.proc);
+                if (V.ac.state === 'suspended') V.ac.resume();
+            } else {
+                initAudio(mic);
+            }
+            try { if (old) old.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+            setCenterStatus(tr('listening'));
+        } catch (e) {
+            setCenterStatus(tr('micFail', e && e.message ? e.message : e));
+        } finally {
+            V.micBusy = false;
+        }
+    }
+
     function initAudio(stream) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) throw new Error('AudioContext unavailable');
@@ -1601,6 +1689,8 @@
         }
         var bar = $('dscVcShareBar');
         if (bar) bar.classList.toggle('show', !!V.sharing);
+        var call = $('dscVcCall');
+        if (call) call.classList.toggle('sharing', !!V.sharing);
         var txt = $('dscVcShareText');
         if (txt) txt.textContent = tr('sharingBar');
     }
@@ -2128,9 +2218,10 @@
     }
 
     function subNeedsExpand(text) {
-        // 2026-12-02：完整字幕由外层容器统一滚动，不再用“展开/收起”控制截断。
-        // 返回 false 会让旧的展开按钮隐藏，避免用户误以为必须点一下才能看全文。
-        return false;
+        // 顶部消息栏默认只占两行，长内容点一下再展开；
+        // 这样既保留完整字幕，又不会把中间的摄像头画面盖住。
+        var s = String(text || '');
+        return s.length > 56 || s.indexOf('\n') >= 0;
     }
 
     function syncSubRow(row, t) {
@@ -2330,6 +2421,8 @@
         try { if (V.ws) V.ws.close(1000, 'client close'); } catch (e) {}
         V.ws = null;
         stopPlayback();
+        stopMicWatchdog();
+        releaseWakeLock();
         cleanupAudio();
         stopScreenShare(false);
         setTorch(false);
@@ -2600,7 +2693,10 @@
             el.className = 'dsc-vc-toast';
             document.body.appendChild(el);
         }
-        el.textContent = msg;
+        var full = String(msg == null ? '' : msg).replace(/\s+/g, ' ').trim();
+        // Toast 只展示一行化解法：超长 ffmpeg stderr 不能铺满整屏。
+        el.textContent = full.length > 360 ? full.slice(0, 360) + '…' : full;
+        el.title = full;
         el.className = 'dsc-vc-toast show ' + (type || 'info');
         clearTimeout(el._t);
         el._t = setTimeout(function () { el.className = 'dsc-vc-toast'; }, 2600);
@@ -2665,7 +2761,7 @@
         $('dscVcDelSel').addEventListener('click', deleteSelected);
         $('dscVcClearAll').addEventListener('click', clearAllHistory);
 
-        window.addEventListener('pageshow', resumeAudio);
+        window.addEventListener('pageshow', function () { resumeAudio(); ensureMicAlive(); });
                 document.addEventListener('dsc:langchange', function () {
             applyLang();
             if (V.histOpen) renderHistory();
@@ -2674,8 +2770,12 @@
         document.addEventListener('visibilitychange', function () {
             if (!V.open) return;
             // 切到其他 App/桌面时不能停麦克风、WebSocket 或 AudioContext；
-            // 先恢复被系统挂起的上下文，再处理摄像头/预览。
+            // 先恢复被系统挂起的上下文，再重新申请 Wake Lock / 检查麦克风轨。
             resumeAudio();
+            if (!document.hidden) {
+                requestWakeLock();
+                ensureMicAlive();
+            }
             // 手机屏幕共享由服务端采集并注入上游，切后台不会中断；
             // 这里只关掉下行的预览帧，避免浏览器在后台堆积几十 MB 的 JPEG。
             if (V.adbSharing) {

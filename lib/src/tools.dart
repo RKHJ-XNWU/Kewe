@@ -190,6 +190,25 @@ Future<ProcResult> runViaAdb(String cmdStr, {Duration? timeout}) async {
   return ProcResult(out, r.code, r.timedOut);
 }
 
+/// PNG 是否完整到 IEND：只校验签名不够，adb 传输被截断时也能过签名，
+/// 但 ffmpeg 会在解码尾部报 `0 bytes left / Invalid data`。
+bool _pngHasIend(Uint8List b) {
+  if (b.length < 20) return false;
+  final n = b.length;
+  return b[n - 12] == 0 &&
+      b[n - 11] == 0 &&
+      b[n - 10] == 0 &&
+      b[n - 9] == 0 &&
+      b[n - 8] == 0x49 &&
+      b[n - 7] == 0x45 &&
+      b[n - 6] == 0x4E &&
+      b[n - 5] == 0x44 &&
+      b[n - 4] == 0xAE &&
+      b[n - 3] == 0x42 &&
+      b[n - 2] == 0x60 &&
+      b[n - 1] == 0x82;
+}
+
 /// 通过 `adb exec-out screencap -p` 抓一张 PNG（二进制安全）。
 ///
 /// 返回 null 表示当前没有可用设备、adb 掉线或抓屏失败。调用方负责重试/报错。
@@ -223,11 +242,17 @@ Future<Uint8List?> adbScreencapPng(
       } catch (_) {}
       return null;
     }
+    // 不能只等 2 秒：大截图（1080×2400 PNG 常见 2–8 MB）在 Termux adb
+    // 上可能还在管道里，提前 takeBytes() 会拿到“有 PNG 头、没有 IEND”的
+    // 半截文件，ffmpeg 随后报 `0 bytes left / Invalid data`。
     try {
-      await done.future.timeout(const Duration(seconds: 2));
-    } catch (_) {}
+      await done.future.timeout(timeout);
+    } catch (_) {
+      try { proc.kill(ProcessSignal.sigkill); } catch (_) {}
+      return null;
+    }
     final bytes = out.takeBytes();
-    if (code != 0 || bytes.length < 8) return null;
+    if (code != 0 || bytes.length < 20) return null;
     // PNG 签名：89 50 4E 47。不是 PNG 说明拿到的是 adb 报错文本。
     if (bytes[0] != 0x89 ||
         bytes[1] != 0x50 ||
@@ -235,7 +260,45 @@ Future<Uint8List?> adbScreencapPng(
         bytes[3] != 0x47) {
       return null;
     }
-    return bytes;
+    // 必须完整到 IEND，否则 ffmpeg 一定解码失败。
+    return _pngHasIend(bytes) ? bytes : null;
+  }
+
+  Future<Uint8List?> viaFile() async {
+    final remote = '/data/local/tmp/kewe_screencap_'
+        '${DateTime.now().microsecondsSinceEpoch}.png';
+    final local = '${Directory.systemTemp.path}/kewe_screencap_'
+        '${DateTime.now().microsecondsSinceEpoch}.png';
+    try {
+      final shot = await runProcess(
+          _resolveAdbBin(),
+          <String>['-s', dsAdbSerial, 'shell', 'screencap', '-p', remote],
+          timeout: timeout);
+      if (shot.code != 0) return null;
+      final pull = await runProcess(
+          _resolveAdbBin(), <String>['-s', dsAdbSerial, 'pull', remote, local],
+          timeout: timeout);
+      if (pull.code != 0) return null;
+      final bytes = await File(local).readAsBytes();
+      if (bytes.length < 20 ||
+          bytes[0] != 0x89 ||
+          bytes[1] != 0x50 ||
+          bytes[2] != 0x4E ||
+          bytes[3] != 0x47 ||
+          !_pngHasIend(bytes)) {
+        return null;
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        await runProcess(_resolveAdbBin(),
+            <String>['-s', dsAdbSerial, 'shell', 'rm', '-f', remote],
+            timeout: const Duration(seconds: 3));
+      } catch (_) {}
+      try { await File(local).delete(); } catch (_) {}
+    }
   }
 
   var shot = await once();
@@ -244,7 +307,9 @@ Future<Uint8List?> adbScreencapPng(
   try {
     if (await ensureAdbChannel(force: true)) shot = await once();
   } catch (_) {}
-  return shot;
+  if (shot != null) return shot;
+  // 最后兜底：screencap 写手机临时文件再 pull，完全绕开 stdout 管道截断。
+  return await viaFile();
 }
 
 /// 引号感知的 `;` 分段：`input text 'a;b'` 不会被切开。
