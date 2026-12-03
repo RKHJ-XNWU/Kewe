@@ -72,6 +72,13 @@
         // <audio> 媒体流后，手机侧键/媒体音量会直接控制它；2.1 倍补偿
         // AST 译文偏小的电平，再用压缩器压住峰值。
         playBaseGain: 2.1,
+        // ★ 同传音量修复（2026-12-03）：上游译文电平本身偏小，固定 2.1 倍
+        //   遇到 -20dBFS 的弱句仍然听不清。这里在固定底增益之后再加一级
+        //   自适应响度：按最近峰值把译文拉到接近满刻度，再把上限交给限峰器，
+        //   既不靠“硬推”也不牺牲清晰度。
+        normGain: null,
+        peakEnv: 0,
+        normCur: 1,
         playComp: null,
         playDest: null,
         playEl: null,
@@ -979,6 +986,37 @@
                 ch = buf.getChannelData(0);
                 for (i = 0; i < f32.length; i++) ch[i] = f32[i];
             }
+            // 自适应响度：块内峰值 → 慢落包络 → 目标峰值 0.86。
+            // 只做平滑增益（200ms 时间常数），不会让句子忽大忽小。
+            var pk = 0;
+            for (i = 0; i < ch.length; i++) {
+                var av = ch[i] < 0 ? -ch[i] : ch[i];
+                if (av > pk) pk = av;
+            }
+            if (pk > 0.0008) {
+                if (pk > V.peakEnv) V.peakEnv = pk;
+                else V.peakEnv = V.peakEnv * 0.985 + pk * 0.015;
+            }
+            if (V.peakEnv > 0.0008 && V.normGain) {
+                // 注意：这里是「固定底增益之后」的补偿倍率，必须先把目标的
+                // 总增益除掉底增益，否则 2.1 × 归一化会直接把输出推过满刻度。
+                var baseG = Number(V.playBaseGain) || 1;
+                var want = (0.86 / V.peakEnv) / baseG;
+                if (!(want > 0)) want = 1;
+                if (want > 1.75) want = 1.75;
+                if (want < 0.55) want = 0.55;
+                if (Math.abs(want - V.normCur) > 0.04) {
+                    V.normCur = want;
+                    try {
+                        var nt = V.playCtx.currentTime;
+                        if (V.normGain.gain.setTargetAtTime) {
+                            V.normGain.gain.setTargetAtTime(want, nt, 0.2);
+                        } else {
+                            V.normGain.gain.value = want;
+                        }
+                    } catch (e) {}
+                }
+            }
             var src = V.playCtx.createBufferSource();
             src.buffer = buf;
             // 统一经过主音量节点：检测到用户说话时只压低译文音量，
@@ -1479,19 +1517,30 @@
             V.playDest = null;
             V.playEl = null;
             try { V.playGain = V.playCtx.createGain(); } catch (e) { V.playGain = null; }
+            try { V.normGain = V.playCtx.createGain(); } catch (e) { V.normGain = null; }
+            V.peakEnv = 0;
+            V.normCur = 1;
+            if (V.normGain) V.normGain.gain.value = 1;
             if (V.playGain) {
                 V.playGain.gain.value = Number(V.playBaseGain) || 1;
                 try {
-                    // 译文外放是“对方能不能听见”的关键路径：2.1 倍补偿
-                    // AST 译文偏小的电平，后级压缩器只压峰值，不压整体响度。
+                    // 译文外放是“对方能不能听见”的关键路径：固定 2.1 倍补偿
+                    // 之后接自适应响度，再接限峰器只削过载峰值。
+                    // ★ 旧实现是 -14dB / 10:1 的压缩器：它会把整段译文压到
+                    //   -14dB 附近，正是“同传声音特别小”的根因，已移除。
                     if (V.playCtx.createDynamicsCompressor) {
                         V.playComp = V.playCtx.createDynamicsCompressor();
-                        V.playComp.threshold.value = -14;
-                        V.playComp.knee.value = 24;
-                        V.playComp.ratio.value = 10;
-                        V.playComp.attack.value = 0.003;
-                        V.playComp.release.value = 0.2;
-                        V.playGain.connect(V.playComp);
+                        V.playComp.threshold.value = -1.5;
+                        V.playComp.knee.value = 6;
+                        V.playComp.ratio.value = 20;
+                        V.playComp.attack.value = 0.002;
+                        V.playComp.release.value = 0.1;
+                        if (V.normGain) {
+                            V.playGain.connect(V.normGain);
+                            V.normGain.connect(V.playComp);
+                        } else {
+                            V.playGain.connect(V.playComp);
+                        }
                         try { V.playDest = V.playCtx.createMediaStreamDestination(); } catch (e2) { V.playDest = null; }
                         if (V.playDest) {
                             V.playComp.connect(V.playDest);

@@ -76,8 +76,30 @@
         // 打断后需要丢弃的回声窗口帧数：AI 说话时的回声若继续上行，
         // 会被服务端 VAD 误判为「还在说话」，导致打断后识别不到用户语音。
         // 打断后丢弃约 200ms（10 帧 × 20ms）采集，让回声消散再恢复上行。
-        skipFrames: 0
+        skipFrames: 0,
+        // ★ 防抢答（2026-12-03）：服务端只按静音时长判停，用户话没说完
+        //   （长句/唱歌的句中停顿）会提前开新一轮。这里用本地麦克风能量
+        //   二次确认：触发时人还在说 → 压住音频观察 320ms，仍在说就取消。
+        micFloor: 0.004,
+        voiceAt: 0,
+        voiceRunMs: 0,
+        respAt: 0,
+        holdTimer: null,
+        holdBuf: [],
+        holdBytes: 0,
+        holdVoicedMs: 0,
+        dropAll: false,
+        guardUntil: 0,
+        playHead: 0.05,
+        lastTail: null,
+        playUntilWall: 0,
+        stopToken: 0
     };
+
+    var HOLD_MS = 320;
+    var HOLD_VOICE_MS = 130;
+    var VOICE_FRESH_MS = 240;
+    var GUARD_COOLDOWN_MS = 1500;
 
     function $(id) { return document.getElementById(id); }
 
@@ -204,12 +226,39 @@
     // ------------------------------------------------------------
     // 采集
     // ------------------------------------------------------------
+    function rmsOf(arr) {
+        var n = arr ? arr.length : 0;
+        if (!n) return 0;
+        var s = 0;
+        for (var i = 0; i < n; i++) s += arr[i] * arr[i];
+        return Math.sqrt(s / n);
+    }
+
+    function noteMicLevel(rms) {
+        var now = Date.now();
+        // 自己外放时麦克风里是回声，不参与判停（否则会把自己判成“用户还在说”）
+        if (now < (D.playUntilWall || 0) + 180) return;
+        if (!(D.micFloor > 0.0005)) D.micFloor = 0.004;
+        if (rms < D.micFloor * 1.8) D.micFloor = D.micFloor * 0.98 + rms * 0.02;
+        // 门限取 0.010（约 -40dBFS）：正常说话/唱歌远高于它，
+        // 呼吸、空调、麦克风底噪低于它，避免把换气当成“还在说话”。
+        var th = Math.max(0.010, D.micFloor * 2.8);
+        if (rms >= th) {
+            D.voiceAt = now;
+            D.voiceRunMs = Math.min(6000, D.voiceRunMs + 43);
+            if (D.holdTimer) D.holdVoicedMs += 43;
+        } else {
+            D.voiceRunMs = Math.max(0, D.voiceRunMs - 60);
+        }
+    }
+
     function onAudioProcess(ev) {
         if (!D.active || !D.micOn) return;
         // 打断后的回声窗口：丢弃指定帧数，避免 AI 回声被服务端误判
         if (D.skipFrames > 0) { D.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, D.inRate, IN_RATE);
+        noteMicLevel(rmsOf(f32));
         for (var i = 0; i < f32.length; i++) D.pend.push(f32[i]);
         while (D.pend.length >= FRAME) {
             var chunk = D.pend.slice(0, FRAME);
@@ -225,14 +274,17 @@
         var ctx = D.playCtx;
         if (!ctx || D.playGain) return;
         var g = ctx.createGain();
-        g.gain.value = 1.0;
+        g.gain.value = 1.12;   // 限峰器保住峰值后，底增益可以略微抬高
         if (ctx.createDynamicsCompressor) {
             var c = ctx.createDynamicsCompressor();
-            c.threshold.value = -8;
-            c.knee.value = 12;
-            c.ratio.value = 3;
-            c.attack.value = 0.02;
-            c.release.value = 0.25;
+            // ★ 唱歌杂音修复（2026-12-03）：-8dB / 3:1 的压缩器对持续音乐
+            //   会把整段反复压起压落，听感就是嗡动的杂音。改为限峰：
+            //   只削过载峰值（-2.5dB / 20:1），语音与歌声的动态都保留。
+            c.threshold.value = -2.5;
+            c.knee.value = 0;
+            c.ratio.value = 20;
+            c.attack.value = 0.002;
+            c.release.value = 0.12;
             g.connect(c);
             c.connect(ctx.destination);
             D.playComp = c;
@@ -256,12 +308,39 @@
             if (v >= 0x8000) v -= 0x10000;
             ch[i] = v / 32768;
         }
+        var now = ctx.currentTime;
+        var prevEnd = D.nextTime || 0;
+        var t = prevEnd;
+        // 抖动缓冲：接不上时不要贴着当前时间硬塞，提前量自适应抬到 150ms
+        if (t < now + 0.008) {
+            t = now + D.playHead;
+            if (D.playHead < 0.15) D.playHead = Math.min(0.15, D.playHead + 0.02);
+        } else if (D.playHead > 0.05) {
+            D.playHead = Math.max(0.05, D.playHead - 0.002);
+        }
+        // 跳变保护：块首不连续或中间有空档时做 5ms 淡入，消除拼接爆音
+        var jump = (D.lastTail === null) ||
+            (Math.abs(ch[0] - D.lastTail) > 0.015) ||
+            (t - prevEnd > 0.045);
+        if (jump) {
+            var fade = Math.min(Math.floor(OUT_RATE * 0.005), n >> 1);
+            for (var f = 0; f < fade; f++) ch[f] *= f / fade;
+        }
+        D.lastTail = ch[n - 1];
+        // 淡出后起播：先把主增益拉回，避免开头被吞
+        try {
+            var g0 = D.playGain && D.playGain.gain;
+            if (g0 && g0.value < 0.05) {
+                g0.cancelScheduledValues(now);
+                g0.setValueAtTime(1.12, now);
+            }
+        } catch (e) {}
         var src = ctx.createBufferSource();
         src.buffer = buf;
         src.connect(D.playGain || ctx.destination);
-        var t = Math.max(ctx.currentTime + 0.045, D.nextTime || 0);
         try { src.start(t); } catch (e) { return; }
         D.nextTime = t + buf.duration;
+        D.playUntilWall = Date.now() + Math.max(0, D.nextTime - ctx.currentTime) * 1000;
         D.sources.push(src);
         src.onended = function () {
             var k = D.sources.indexOf(src);
@@ -269,12 +348,117 @@
         };
     }
 
-    function stopPlayback() {
-        for (var i = 0; i < D.sources.length; i++) {
-            try { D.sources[i].stop(); } catch (e) {}
-        }
+    // 停止播放：默认 30ms 淡出，避免打断瞬间的爆音
+    function stopPlayback(smooth) {
+        var list = D.sources;
         D.sources = [];
         D.nextTime = 0;
+        D.lastTail = null;
+        D.playHead = 0.05;
+        D.playUntilWall = Date.now() + 120;
+        var g = D.playGain, ctx = D.playCtx;
+        if (!list.length) {
+            if (g && ctx) {
+                try {
+                    g.gain.cancelScheduledValues(ctx.currentTime);
+                    g.gain.setValueAtTime(1.12, ctx.currentTime);
+                } catch (e) {}
+            }
+            return;
+        }
+        var token = ++D.stopToken;
+        var hardStop = function () {
+            for (var i = 0; i < list.length; i++) {
+                try { list[i].stop(); } catch (e) {}
+            }
+            if (g && ctx && token === D.stopToken) {
+                try {
+                    g.gain.cancelScheduledValues(ctx.currentTime);
+                    g.gain.setValueAtTime(1.12, ctx.currentTime);
+                } catch (e) {}
+            }
+        };
+        if (smooth === false || !g || !ctx) { hardStop(); return; }
+        try {
+            var t = ctx.currentTime;
+            if (g.gain.cancelScheduledValues) g.gain.cancelScheduledValues(t);
+            g.gain.setValueAtTime(g.gain.value, t);
+            if (g.gain.linearRampToValueAtTime) g.gain.linearRampToValueAtTime(0.0001, t + 0.03);
+            setTimeout(hardStop, 55);
+        } catch (e) { hardStop(); }
+    }
+
+    // ------------------------------------------------------------
+    // 防抢答：话没说完，不许豆包开口
+    // ------------------------------------------------------------
+    // 每轮只判定一次：返回 true 表示已进入观察或已取消，调用方不要再切状态
+    function beginResponse() {
+        var now = Date.now();
+        if (D.respAt && now - D.respAt < 500) return !!(D.holdTimer || D.dropAll);
+        D.respAt = now;
+        D.dropAll = false;
+        resetHold();
+        var freshVoice = D.micOn && (now - (D.voiceAt || 0)) <= VOICE_FRESH_MS;
+        var again = (now < D.guardUntil) && freshVoice;
+        if (again) { dropCurrentResponse(); return true; }
+        if (freshVoice) { startHold(); return true; }
+        return false;
+    }
+
+    function resetHold() {
+        if (D.holdTimer) { clearTimeout(D.holdTimer); D.holdTimer = null; }
+        D.holdBuf = [];
+        D.holdBytes = 0;
+        D.holdVoicedMs = 0;
+    }
+
+    function dropCurrentResponse() {
+        D.dropAll = true;
+        D.pendingSay = '';
+        D.gotAudio = false;
+        if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
+        if (D.activeRid) D.staleRid = D.activeRid;
+        D.activeRid = null;
+        stopPlayback(false);
+        send({ type: 'response.cancel', event_id: newId() });
+        uiStatus(T('聞き取り中…'), 'listening');
+    }
+
+    function startHold() {
+        resetHold();
+        D.holdVoicedMs = 0;
+        D.holdTimer = setTimeout(resolveHold, HOLD_MS);
+        uiStatus(T('聞き取り中…'), 'listening');
+    }
+
+    function resolveHold() {
+        if (!D.holdTimer) return;
+        clearTimeout(D.holdTimer);
+        D.holdTimer = null;
+        var still = D.micOn && (Date.now() - (D.voiceAt || 0)) <= 280 &&
+            D.holdVoicedMs >= HOLD_VOICE_MS;
+        var list = D.holdBuf;
+        D.holdBuf = [];
+        D.holdBytes = 0;
+        D.holdVoicedMs = 0;
+        if (still) {
+            D.guardUntil = Date.now() + GUARD_COOLDOWN_MS;
+            dropCurrentResponse();
+            return;
+        }
+        uiStatus(T('読み上げ中…'), 'speaking');
+        var shown = String(D.pendingSay || '').trim();
+        if (shown) {
+            uiBubble('ai', shown);
+            D.lastBubbleText = shown;
+        }
+        for (var i = 0; i < list.length; i++) playPcm(list[i]);
+    }
+
+    function pushHold(b64) {
+        D.holdBuf.push(b64);
+        D.holdBytes += b64.length;
+        if (D.holdBytes > 34000) resolveHold();
     }
 
     // ------------------------------------------------------------
@@ -391,7 +575,15 @@
             }
             return;
         }
+        if (t === 'response.created') {
+            if (beginResponse()) return;
+            return;
+        }
         if (t === 'response.output_audio.started') {
+            // 1.2.6.1 不一定下发 response.created：音频开始也要走一次同样的判定
+            if (beginResponse()) return;
+            if (D.dropAll) return;
+            if (D.holdTimer) return;
             var rid0 = m && (m.response_id || m.id || '');
             if (rid0) {
                 // 新一轮音频开始：清除作废标记，记录当前 response
@@ -409,7 +601,11 @@
             // 官方协议：输出音频 Base64 在 delta 字段下行（上行才用 audio 字段）。
             // 这里兼容 delta / audio 两种字段名，避免因字段名不匹配导致 AI 全程不出声。
             var audioB64 = m.delta || m.audio || '';
-            if (audioB64) { D.gotAudio = true; playPcm(audioB64); }
+            if (!audioB64) return;
+            if (D.dropAll) return;                       // 已判抢答：残留音频全部丢弃
+            D.gotAudio = true;
+            if (D.holdTimer) { pushHold(audioB64); return; }  // 观察窗内先压住
+            playPcm(audioB64);
             return;
         }
         if (t === 'response.output_audio.done') {
@@ -418,15 +614,26 @@
         }
         if (t === 'response.done') {
             if (_staleEvent(m)) return;   // 旧 response 的 done，丢弃
+            if (D.holdTimer) resolveHold();
             uiStatus(T('聞き取り中…'), 'listening');
             D.staleRid = null;
             D.activeRid = null;
+            if (D.dropAll) {
+                // 本轮被判抢答：文字与音频都不落地，也不做 Edge 兜底朗读
+                D.dropAll = false;
+                D.pendingSay = '';
+                D.gotAudio = false;
+                if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
+                return;
+            }
             // 一轮回复彻底结束，把攒好的整段文本交出去朗读（只读一次）。
             sayNow();
             return;
         }
         if (t === 'response.canceled') {
             // 打断请求的确认（ack）
+            D.dropAll = false;
+            resetHold();
             uiStatus(T('聞き取り中…'), 'listening');
             return;
         }
@@ -682,7 +889,8 @@
         try { if (D.stream) D.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         D.stream = null;
         D.pend = [];
-        stopPlayback();
+        resetHold();
+        stopPlayback(false);
     }
 
     function stop() {
@@ -696,6 +904,8 @@
         D.ws = null;
         D.active = false;
         D.connecting = false;
+        resetHold();
+        D.dropAll = false;
         cleanup();
         uiStatus(T('待機中'), '');
     }
@@ -718,6 +928,8 @@
         // ★ 把当前 response 标记为作废，打断后迟到的旧音频/旧文字一律丢弃
         if (D.activeRid) D.staleRid = D.activeRid;
         D.activeRid = null;
+        resetHold();
+        D.dropAll = true;
         stopPlayback();
         // ★ 清空本地采集残留：AI 说话时的回声残留在 pend 里，打断后继续上行
         //   会让服务端 VAD 误判为「还在说话」，表现就是打断后识别不到文字。

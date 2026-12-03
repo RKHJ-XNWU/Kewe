@@ -123,8 +123,33 @@
         bgPulse: null,
         wakeLock: null,
         micWatchdog: null,
-        micBusy: false
+        micBusy: false,
+        // ★ 防抢答（2026-12-03）：本地人声判定 + 新一轮回复的观察窗。
+        //   服务端判停只认静音时长，用户读长句/唱歌时的句中停顿会被误判成
+        //   “说完了”，于是话没说完豆包就开口。这里用本地麦克风能量做二次确认：
+        //   触发时用户还在说 → 先压住音频 320ms，仍在说就 response.cancel。
+        micFloor: 0.004,      // 噪声底（自适应）
+        voiceAt: 0,           // 最近一次判定为“有人声”的时间戳
+        voiceRunMs: 0,        // 连续人声累计时长
+        holdTimer: null,      // 观察窗定时器
+        holdUntil: 0,
+        holdBuf: [],          // 观察窗内压住的音频（base64）
+        holdBytes: 0,
+        holdVoicedMs: 0,      // 观察窗内累计人声
+        dropAll: false,       // 本轮被判抢答，后续残留全部丢弃
+        guardUntil: 0,        // 抢答冷却：短时间内再抢答直接取消
+        respAt: 0,            // 本轮 response.created 时间
+        playHead: 0.06,       // 播放提前量（抖动缓冲，自适应 60~180ms）
+        lastTail: null,       // 上一块 PCM 的末样本，用于跳变检测
+        playUntilWall: 0,     // 喇叭还会响到什么时候（墙钟），用于回声豁免
+        stopToken: 0
     };
+
+    // 观察窗与判定阈值（单位 ms）
+    var HOLD_MS = 320;
+    var HOLD_VOICE_MS = 130;
+    var VOICE_FRESH_MS = 240;
+    var GUARD_COOLDOWN_MS = 1500;
 
     // ------------------------------------------------------------
     // 六语文案
@@ -792,6 +817,16 @@
         V.textFinal = '';
         V.speaking = false;
         V.savePromise = null;
+        // 防抢答/播放抖动状态：每次通话重置，避免上一通残留
+        resetHold();
+        V.dropAll = false;
+        V.guardUntil = 0;
+        V.micFloor = 0.004;
+        V.voiceAt = 0;
+        V.voiceRunMs = 0;
+        V.playHead = 0.06;
+        V.lastTail = null;
+        V.playUntilWall = 0;
     }
 
     async function startCall() {
@@ -1020,13 +1055,16 @@
         try {
             if (ctx.createDynamicsCompressor) {
                 V.playComp = ctx.createDynamicsCompressor();
-                // 2.0 倍硬推会把 TTS 的齿音/爆破音压成“电流声”；
-                // 改为温和限峰，把清晰度放在音量之前。
-                V.playComp.threshold.value = -10;
-                V.playComp.knee.value = 18;
-                V.playComp.ratio.value = 4;
-                V.playComp.attack.value = 0.02;
-                V.playComp.release.value = 0.25;
+                // ★ 唱歌杂音修复（2026-12-03）：旧参数是 -10dB / 4:1 的压缩器，
+                //   对语音够用，但唱歌是持续宽带信号，4:1 压缩会把整段音乐
+                //   反复“压下去再抬起来”，听感就是嗡动的杂音/破音。
+                //   改成真正的限峰：只削过载峰值（-2.5dB / 20:1），
+                //   其余动态原样保留，音乐和语音都不再被压扁。
+                V.playComp.threshold.value = -2.5;
+                V.playComp.knee.value = 0;
+                V.playComp.ratio.value = 20;
+                V.playComp.attack.value = 0.002;
+                V.playComp.release.value = 0.12;
                 V.playGain.connect(V.playComp);
             } else {
                 V.playComp = V.playGain;
@@ -1179,11 +1217,44 @@
         V.bgAnchor = null;
     }
 
+    function rmsOf(arr) {
+        var n = arr ? arr.length : 0;
+        if (!n) return 0;
+        var s = 0;
+        for (var i = 0; i < n; i++) s += arr[i] * arr[i];
+        return Math.sqrt(s / n);
+    }
+
+    // 本地人声判定：只看麦克风能量，不依赖服务端 ASR。
+    // 噪声底自适应跟随（静音时缓慢上升），门限取其 2.4 倍，避免空调/风噪
+    // 被当成“用户还在说话”。说话中累加 holdVoicedMs 供观察窗判定。
+    function noteMicLevel(rms) {
+        var now = Date.now();
+        // ★ 自己正在外放时，麦克风里听到的是回声：这段时间不参与判停，
+        //   否则豆包会被自己的声音判成“用户还在说”，永远不敢开口。
+        if (now < (V.playUntilWall || 0) + 180) return;
+        if (!(V.micFloor > 0.0005)) V.micFloor = 0.004;
+        if (rms < V.micFloor * 1.8) {
+            V.micFloor = V.micFloor * 0.98 + rms * 0.02;
+        }
+        // 门限取 0.010（约 -40dBFS）：正常说话/唱歌远高于它，
+        // 呼吸、空调、麦克风底噪低于它，避免把换气当成“还在说话”。
+        var th = Math.max(0.010, V.micFloor * 2.8);
+        if (rms >= th) {
+            V.voiceAt = now;
+            V.voiceRunMs = Math.min(6000, V.voiceRunMs + 43);
+            if (V.holdTimer) V.holdVoicedMs += 43;
+        } else {
+            V.voiceRunMs = Math.max(0, V.voiceRunMs - 60);
+        }
+    }
+
     function onAudioProcess(ev) {
         if (!V.active || !V.micOn) return;
         if (V.skipFrames > 0) { V.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, V.inRate, IN_RATE);
+        noteMicLevel(rmsOf(f32));
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
         while (V.pend.length >= FRAME) {
             var chunk = V.pend.slice(0, FRAME);
@@ -1221,12 +1292,44 @@
             if (v >= 0x8000) v -= 0x10000;
             ch[i] = v / 32768;
         }
+        var now = ctx.currentTime;
+        var prevEnd = V.nextTime || 0;
+        var start = prevEnd;
+        // ★ 抖动缓冲：块没接上（网络抖动/后台回来）时不要贴着当前时间硬塞，
+        //   否则会先空一段再突然出声，音乐里就是“咔哒 + 破音”。
+        //   这里把提前量自适应抬到 180ms 顶格，稳住后再缓慢回落。
+        if (start < now + 0.008) {
+            start = now + V.playHead;
+            if (V.playHead < 0.18) V.playHead = Math.min(0.18, V.playHead + 0.02);
+        } else if (V.playHead > 0.06) {
+            V.playHead = Math.max(0.06, V.playHead - 0.002);
+        }
+        // ★ 跳变保护：块首与上一块末样本不连续、或中间有空档时，
+        //   给这 5ms 做淡入，消除拼接处的爆音（唱歌时最容易听出来）。
+        var jump = (V.lastTail === null) ||
+            (Math.abs(ch[0] - V.lastTail) > 0.015) ||
+            (start - prevEnd > 0.045);
+        if (jump) {
+            var fade = Math.min(Math.floor(OUT_RATE * 0.005), n >> 1);
+            for (var f = 0; f < fade; f++) ch[f] *= f / fade;
+        }
+        V.lastTail = ch[n - 1];
+        // 上一次 stopPlayback 可能留了 30ms 淡出：新音频必须先把主增益拉回，
+        // 否则开头一小段会被压成静音（听感就是“第一个字被吞”）。
+        try {
+            var g0 = V.playGain && V.playGain.gain;
+            if (g0 && g0.value < 0.05) {
+                var base0 = Number(V.playBaseGain) || 1;
+                g0.cancelScheduledValues(now);
+                g0.setValueAtTime(base0, now);
+            }
+        } catch (e) {}
         var src = ctx.createBufferSource();
         src.buffer = buf;
         src.connect(V.playGain || ctx.destination);
-        var t = Math.max(ctx.currentTime + 0.045, V.nextTime || 0);
-        try { src.start(t); } catch (e) { return; }
-        V.nextTime = t + buf.duration;
+        try { src.start(start); } catch (e) { return; }
+        V.nextTime = start + buf.duration;
+        V.playUntilWall = Date.now() + Math.max(0, V.nextTime - ctx.currentTime) * 1000;
         V.sources.push(src);
         src.onended = function () {
             var k = V.sources.indexOf(src);
@@ -1234,12 +1337,114 @@
         };
     }
 
-    function stopPlayback() {
-        for (var i = 0; i < V.sources.length; i++) {
-            try { V.sources[i].stop(); } catch (e) {}
-        }
+    // 停止播放：默认 30ms 淡出再硬停，避免打断/挂断瞬间的爆音。
+    function stopPlayback(smooth) {
+        var list = V.sources;
         V.sources = [];
         V.nextTime = 0;
+        V.lastTail = null;
+        V.playHead = 0.06;
+        V.playUntilWall = Date.now() + 120;
+        var g = V.playGain, ctx = V.playCtx;
+        if (!list.length) {
+            // 队列本来就空：上一次淡出（若有）必须立即复位，否则会永久静音
+            if (g && ctx) {
+                try {
+                    g.gain.cancelScheduledValues(ctx.currentTime);
+                    g.gain.setValueAtTime(Number(V.playBaseGain) || 1, ctx.currentTime);
+                } catch (e) {}
+            }
+            return;
+        }
+        var token = ++V.stopToken;
+        var hardStop = function () {
+            for (var i = 0; i < list.length; i++) {
+                try { list[i].stop(); } catch (e) {}
+            }
+            if (g && ctx && token === V.stopToken) {
+                try {
+                    g.gain.cancelScheduledValues(ctx.currentTime);
+                    g.gain.setValueAtTime(Number(V.playBaseGain) || 1, ctx.currentTime);
+                } catch (e) {}
+            }
+        };
+        if (smooth === false || !g || !ctx) { hardStop(); return; }
+        try {
+            var t = ctx.currentTime;
+            if (g.gain.cancelScheduledValues) g.gain.cancelScheduledValues(t);
+            g.gain.setValueAtTime(g.gain.value, t);
+            if (g.gain.linearRampToValueAtTime) g.gain.linearRampToValueAtTime(0.0001, t + 0.03);
+            setTimeout(hardStop, 55);
+        } catch (e) { hardStop(); }
+    }
+
+    // ------------------------------------------------------------
+    // 防抢答：话没说完，不许豆包开口
+    // ------------------------------------------------------------
+    function resetHold() {
+        if (V.holdTimer) { clearTimeout(V.holdTimer); V.holdTimer = null; }
+        V.holdUntil = 0;
+        V.holdBuf = [];
+        V.holdBytes = 0;
+        V.holdVoicedMs = 0;
+    }
+
+    // 本轮回复作废：音频/文字残留全部丢弃，并向服务端发 response.cancel
+    function dropCurrentResponse() {
+        V.dropAll = true;
+        V.speaking = false;
+        V.curText = '';
+        V.audioText = '';
+        V.audioFinal = '';
+        V.audioTextSeen = false;
+        V.textFinal = '';
+        if (V.liveAiTurn) closeLiveTurn('liveAiTurn');
+        stopPlayback(false);
+        sendWs({ type: 'response.cancel', event_id: newId() });
+        setCallStatusUi('listening');
+        setCenterStatus('');
+    }
+
+    function startHold() {
+        resetHold();
+        V.holdVoicedMs = 0;
+        V.holdUntil = Date.now() + HOLD_MS;
+        V.holdTimer = setTimeout(resolveHold, HOLD_MS);
+        // 还没确认是不是抢答，先不宣布“豆包正在说话”
+        V.speaking = false;
+        setCallStatusUi('listening');
+    }
+
+    function resolveHold() {
+        if (!V.holdTimer) return;
+        clearTimeout(V.holdTimer);
+        V.holdTimer = null;
+        V.holdUntil = 0;
+        // 观察窗结束时，只要用户最近 280ms 内还在出声、且窗内累计人声
+        // 超过 110ms，就认定「话没说完」→ 取消这一轮。
+        var still = V.micOn && (Date.now() - (V.voiceAt || 0)) <= 280 &&
+            V.holdVoicedMs >= HOLD_VOICE_MS;
+        var list = V.holdBuf;
+        V.holdBuf = [];
+        V.holdBytes = 0;
+        V.holdVoicedMs = 0;
+        if (still) {
+            V.guardUntil = Date.now() + GUARD_COOLDOWN_MS;
+            dropCurrentResponse();
+            return;
+        }
+        V.speaking = true;
+        setCallStatusUi('speaking');
+        var shown = String(V.audioText || V.curText || '').trim();
+        if (shown) showLiveAssistant(shown);
+        for (var i = 0; i < list.length; i++) playPcm(list[i]);
+    }
+
+    function pushHold(b64) {
+        V.holdBuf.push(b64);
+        V.holdBytes += b64.length;
+        // 最多压 0.55 秒；再压延迟会明显变差，宁可先放出来
+        if (V.holdBytes > 34000) resolveHold();
     }
 
     function cleanupAudio() {
@@ -1269,7 +1474,8 @@
         try { if (V.micStream) V.micStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         V.micStream = null;
         V.pend = [];
-        stopPlayback();
+        resetHold();
+        stopPlayback(false);
     }
 
     // ------------------------------------------------------------
@@ -1884,11 +2090,30 @@
             }
             // 上一轮豆包若因网络/取消没有收到 done，先把残留的实时气泡收口。
             if (V.liveAiTurn) closeLiveTurn('liveAiTurn');
-            V.speaking = true;
             V.audioText = '';
             V.audioFinal = '';
             V.audioTextSeen = false;
             V.textFinal = '';
+            V.curText = '';
+            V.respAt = Date.now();
+            V.dropAll = false;
+            resetHold();
+            // ★ 防抢答：服务端只按静音时长判停，读到长句/唱歌的句中停顿时
+            //   会提前开新一轮。这里用本地麦克风能量做二次确认：
+            //   ① 触发瞬间用户还在说 → 压住音频观察 320ms，仍在说就取消；
+            //   ② 刚取消过还在冷却期 → 直接取消，不用再观察。
+            var freshVoice = V.micOn && (Date.now() - (V.voiceAt || 0)) <= VOICE_FRESH_MS;
+            var again = (Date.now() < V.guardUntil) && freshVoice;
+            if (again) {
+                V.speaking = false;
+                dropCurrentResponse();
+                return;
+            }
+            if (freshVoice) {
+                startHold();
+                return;
+            }
+            V.speaking = true;
             setCallStatusUi('speaking');
             return;
         }
@@ -1901,7 +2126,8 @@
                 V.audioTextSeen = true;
                 // 语音字幕与用户转写一样，部分服务端会发累计全文而不是增量。
                 V.audioText = mergeTranscript(V.audioText, atd);
-                showLiveAssistant(V.audioText);
+                // 观察窗/作废期内先不上屏，避免“刚显示一句又消失”
+                if (!V.dropAll && !V.holdTimer) showLiveAssistant(V.audioText);
             }
             return;
         }
@@ -1911,7 +2137,7 @@
             V.audioText = '';
             if (V.audioFinal) {
                 V.audioTextSeen = true;
-                showLiveAssistant(V.audioFinal);
+                if (!V.dropAll && !V.holdTimer) showLiveAssistant(V.audioFinal);
             }
             return;
         }
@@ -1921,41 +2147,55 @@
                 V.curText = mergeTranscript(V.curText, dl);
                 // 有真实语音字幕时以语音字幕为准，文本流仅作兜底保存；
                 // 没有语音字幕时，文本流也必须实时上屏，不能等 done。
-                if (!V.audioTextSeen) showLiveAssistant(V.curText);
+                if (!V.audioTextSeen && !V.dropAll && !V.holdTimer) showLiveAssistant(V.curText);
             }
             return;
         }
         if (t === 'response.output_text.done' || t === 'response.text.done') {
             V.textFinal = mergeTranscript(V.curText, String(m.text || ''));
             V.curText = '';
-            if (!V.audioTextSeen && V.textFinal) showLiveAssistant(V.textFinal);
+            if (!V.audioTextSeen && V.textFinal && !V.dropAll && !V.holdTimer) showLiveAssistant(V.textFinal);
             return;
         }
         if (t === 'response.output_audio.started' || t === 'response.audio.started') {
+            if (V.dropAll) return;
+            if (V.holdTimer) return;   // 观察窗内先不宣布播报
             V.speaking = true;
             setCallStatusUi('speaking');
             return;
         }
         if (t === 'response.output_audio.delta' || t === 'response.audio.delta') {
             var a = m.delta || m.audio || '';
-            if (a) { V.gotAudio = true; playPcm(a); }
+            if (!a) return;
+            if (V.dropAll) return;          // 已判抢答：本轮残留音频全部丢弃
+            V.gotAudio = true;
+            if (V.holdTimer) { pushHold(a); return; }  // 观察窗内先压住
+            playPcm(a);
             return;
         }
         if (t === 'response.output_audio.done' || t === 'response.audio.done') {
             return;
         }
         if (t === 'response.done') {
+            // 极短回复可能在观察窗内就结束了：先 resolve，再照常收口。
+            if (V.holdTimer) resolveHold();
             V.speaking = false;
+            var dropped = !!V.dropAll;
             // 优先实际播报的语音字幕；语音字幕为空时才回退文本流。
             var spoken = String(V.audioFinal || V.audioText || '').trim();
             if (!spoken) spoken = String(V.textFinal || V.curText || '').trim();
             if (!spoken && V.liveAiTurn) spoken = String(V.liveAiTurn.text || '').trim();
-            if (spoken) {
-                if (V.liveAiTurn) finalizeLiveTurn('liveAiTurn', spoken);
-                else addTurn('assistant', spoken);
+            if (!dropped) {
+                if (spoken) {
+                    if (V.liveAiTurn) finalizeLiveTurn('liveAiTurn', spoken);
+                    else addTurn('assistant', spoken);
+                } else {
+                    closeLiveTurn('liveAiTurn');
+                }
             } else {
                 closeLiveTurn('liveAiTurn');
             }
+            V.dropAll = false;
             V.audioText = '';
             V.audioFinal = '';
             V.audioTextSeen = false;
@@ -1967,6 +2207,8 @@
         }
         if (t === 'response.canceled') {
             V.speaking = false;
+            V.dropAll = false;
+            resetHold();
             // 被打断时保留豆包已经说出口的部分；用户这边的转写仍在继续，
             // 不能在这里提前收口，否则下一段 delta 会新建出第二个用户气泡。
             if (V.liveAiTurn) {
@@ -2421,6 +2663,8 @@
         if (!V.active) return;
         V.speaking = false;
         V.curText = '';
+        resetHold();
+        V.dropAll = true;
         stopPlayback();
         V.pend = [];
         V.skipFrames = 10;
@@ -2482,7 +2726,8 @@
         } catch (e) {}
         try { if (V.ws) V.ws.close(1000, 'client close'); } catch (e) {}
         V.ws = null;
-        stopPlayback();
+        resetHold();
+        stopPlayback(false);
         stopMicWatchdog();
         releaseWakeLock();
         cleanupAudio();

@@ -99,7 +99,20 @@ test('video audio avoids clipping and mic bleed', () => {
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');
     assert(/micSink\.gain\.value = 0/.test(js), 'mic sink must be zero gain');
     assert(!/V\.proc\.connect\(V\.ac\.destination\)/.test(js), 'mic must never monitor to speakers');
-    assert(/playComp\.ratio\.value = 4/.test(js), 'compressor must be gentle, not hard limiting');
+    // ★ 2026-12-03 唱歌杂音修复：4:1 压缩器会把持续音乐压出嗡动杂音，
+    //   改为只削峰值的限峰器（-2.5dB / 20:1），动态保留、峰值不溢出。
+    assert(/playComp\.threshold\.value = -2\.5/.test(js), 'limiter threshold must only catch peaks');
+    assert(/playComp\.ratio\.value = 20/.test(js), 'limiter ratio must be high enough to stop clipping');
+    assert(/playHead/.test(js), 'playback needs a jitter buffer lead');
+    assert(/linearRampToValueAtTime\(0\.0001/.test(js), 'stopping playback must fade out to avoid pops');
+});
+
+test('call never answers before the user finishes speaking', () => {
+    assert(/function noteMicLevel/.test(js), 'local voice detector must exist');
+    assert(/function resolveHold/.test(js), 'premature response must be held then judged');
+    assert(/type: 'response\.cancel'/.test(js), 'premature response must be cancelled upstream');
+    assert(/HOLD_MS = 320/.test(js), 'hold window must be long enough to confirm speech');
+    assert(/HOLD_VOICE_MS = 130/.test(js), 'judgement needs sustained voice, not a cough');
 });
 
 test('doubao replies render fully without an expand button', () => {

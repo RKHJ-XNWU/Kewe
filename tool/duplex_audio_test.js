@@ -11,9 +11,14 @@ assert(src.includes('D.micSink'), 'duplex mic sink must exist');
 assert(/D\.micSink\.gain\.value = 0/.test(src), 'duplex mic sink must be zero gain');
 assert(!/D\.proc\.connect\(D\.ctx\.destination\)/.test(src), 'duplex mic must never monitor to speakers');
 assert(src.includes('ensurePlayGraph'), 'duplex playback graph must exist');
-assert(/threshold\.value = -8/.test(src), 'duplex limiter threshold must be gentle');
-assert(/ratio\.value = 3/.test(src), 'duplex limiter ratio must be gentle');
-assert(src.includes('ctx.currentTime + 0.045'), 'duplex playback must schedule 45ms ahead');
+// ★ 2026-12-03：-8dB / 3:1 压缩器在唱歌时会把音乐反复压起压落（杂音），
+//   改为只削峰值的限峰器；播放改用自适应抖动缓冲，不再固定 45ms 硬塞。
+assert(/threshold\.value = -2\.5/.test(src), 'duplex limiter threshold must only catch peaks');
+assert(/ratio\.value = 20/.test(src), 'duplex limiter ratio must be high enough to stop clipping');
+assert(src.includes('D.playHead'), 'duplex playback must use a jitter buffer lead');
+assert(/function noteMicLevel/.test(src), 'duplex call must detect local speech before answering');
+assert(/function resolveHold/.test(src), 'duplex call must hold premature responses');
+assert(/type: 'response\.cancel'/.test(src), 'duplex premature response must be cancelled');
 assert(!src.includes('0.00002'), 'duplex background anchor must not hum');
 assert(!src.includes('0.000001'), 'duplex keepalive must not hum');
 
