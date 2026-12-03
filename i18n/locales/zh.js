@@ -735,7 +735,7 @@ I18N.add('zh',`
     DeepSeek チャットのみ|仅 DeepSeek 聊天
     セッションがまだありません|还没有会话
     ファイルがまだありません|还没有文件
-    キー / SendKey|Key / SendKey
+    キー / SendKey|按键 / SendKey
     Webhook アドレス|Webhook 地址
     思考チェーン全体を展開|展开完整思考链
     お知らせはありません|暂无公告

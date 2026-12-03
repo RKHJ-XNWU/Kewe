@@ -35,8 +35,8 @@ assert(video.includes('function orbMark()') && video.includes("I18N.getLang() !=
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 assert(html.includes('kewe-auth.js?v=20261203-i18n3'), 'auth cache version not bumped');
-assert(html.includes('i18n/locales/en.js?v=20261203-i18n2'), 'locale cache version not bumped');
-assert(html.includes('i18n/locales/fixes.js?v=20261203-astfix9'), 'fixes cache version not bumped');
+assert(html.includes('i18n/locales/en.js?v=20261203-i18n3'), 'locale cache version not bumped');
+assert(html.includes('i18n/locales/fixes.js?v=20261203-astfix10'), 'fixes cache version not bumped');
 assert(html.includes('dsc-model-route.js?v=20261203-i18n1'), 'model route cache version not bumped');
 
 console.log('I18N_UI_REGRESSION_PASS=1');

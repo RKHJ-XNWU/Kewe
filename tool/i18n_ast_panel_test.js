@@ -51,4 +51,20 @@ if (missing.length) {
   console.error(missing.join('\n'));
   process.exit(1);
 }
-console.log(`AST_PANEL_I18N_PASS=${langs.length};KEYS=${required.length};MISSING=0`);
+
+// 值也要检查：中文界面不能显示英文整句，英/韩/俄/法不能残留中日文。
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
+const valueErrors = [];
+for (const key of required) {
+  const zh = dict.zh[key];
+  if (!CJK_RE.test(zh)) valueErrors.push('zh value is not Chinese: ' + key + ' => ' + zh);
+  for (const lang of ['en', 'ko', 'ru', 'fr']) {
+    const v = dict[lang][key];
+    if (CJK_RE.test(v)) valueErrors.push(lang + ' value has CJK: ' + key + ' => ' + v);
+  }
+}
+if (valueErrors.length) {
+  console.error(valueErrors.join('\n'));
+  process.exit(1);
+}
+console.log(`AST_PANEL_I18N_PASS=${langs.length};KEYS=${required.length};MISSING=0;VALUES=0`);

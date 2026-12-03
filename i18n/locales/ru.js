@@ -567,7 +567,7 @@ I18N.add('ru',`
     ここに入力|Введите здесь
     空欄なら https://api.day.app を使用|Если пусто, используется https://api.day.app
     完全な URL|Полный URL
-    Telegram のチャット ID。|Chat ID Telegram.
+    Telegram のチャット ID。|ID чата Telegram.
     例：123456789|Пример: 123456789
     署名キー|Ключ подписи
     DingTalk / Feishu の secret（任意）。|secret DingTalk / Feishu (необязательно).

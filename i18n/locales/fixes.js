@@ -1398,7 +1398,7 @@ I18N.add('fr', {
 I18N.add('zh', {
     "音色": "音色",
     "默认（服务端）": "实时复刻我的音色（默认·服务端）",
-    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "For non-Chinese/English targets, the voice is locked to server-side real-time cloning of your own voice; public voices are unavailable, but speed remains adjustable.",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。",
     "语速": "语速",
     "译文播报中…": "译文播报中…",
     "本次计费 {0} 秒": "本次计费 {0} 秒"
