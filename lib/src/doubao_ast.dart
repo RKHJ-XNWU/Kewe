@@ -42,6 +42,35 @@ const String dbAstDefaultUrl =
 const String dbAstDefaultResource = 'volc.service_type.10053';
 const int dbAstStatusOk = 20000000;
 
+/// 浏览器上行帧的二进制分支：裸 PCM16 LE / 16k / 单声道。
+/// 返回 null 表示不是可用的整帧 PCM（空、奇数长度或超过 32KB）。
+/// 文本帧（JSON）不在这里处理。
+Uint8List? astPcmFrame(Object? data, {int maxBytes = 32768}) {
+  if (data is! List<int>) return null;
+  final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+  if (bytes.isEmpty || bytes.length.isOdd || bytes.length > maxBytes) {
+    return null;
+  }
+  return bytes;
+}
+
+/// 官方 S2S 公版音色白名单（目标语种为 zh/en/zhen 时可用）。
+/// 传白名单外的 speaker_id 会被服务端直接拒绝并中断会话。
+const Set<String> dbAstPublicSpeakers = <String>{
+  'zh_female_vv_uranus_bigtts',
+  'zh_male_jingqiangkanye_emo_mars_bigtts',
+};
+
+/// 音色裁决：目标语种不允许公版音色时强制清空（走复刻本音）；
+/// 允许时也必须在白名单内，脏参数静默回落默认。
+String astEffectiveSpeaker(String speaker, bool publicVoiceOk) {
+  if (!publicVoiceOk || speaker.isEmpty) return '';
+  return dbAstPublicSpeakers.contains(speaker) ? speaker : '';
+}
+
+/// 官方 speech_rate 范围 [-50, 100]（100=2.0x，-50=0.5x）。
+int astClampRate(int rate) => rate.clamp(-50, 100);
+
 // ------------------------------------------------------------
 // 最小 Protobuf 编码器
 // ------------------------------------------------------------
@@ -452,8 +481,8 @@ class _AstSession {
       _cachePending(pcm);
       return;
     }
-    // 包括首包在内统一按 80ms 合包：首包只多等不到 80ms，却避免上游
-    // 收到一个过短的 20ms 包后立即建立不稳定的 VAD 状态。
+    // 先按 80ms 聚合，再切成 40ms/1280B 包上行：首包只多等不到 80ms，
+    // 却避免上游收到一个过短的 20ms 包后立即建立不稳定的 VAD 状态。
     _audioBatch.add(pcm);
     final since = DateTime.now().difference(_lastAudioFlush).inMilliseconds;
     if (since >= 80) {
@@ -472,7 +501,7 @@ class _AstSession {
     final bytes = _audioBatch.takeBytes();
     if (bytes.isEmpty) return;
     _lastAudioFlush = DateTime.now();
-    // 始终切成 80ms / 2560B 小包，既符合官方建议，也远低于 10KB 上限。
+    // 始终切成 40ms / 1280B 小包，既符合官方建议，也远低于 10KB 上限。
     for (var off = 0; off < bytes.length; off += _packetBytes) {
       final end = (off + _packetBytes < bytes.length)
           ? off + _packetBytes
@@ -880,7 +909,10 @@ Future<void> handleDbAst(HttpRequest req) async {
   //   因此这里按目标语种决定：能公版播报才带音色，否则显式走 is_custom_speaker。
   final bool publicVoiceOk =
       target == 'zh' || target == 'en' || target == 'zhen';
-  final String effectiveSpeaker = publicVoiceOk ? speaker : '';
+  // 前端已经按语种隐藏音色，这里再兜一层：脏参数静默回落默认，
+  // 不让一个不存在的 speaker 把整场会话打成 fatal。
+  final String effectiveSpeaker = astEffectiveSpeaker(speaker, publicVoiceOk);
+  final int effectiveRate = astClampRate(rate);
   final bool customSpeaker = mode == 's2s' && !publicVoiceOk;
 
   final s = _AstSession(
@@ -890,7 +922,7 @@ Future<void> handleDbAst(HttpRequest req) async {
     target: target,
     speaker: effectiveSpeaker,
     customSpeaker: customSpeaker,
-    rate: rate,
+    rate: effectiveRate,
     hotWords: hotWords,
     key: key,
     resourceId: cfg.astResourceId.trim().isEmpty
@@ -901,7 +933,20 @@ Future<void> handleDbAst(HttpRequest req) async {
   browser.listen(
     (Object? data) {
       if (s.closed) return;
-      if (data is! String) return;
+      // 裸 PCM16 二进制帧：直接入上行队列（与 JSON base64 等价，少一次编解码）。
+      final pcm = astPcmFrame(data);
+      if (pcm != null) {
+        s.sendAudio(pcm);
+        return;
+      }
+      if (data is! String) {
+        // 奇数长度/超长二进制不能静默丢，否则前端会以为“说了没反应”。
+        s.send(<String, dynamic>{
+          'type': 'error',
+          'message': '不支持的音频帧：需要 JSON 文本或偶数长度的 PCM16 二进制（≤32KB）',
+        });
+        return;
+      }
       Map<String, dynamic> m;
       try {
         m = (jsonDecode(data) as Map)

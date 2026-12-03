@@ -454,4 +454,62 @@ test('all 23 AST language names are localized in six UI languages', () => {
     delete window.I18N;
 });
 
+
+test('s2s url carries public voice and speech rate', () => {
+    V.runMode = 's2s'; V.runSource = 'zh'; V.runTarget = 'en';
+    V.speaker = 'zh_female_vv_uranus_bigtts'; V.rate = 20;
+    const u = T.astWsUrl();
+    assert(u.indexOf('mode=s2s') > 0);
+    assert(u.indexOf('speaker=zh_female_vv_uranus_bigtts') > 0);
+    assert(u.indexOf('rate=20') > 0);
+    V.runMode = 's2t';
+    assert(T.astWsUrl().indexOf('speaker=') < 0);
+    assert(T.astWsUrl().indexOf('rate=') < 0);
+    assert.strictEqual(T.publicVoiceOk('ja'), false);
+    V.runMode = 's2s'; V.runTarget = 'ja'; V.speaker = ''; V.rate = 0;
+    assert(T.astWsUrl().indexOf('speaker=') < 0);
+});
+
+test('usage billing takes max and tts state renders six-language text', () => {
+    V.billingMs = 0; V.ttsOn = false;
+    T.noteUsage(1200);
+    T.noteUsage(800);
+    assert.strictEqual(V.billingMs, 1200);
+    window.I18N = { t(s, a) { return String(s).replace('{0}', a); } };
+    assert.strictEqual(T.usageText(), '本次计费 1.2 秒');
+    T.noteTts(350);
+    assert.strictEqual(T.usageText(), '译文播报中… · 本次计费 1.2 秒');
+    T.noteTts(351);
+    assert.strictEqual(T.usageText(), '译文播报中… · 本次计费 1.2 秒');
+    T.noteTts(359);
+    assert.strictEqual(T.usageText(), '本次计费 1.2 秒');
+    delete window.I18N;
+    V.billingMs = 0; V.ttsOn = false;
+});
+
+test('same short sentence repeated after a real gap stays two lines', () => {
+    V.srcText = V.srcHist = '';
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    V.srcPendingNew = false; V.srcSegStart = NaN; V.srcSegBase = 0;
+    T.beginLine('source', 0);
+    T.appendText('source', '好的。', true, 500, 0);
+    T.beginLine('source', 3000); // 间隔 2.5 秒，判为新的一段
+    T.appendText('source', '好的。', true, 3500, 3000);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '好的。\n好的。\n');
+});
+
+test('late spacing-only revision still merges instead of splitting', () => {
+    V.srcText = V.srcHist = '';
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    V.srcPendingNew = false; V.srcSegStart = NaN; V.srcSegBase = 0;
+    T.beginLine('source', 0);
+    T.appendText('source', 'loop hole', true, 900, 0);
+    T.beginLine('source', 3000); // 晚到 2.1 秒的修订稿
+    T.appendText('source', 'loophole', true, 3100, 3000);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, 'loophole\n');
+    assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

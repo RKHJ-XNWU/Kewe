@@ -58,6 +58,9 @@
         tgtSegBase: 0,
         srcPendingNew: false,
         tgtPendingNew: false,
+        // 跨段重复同一句：允许下一行与上一行字面相同（只放行一次）。
+        srcRepeatArmed: false,
+        tgtRepeatArmed: false,
         // 客户端短停顿桥接：抑制上游把词间停顿误判为句尾。
         vadNoiseFloor: 0.0015,
         speechActive: false,
@@ -99,6 +102,13 @@
         barging: false,
         bargeUntil: 0,
         echoMode: 'stable',
+        // 公版音色与语速（仅 S2S 且目标为 zh/en/zhen 时生效）。
+        speaker: '',
+        rate: 0,
+        // 154 UsageResponse 的计费时长（毫秒）与 TTS 播报态。
+        billingMs: 0,
+        ttsOn: false,
+        ttsTimer: null,
         droppedPending: 0,
         bgAnchor: null,
         langObserver: null
@@ -487,6 +497,51 @@
         }
     }
 
+    function usageText() {
+        var parts = [];
+        if (V.ttsOn) parts.push(T('译文播报中…'));
+        if (V.billingMs > 0) {
+            // 先交给 I18N 占位符替换；万一 I18N 还没加载完，自己再兜一层。
+            var sec = (V.billingMs / 1000).toFixed(1);
+            var line = T('本次计费 {0} 秒', sec);
+            parts.push(line.indexOf('{0}') >= 0 ? line.replace('{0}', sec) : line);
+        }
+        return parts.join(' · ');
+    }
+
+    function renderUsage() {
+        var n = $('dscAstUsage');
+        if (n) n.textContent = usageText();
+    }
+
+    // 计费时长只增不减：上游可能累计上报，取 max 不会重复累加。
+    function noteUsage(ms) {
+        ms = Number(ms) || 0;
+        if (ms > V.billingMs) V.billingMs = ms;
+        renderUsage();
+    }
+
+    function noteTts(event) {
+        if (event === 350) {
+            // 350 = 本句 TTS 开始；连续说话时会紧接着来下一句，先点亮。
+            if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
+            V.ttsOn = true;
+        } else if (event === 351) {
+            // 351 = 本句合成结束，但播放还有尾音：留 1.2s 再灭，避免句间闪烁。
+            if (V.ttsTimer) clearTimeout(V.ttsTimer);
+            V.ttsTimer = setTimeout(function () {
+                V.ttsTimer = null;
+                V.ttsOn = false;
+                renderUsage();
+            }, 1200);
+        } else if (event === 359) {
+            // 359 = 整场 TTS 结束，立即熄灭。
+            if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
+            V.ttsOn = false;
+        }
+        renderUsage();
+    }
+
     function renderText(kind) {
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var cur = kind === 'source' ? V.srcText : V.tgtText;
@@ -631,7 +686,7 @@
         return cur + text;
     }
 
-    function pushHistory(kind, text) {
+    function pushHistory(kind, text, allowRepeat) {
         text = String(text || '').trim();
         if (!text) return;
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
@@ -655,8 +710,8 @@
             }
             return;
         }
-        // 防止 652/655 与中间态重复写入同一句。
-        if (hist.endsWith(text + '\n')) return;
+        // 防止 652/655 与中间态重复写入同一句；真实重复由 allowRepeat 放行。
+        if (!allowRepeat && hist.endsWith(text + '\n')) return;
         hist += text + '\n';
         var tn = normSub(text);
         if (kind === 'source') {
@@ -670,8 +725,15 @@
 
     function flushCurrent(kind) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
-        if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
-        if (cur && cur.trim()) pushHistory(kind, cur);
+        var armed = kind === 'source' ? V.srcRepeatArmed : V.tgtRepeatArmed;
+        if (kind === 'source') {
+            V.srcPendingNew = false;
+            V.srcRepeatArmed = false;
+        } else {
+            V.tgtPendingNew = false;
+            V.tgtRepeatArmed = false;
+        }
+        if (cur && cur.trim()) pushHistory(kind, cur, armed);
         if (kind === 'source') {
             V.srcText = '';
             V.srcEndTime = -1;
@@ -707,7 +769,11 @@
             if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
             if (cur && cur.trim()) {
                 var rev = sameSentenceRevision(cur, text);
-                if (rev !== '') {
+                // 字面完全相同 + 已经判定是新的一段（间隔 >1.4s）：
+                // 这是用户真的又说了同一句，必须落成两行，不能被当成修订覆盖。
+                // 只差空格/连字符的修订（loop hole → loophole）字面不同，仍然合并。
+                var exactRepeat = String(cur).trim() === String(text).trim();
+                if (rev !== '' && !exactRepeat) {
                     // 上游晚到的修订版：覆盖当前行，绝不能先换行再显示第二遍。
                     if (kind === 'source') V.srcText = rev; else V.tgtText = rev;
                     if (isFinal) markLineFinal(kind, endTime);
@@ -716,6 +782,11 @@
                 }
                 flushCurrent(kind);
                 cur = ''; // 已收进历史，新句从空行开始，绝不能拼到上一句后面
+                // 这一行是用户重复说的同一句：下一次收行允许与上一行字面相同。
+                if (exactRepeat) {
+                    if (kind === 'source') V.srcRepeatArmed = true;
+                    else V.tgtRepeatArmed = true;
+                }
             }
         }
         var segStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
@@ -905,6 +976,34 @@
         V.wake = null;
     }
 
+    // 官方约束：只有目标语种为 zh/en（含 zhen）时才允许公版音色播报。
+    function publicVoiceOk(target) {
+        return target === 'zh' || target === 'en' || target === 'zhen';
+    }
+
+    // 音色/语速只随 S2S 上行；s2t 没有 TTS，传了反而多两个无用字段。
+    function astWsUrl() {
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
+            encodeURIComponent(V.runMode) + '&source=' + encodeURIComponent(V.runSource) +
+            '&target=' + encodeURIComponent(V.runTarget);
+        if (V.runMode === 's2s') {
+            if (V.speaker) url += '&speaker=' + encodeURIComponent(V.speaker);
+            if (V.rate) url += '&rate=' + encodeURIComponent(V.rate);
+        }
+        return url;
+    }
+
+    function syncVoiceFields() {
+        var mode = ($('dscAstMode') || {}).value || 's2s';
+        var tgt = ($('dscAstTgt') || {}).value || 'en';
+        var show = mode === 's2s' && publicVoiceOk(tgt);
+        var v = $('dscAstVoiceRow');
+        if (v) v.style.display = show ? '' : 'none';
+        var r = $('dscAstRateRow');
+        if (r) r.style.display = show ? '' : 'none';
+    }
+
     function rebuildLangs() {
         var mode = ($('dscAstMode') || {}).value || 's2s';
         V.mode = mode;
@@ -942,8 +1041,10 @@
             }
             sel.onchange = function () {
                 try { localStorage.setItem(idx === 0 ? 'dsc_ast_src' : 'dsc_ast_tgt', sel.value); } catch (e) {}
+                if (idx === 1) syncVoiceFields();
             };
         });
+        syncVoiceFields();
     }
 
     function build() {
@@ -970,12 +1071,25 @@
             '      <option value="smart">' + esc(T('智能抢话（持续人声才打断）')) + '</option>',
             '      <option value="off">' + esc(T('耳机模式（关闭软件回声门控）')) + '</option>',
             '    </select></label>',
+            '    <label id="dscAstVoiceRow">' + esc(T('音色')) + '<select id="dscAstVoice">',
+            '      <option value="">' + esc(T('默认（服务端）')) + '</option>',
+            '      <option value="zh_female_vv_uranus_bigtts">Vivi（女声）</option>',
+            '      <option value="zh_male_jingqiangkanye_emo_mars_bigtts">京腔侃爷（男声）</option>',
+            '    </select></label>',
+            '    <label id="dscAstRateRow">' + esc(T('语速')) + '<select id="dscAstRate">',
+            '      <option value="-20">0.8x</option>',
+            '      <option value="-10">0.9x</option>',
+            '      <option value="0">1.0x</option>',
+            '      <option value="10">1.1x</option>',
+            '      <option value="20">1.2x</option>',
+            '    </select></label>',
             '  </div>',
             '  <div class="dsc-ast-actions">',
             '    <button type="button" class="dsc-ast-btn primary" id="dscAstStart">' + esc(T('开始同传')) + '</button>',
             '    <button type="button" class="dsc-ast-btn" id="dscAstStop" disabled>' + esc(T('结束')) + '</button>',
             '  </div>',
             '  <div class="dsc-ast-status" id="dscAstStatus">' + esc(T('等待开始')) + '</div>',
+            '  <div class="dsc-ast-usage" id="dscAstUsage"></div>',
             '  <div class="dsc-ast-boxes">',
             '    <div class="dsc-ast-box"><div class="dsc-ast-boxhead">' + esc(T('原文')) + '</div><div class="dsc-ast-text" id="dscAstSrcText"></div></div>',
             '    <div class="dsc-ast-box"><div class="dsc-ast-boxhead">' + esc(T('译文')) + '</div><div class="dsc-ast-text" id="dscAstTgtText"></div></div>',
@@ -994,6 +1108,33 @@
             if (['smart', 'stable', 'off'].indexOf(savedEcho) >= 0) echoSel.value = savedEcho;
         } catch (e) {}
         V.echoMode = echoSel.value;
+        var voiceSel = $('dscAstVoice');
+        if (voiceSel) {
+            try {
+                var savedVoice = localStorage.getItem('dsc_ast_speaker') || '';
+                if (savedVoice === '' || savedVoice === 'zh_female_vv_uranus_bigtts' ||
+                    savedVoice === 'zh_male_jingqiangkanye_emo_mars_bigtts') {
+                    voiceSel.value = savedVoice;
+                }
+            } catch (e) {}
+            voiceSel.addEventListener('change', function () {
+                V.speaker = publicVoiceOk(($('dscAstTgt') || {}).value || 'en') ? voiceSel.value : '';
+                try { localStorage.setItem('dsc_ast_speaker', voiceSel.value); } catch (e) {}
+            });
+        }
+        var rateSel = $('dscAstRate');
+        if (rateSel) {
+            try {
+                var savedRate = localStorage.getItem('dsc_ast_rate');
+                if (savedRate !== null && ['-20', '-10', '0', '10', '20'].indexOf(savedRate) >= 0) {
+                    rateSel.value = savedRate;
+                }
+            } catch (e) {}
+            rateSel.addEventListener('change', function () {
+                V.rate = parseInt(rateSel.value, 10) || 0;
+                try { localStorage.setItem('dsc_ast_rate', rateSel.value); } catch (e) {}
+            });
+        }
         echoSel.addEventListener('change', function () {
             V.echoMode = echoSel.value;
             V.bargeMs = 0;
@@ -1040,6 +1181,9 @@
     }
 
     function resetText() {
+        V.billingMs = 0;
+        V.ttsOn = false;
+        renderUsage();
         V.srcText = '';
         V.tgtText = '';
         V.srcHist = '';
@@ -1052,6 +1196,8 @@
         V.tgtLast = null;
         V.srcPendingNew = false;
         V.tgtPendingNew = false;
+        V.srcRepeatArmed = false;
+        V.tgtRepeatArmed = false;
         V.srcSegStart = NaN;
         V.tgtSegStart = NaN;
         V.srcSegBase = 0;
@@ -1275,10 +1421,7 @@
             V.ws = null;
         }
         V.ready = false;
-        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
-            encodeURIComponent(V.runMode) + '&source=' + encodeURIComponent(V.runSource) +
-            '&target=' + encodeURIComponent(V.runTarget);
+        var url = astWsUrl();
         setStatus(V.reconnectAttempts > 0 ? T('同传重连中…') : T('连接火山引擎同声传译…'), 'busy');
         try {
             V.ws = new WebSocket(url);
@@ -1314,6 +1457,13 @@
                 }
             } else if (m.type === 'audio') {
                 playPcm(m.audio, m.rate || 24000, m.bits || 32);
+            } else if (m.type === 'tts') {
+                // TTS 句级事件只用来点亮“正在播报”，不改音频链路。
+                noteTts(m.event);
+            } else if (m.type === 'usage') {
+                // 官方只在 UsageResponse 返回 duration_msec；可能是整场累计值，
+                // 用 max 不会重复累加。若实测为每段增量，改成累加即可。
+                noteUsage(m.billingDurationMs);
             } else if (m.type === 'error') {
                 var emsg = String(m.message || '').trim();
                 if (m.fatal) {
@@ -1458,6 +1608,11 @@
         V.runMode = mode;
         V.runSource = source;
         V.runTarget = target;
+        // 只有公版音色可用的组合才带 speaker；语速同样只在该组合下生效。
+        var voiceEl = $('dscAstVoice');
+        var rateEl = $('dscAstRate');
+        V.speaker = (mode === 's2s' && publicVoiceOk(target) && voiceEl) ? String(voiceEl.value || '') : '';
+        V.rate = (mode === 's2s' && publicVoiceOk(target) && rateEl) ? (parseInt(rateEl.value, 10) || 0) : 0;
         setStatus(T('请求麦克风…'), 'busy');
 
         try {
@@ -1548,6 +1703,9 @@
         V.barging = false;
         V.bargeUntil = 0;
         stopAudio();
+        if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
+        V.ttsOn = false;
+        renderUsage();
         stopBgAnchor();
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         try { if (V.worklet) { V.worklet.port.postMessage('stop'); V.worklet.disconnect(); } } catch (e) {}
@@ -1615,6 +1773,11 @@
             onAudioFrame: onAudioFrame,
             playPcm: playPcm,
             playbackRateFor: playbackRateFor,
+            astWsUrl: astWsUrl,
+            publicVoiceOk: publicVoiceOk,
+            usageText: usageText,
+            noteUsage: noteUsage,
+            noteTts: noteTts,
             localizedLangName: localizedLangName,
             confirmUserSpeech: confirmUserSpeech,
             langNames: AST_LANG_NAMES,

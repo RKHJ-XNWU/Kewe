@@ -70,6 +70,10 @@
 .dsc-ast-status.ok { color: #6ee7b7; }
 .dsc-ast-status.err { color: #fca5a5; }
 .dsc-ast-status.busy { color: #c7d2fe; }
+.dsc-ast-usage {
+    min-height: 16px; margin-top: 2px; font-size: 11px;
+    color: rgba(255,255,255,.42); line-height: 1.5;
+}
 .dsc-ast-boxes {
     display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px;
 }
