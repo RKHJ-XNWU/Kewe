@@ -508,4 +508,16 @@ test('late spacing-only revision still merges instead of splitting', () => {
     assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
 });
 
+test('seamless recovery and media-volume output are wired', () => {
+    const src = fs.readFileSync(file, 'utf8');
+    assert(/playBaseGain:\s*2\.1/.test(src), 'AST output gain should not stay at the old 1.28');
+    assert(src.includes("m.type === 'reconnecting'"), 'frontend must accept in-place reconnecting status');
+    assert(src.includes('createMediaStreamDestination'), 'AST output must use a media stream for hardware volume');
+    assert(src.includes('startBgPulse'), 'AST must keep an audio pulse in background');
+    assert(/a\.volume = 1/.test(src), 'media element must stay at full user volume');
+    assert(src.includes("type: 'ping'"), 'background pulse must keep the browser websocket alive');
+    assert(src.includes("mediaSession.playbackState = 'playing'"), 'media session must stay in playing state');
+    assert(!src.includes("duckPlayback(0.12)"), 'old 12% ducking must never return');
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

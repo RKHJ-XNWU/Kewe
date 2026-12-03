@@ -104,6 +104,7 @@ Map<String, Object> astReqParamsWireForTest({
   String speaker = '',
   String ttsResourceId = '',
   int speechRate = 0,
+  bool customSpeaker = false,
 }) {
   final m = _decode(_reqParams(
     mode: mode,
@@ -112,12 +113,16 @@ Map<String, Object> astReqParamsWireForTest({
     speaker: speaker,
     ttsResourceId: ttsResourceId,
     speechRate: speechRate,
+    customSpeaker: customSpeaker,
   ));
   return <String, Object>{
     'mode': _s1(m, AstF.ast_ReqParams_mode),
+    'source': _s1(m, AstF.ast_ReqParams_source_language),
+    'target': _s1(m, AstF.ast_ReqParams_target_language),
     'speaker': _s1(m, AstF.ast_ReqParams_speaker_id),
     'ttsResourceId': _s1(m, AstF.ast_ReqParams_tts_resource_id),
     'speechRate': _toInt32(_i1(m, AstF.ast_ReqParams_speech_rate)),
+    'isCustomSpeaker': _i1(m, AstF.ast_ReqParams_is_custom_speaker),
   };
 }
 
@@ -229,11 +234,11 @@ Uint8List _reqParams({
   }
   if (speechRate != 0) _pInt(b, AstF.ast_ReqParams_speech_rate, speechRate);
   if (detect) _pBool(b, AstF.ast_ReqParams_enable_source_language_detect, true);
-  // 目标语种不是 zh/en 时，官方不允许指定公版音色播报，
-  // 只能复刻说话人本音：用 is_custom_speaker 明确告诉服务端走复刻。
-  if (customSpeaker) {
-    _pBool(b, AstF.ast_ReqParams_is_custom_speaker, true);
-  }
+  // ★ 不发送 is_custom_speaker：该字段只用于「外接复刻音色」并必须同时
+  //   携带 speaker_id + tts_resource_id 触发鉴权。目标语种为 ja 等非中英时，
+  //   官方要求「不传 speaker_id」走默认实时音色克隆；此时再置 true 会被
+  //   服务端当成缺少资源的复刻链路，存在翻译一句后会话被取消、或直接
+  //   复读源语音的风险。保持字段缺省才是官方的声音复刻模式。
   if (hotWords.isNotEmpty) {
     final c = BytesBuilder(copy: false);
     for (final w in hotWords) {
@@ -444,6 +449,16 @@ class _AstSession {
   bool ready = false;
   bool closed = false;
   bool _finished = false;
+  bool _upClosing = false;
+  bool _everReady = false;
+  int _upGen = 0;
+  int _restartAttempt = 0;
+  Timer? _restartTimer;
+  Timer? _keepAliveTimer;
+  Timer? _rotateTimer;
+  Timer? _stableTimer;
+  DateTime _lastAudioAt = DateTime.now();
+  DateTime _lastResponseAt = DateTime.now();
   final List<Uint8List> pending = <Uint8List>[];
   final BytesBuilder _audioBatch = BytesBuilder(copy: false);
 
@@ -499,10 +514,24 @@ class _AstSession {
     await close();
   }
 
+  Future<void> _fatal(String msg) async {
+    if (closed) return;
+    await fail(msg, fatal: true);
+  }
+
   Future<void> close() async {
     if (closed) return;
     closed = true;
+    _upClosing = true;
     unawaited(releaseTermuxCallKeepAlive());
+    _restartTimer?.cancel();
+    _restartTimer = null;
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    _rotateTimer?.cancel();
+    _rotateTimer = null;
+    _stableTimer?.cancel();
+    _stableTimer = null;
     _startTimer?.cancel();
     _startTimer = null;
     _flushTimer?.cancel();
@@ -517,6 +546,103 @@ class _AstSession {
     try {
       await browser.close();
     } catch (_) {}
+  }
+
+  void _closeUpstream() {
+    _upGen++;
+    _upClosing = true;
+    final ws = up;
+    up = null;
+    try {
+      ws?.close();
+    } catch (_) {}
+  }
+
+  /// 上游会话抖动时不再关闭浏览器 WebSocket。旧实现一断就发 error/finished
+  /// 并 close()，前端只能整条重连，用户看到的就是“同传反复断连”。现在保留
+  /// 浏览器连接和麦克风采集，在本地重建上游会话，音频暂存后自动续传。
+  void _scheduleRestart(String reason) {
+    if (closed || _finished || _restartTimer != null) return;
+    ready = false;
+    _stopKeepAlive();
+    _rotateTimer?.cancel();
+    _rotateTimer = null;
+    _stableTimer?.cancel();
+    _stableTimer = null;
+    _startTimer?.cancel();
+    _startTimer = null;
+    _closeUpstream();
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _audioBatch.clear();
+    _outQueue.clear();
+    _queuedAudioBytes = 0;
+    if (_restartAttempt >= 12) {
+      unawaited(_fatal('同声传译多次恢复失败：$reason'));
+      return;
+    }
+    send(<String, dynamic>{
+      'type': 'reconnecting',
+      'reason': reason,
+      'attempt': _restartAttempt + 1,
+    });
+    final ms = _restartAttempt == 0
+        ? 300
+        : min(5000, 400 + _restartAttempt * 500);
+    _restartTimer = Timer(Duration(milliseconds: ms), () {
+      _restartTimer = null;
+      if (closed || _finished) return;
+      _restartAttempt++;
+      unawaited(_connectUpstream());
+    });
+  }
+
+  void _startKeepAlive() {
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (closed || _finished) return;
+      // 下行也补一条应用层心跳：移动浏览器切后台后，代理/网关更容易
+      // 把“只上行、无下行”的连接判成空闲；这是业务消息，不参与翻译。
+      send(<String, dynamic>{'type': 'heartbeat'});
+      if (!ready) return;
+      final silent =
+          DateTime.now().difference(_lastAudioAt) >= const Duration(seconds: 15);
+      // 还在持续说话却 90 秒没有任何上游响应，说明会话已经“假活”；
+      // 主动换一条会话，避免用户对着一个再也不出译文的连接说下去。
+      if (!silent &&
+          DateTime.now().difference(_lastResponseAt) >
+              const Duration(seconds: 90)) {
+        _scheduleRestart('长时间未收到上游响应');
+        return;
+      }
+      if (!silent) return;
+      // 官方单连接静默 30 分钟会被强制断开。用户长时间不说话时补一包
+      // 40ms 静音，只维持链路，不制造字幕，也不会触发 VAD 说话事件。
+      _enqueueAudio(Uint8List(_packetBytes));
+    });
+  }
+
+  void _stopKeepAlive() {
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+  }
+
+  /// 连续快速失败才计数；连接稳定 45 秒后清零，避免一场长会议里
+  /// 十几次偶发抖动累计到 12 次后被误判为永久失败。
+  void _markStableSoon() {
+    _stableTimer?.cancel();
+    _stableTimer = Timer(const Duration(seconds: 45), () {
+      if (!closed && ready) _restartAttempt = 0;
+    });
+  }
+
+  void _armRotation() {
+    _rotateTimer?.cancel();
+    // 官方单连接最长 2 小时。提前 10 分钟在后台无缝换会话，
+    // 用户不会在会议中途看到任何“断开/重连”。
+    _rotateTimer = Timer(const Duration(minutes: 110), () {
+      if (!closed && !_finished) _scheduleRestart('会话达到轮换时限');
+    });
   }
 
   void _cachePending(Uint8List pcm) {
@@ -552,6 +678,7 @@ class _AstSession {
 
   void sendAudio(Uint8List pcm) {
     if (closed || _finished || pcm.isEmpty) return;
+    _lastAudioAt = DateTime.now();
     if (!ready) {
       _cachePending(pcm);
       return;
@@ -653,39 +780,74 @@ class _AstSession {
       );
       ws.add(msg);
     } catch (e) {
-      unawaited(fail('发送同传音频失败：$e'));
+      _scheduleRestart('发送同传音频失败：$e');
     }
   }
 
   Future<void> start() async {
+    await _connectUpstream();
+  }
+
+  bool _looksFatalConnect(Object e) {
+    final s = '$e'.toLowerCase();
+    return s.contains(' 401') ||
+        s.contains(' 403') ||
+        s.contains('unauthorized') ||
+        s.contains('forbidden') ||
+        s.contains('invalid api key') ||
+        s.contains('authentication failed');
+  }
+
+  Future<void> _connectUpstream() async {
+    if (closed || _finished) return;
+    _startTimer?.cancel();
+    _startTimer = null;
+    _closeUpstream();
+    final gen = ++_upGen;
+    ready = false;
     final url = getEnv('KEWE_AST_UPSTREAM')?.trim().isNotEmpty == true
         ? getEnv('KEWE_AST_UPSTREAM')!.trim()
         : dbAstDefaultUrl;
     final headers = astAuthHeaders(key, resourceId);
+    final WebSocket ws;
     try {
-      up = await WebSocket.connect(
+      // 必须先落到局部变量再校验代数：若旧连接此时才返回，直接写 up
+      // 会把新连接覆盖掉，旧连接清理时又会误关新连接。
+      ws = await WebSocket.connect(
         url,
         headers: headers,
         compression: CompressionOptions.compressionOff,
       ).timeout(const Duration(seconds: 15));
     } catch (e) {
-      await fail('连接同声传译服务失败：$e');
+      if (closed || gen != _upGen) return;
+      if (_looksFatalConnect(e)) {
+        await _fatal('同声传译鉴权失败：$e');
+      } else {
+        _scheduleRestart('连接同声传译服务失败：$e');
+      }
+      return;
+    }
+    if (closed || gen != _upGen) {
+      try {
+        await ws.close();
+      } catch (_) {}
       return;
     }
 
-    final ws = up!;
+    up = ws;
+    _upClosing = false;
     // 官方 demo 用 ping_interval=None 建连：火山网关不响应客户端主动 Ping，
     // 一旦我们按 20s 发 Ping 而对方不回 Pong，dart:io 会在下一个周期
     // 直接判定连接失效并关闭 —— 表现就是「同传说着说着自己断开」。
-    // 保活交给业务音频本身（持续上行就不会空闲超时）。
+    // 保活交给业务音频 + 静音心跳。
     ws.pingInterval = null;
     ws.listen(
       (Object? data) async {
-        if (closed) return;
+        if (closed || gen != _upGen) return;
         if (data is String) {
           // 官方正常返回是二进制 protobuf；文本通常是网关错误。
           if (data.trim().isNotEmpty) {
-            await fail(
+            _scheduleRestart(
                 '同声传译服务返回文本：${data.length > 400 ? data.substring(0, 400) : data}');
           }
           return;
@@ -693,14 +855,14 @@ class _AstSession {
         if (data is! List<int>) return;
         _onResponse(Uint8List.fromList(data));
       },
-      onError: (Object e) => unawaited(fail('同声传译连接错误：$e')),
+      onError: (Object e) {
+        if (!closed && gen == _upGen && !_upClosing && !_finished) {
+          _scheduleRestart('同声传译连接错误：$e');
+        }
+      },
       onDone: () {
-        if (!closed) {
-          send(<String, dynamic>{
-            'type': 'finished',
-            'reason': 'upstream_closed',
-          });
-          unawaited(close());
+        if (!closed && gen == _upGen && !_upClosing && !_finished) {
+          _scheduleRestart('上游连接关闭');
         }
       },
       cancelOnError: false,
@@ -708,10 +870,12 @@ class _AstSession {
 
     // 官方要求：建连后先发 StartSession，等 SessionStarted 后才能发音频。
     _sendEvent(AstEvent.StartSession, null);
-    // 上游接受 WS 但不回 SessionStarted 时，旧实现会永远卡在“连接中”。
-    // 明确超时并走前端自动重连，麦克风采集与最新音频缓存继续保留。
+    _startKeepAlive();
+    // 上游接受 WS 但不回 SessionStarted 时立即重建，不能把浏览器连接关掉。
     _startTimer = Timer(const Duration(seconds: 12), () {
-      if (!closed && !ready) unawaited(fail('等待同声传译 SessionStarted 超时'));
+      if (!closed && gen == _upGen && !ready && !_finished) {
+        _scheduleRestart('等待同声传译 SessionStarted 超时');
+      }
     });
   }
 
@@ -720,10 +884,13 @@ class _AstSession {
     try {
       m = _decode(raw);
     } catch (e) {
-      unawaited(fail('解析同传响应失败：$e'));
+      _scheduleRestart('解析同传响应失败：$e');
       return;
     }
     final event = _i1(m, AstF.ast_TranslateResponse_event);
+    // AudioMuted 是 VAD 每秒一次的正常节律，不能算“上游还活着且在工作”；
+    // 只有 SessionStarted/字幕/TTS/计费才是有效响应。
+    if (event != AstEvent.AudioMuted) _lastResponseAt = DateTime.now();
     final meta = _b1(m, AstF.ast_TranslateResponse_response_meta);
     var status = 0;
     var message = '';
@@ -748,20 +915,30 @@ class _AstSession {
 
     if (event == AstEvent.SessionStarted) {
       if (!statusOk) {
-        unawaited(fail(
-            '同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}',
-            fatal: status == 45000001 || status == 45000151));
+        final why =
+            '同声传译启动失败（$status）：${message.isEmpty ? '服务端拒绝会话' : message}';
+        if (status == 45000001 || status == 45000151) {
+          unawaited(_fatal(why));
+        } else {
+          _scheduleRestart(why);
+        }
         return;
       }
+      final wasReady = _everReady;
       ready = true;
+      _everReady = true;
       _startTimer?.cancel();
       _startTimer = null;
+      _startKeepAlive();
+      _armRotation();
+      _markStableSoon();
       send(<String, dynamic>{
         'type': 'ready',
         'sessionId': sessionId,
         'mode': mode,
         'source': source,
         'target': target,
+        'resumed': wasReady,
       });
       final merged = BytesBuilder(copy: false);
       for (final p in pending) {
@@ -793,23 +970,39 @@ class _AstSession {
       final detail = (!statusOk && message.isNotEmpty && message != 'OK')
           ? message
           : '服务端未返回可读原因';
-      unawaited(fail('同声传译会话失败（$status）：$detail',
-          fatal: status == 45000001 || status == 45000151));
+      final why = '同声传译会话失败（$status）：$detail';
+      if (status == 45000001 || status == 45000151) {
+        unawaited(_fatal(why));
+      } else {
+        _scheduleRestart(why);
+      }
       return;
     }
     // ★ SessionCanceled=151：官方 demo 把它和 SessionFailed 同级处理。
     //   以前漏了这个分支，会话被上游取消后本地仍以为在跑，
     //   继续往上送音频却再也收不到译文 —— 用户看到的就是「翻译被掐断、
-    //   界面还显示同传中」。必须显式失败，让前端走重连。
+    //   界面还显示同传中」。现在同一浏览器连接内换一条上游会话，
+    //   前端只显示“恢复中”，不关闭麦克风，也不让整页重连。
     if (event == AstEvent.SessionCanceled) {
       final detail =
           message.isNotEmpty && message != 'OK' ? message : '会话被服务端取消';
-      unawaited(fail('同声传译会话取消（$status）：$detail'));
+      final why = '同声传译会话取消（$status）：$detail';
+      if (status == 45000001 || status == 45000151) {
+        unawaited(_fatal(why));
+      } else {
+        _scheduleRestart(why);
+      }
       return;
     }
     if (event == AstEvent.SessionFinished) {
-      send(<String, dynamic>{'type': 'finished'});
-      unawaited(close());
+      if (_finished) {
+        send(<String, dynamic>{'type': 'finished'});
+        unawaited(close());
+      } else {
+        // 官方单连接最长 2 小时；到点正常结束也不能让用户看到“断开”，
+        // 直接在同一浏览器连接里换一条新上游会话继续翻译。
+        _scheduleRestart('上游会话正常结束');
+      }
       return;
     }
     if (event == AstEvent.SourceSubtitleStart ||
@@ -878,6 +1071,36 @@ class _AstSession {
       });
     }
   }
+}
+
+
+/// 仅供 `tool/ast_recovery_integration_test.dart` 使用：把真实 `_AstSession`
+/// 暴露给本地 mock 上游做恢复测试。生产路由不会调用它。
+dynamic astTestSessionForTest({
+  required WebSocket browser,
+  String mode = 's2s',
+  String source = 'zh',
+  String target = 'ja',
+  String speaker = '',
+  String ttsResourceId = '',
+  int rate = 0,
+  List<String> hotWords = const <String>[],
+  String key = 'test-key',
+  String resourceId = dbAstDefaultResource,
+}) {
+  return _AstSession(
+    browser: browser,
+    mode: mode,
+    source: source,
+    target: target,
+    speaker: speaker,
+    ttsResourceId: ttsResourceId,
+    customSpeaker: false,
+    rate: rate,
+    hotWords: hotWords,
+    key: key,
+    resourceId: resourceId,
+  );
 }
 
 /// WebSocket 路由 /api/doubao/interpret
@@ -982,9 +1205,10 @@ Future<void> handleDbAst(HttpRequest req) async {
   // ★ 官方 S2S 音色约束（同声传译2.0 文档）：
   //   只有目标语种为 zh/en（含 zhen 中英互译）时才允许用公版音色播报，
   //   可选音色仅 zh_female_vv_uranus_bigtts / zh_male_jingqiangkanye_emo_mars_bigtts。
-  //   目标语种是 ja/ko/fr/de/es/pt/id 等时，服务端只支持「复刻说话人本音」，
-  //   此时再传 speaker_id 会被直接拒绝并中断会话（现象就是「翻译一句就被打断」）。
-  //   因此这里按目标语种决定：能公版播报才带音色，否则显式走 is_custom_speaker。
+  //   目标语种是 ja/fr/de/es/pt/id 等时，服务端只支持「不传 speaker_id 的
+  //   默认实时音色克隆」。is_custom_speaker 是外接复刻音色鉴权开关，
+  //   不传 speaker_id 时必须保持缺省，否则会被当成资源缺失的复刻链路，
+  //   可能表现为「翻译一句就被取消」或直接复读源语音。
   final bool publicVoiceOk =
       target == 'zh' || target == 'en' || target == 'zhen';
   // 前端已经按语种隐藏音色，这里再兜一层：脏参数静默回落默认，
@@ -992,7 +1216,7 @@ Future<void> handleDbAst(HttpRequest req) async {
   final String effectiveSpeaker = astEffectiveSpeaker(speaker, publicVoiceOk);
   final String ttsResourceId = astTtsResourceFor(effectiveSpeaker);
   final int effectiveRate = astClampRate(rate);
-  final bool customSpeaker = mode == 's2s' && !publicVoiceOk;
+  const bool customSpeaker = false;
 
   final s = _AstSession(
     browser: browser,

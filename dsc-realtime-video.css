@@ -54,8 +54,9 @@ html.dsc-vc-lock body {
     inset: 0;
     pointer-events: none;
     background:
-        linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 24%, rgba(0,0,0,0) 52%, rgba(0,0,0,.78) 100%),
-        radial-gradient(ellipse at 50% 30%, rgba(0,0,0,0) 40%, rgba(0,0,0,.35) 100%);
+        /* 顶部只留 18% 的极淡压暗，字幕区不能出现“黑卡片”或厚遮罩。 */
+        linear-gradient(180deg, rgba(0,0,0,.18) 0%, rgba(0,0,0,0) 18%, rgba(0,0,0,0) 62%, rgba(0,0,0,.72) 100%),
+        radial-gradient(ellipse at 50% 30%, rgba(0,0,0,0) 46%, rgba(0,0,0,.26) 100%);
 }
 
 .dsc-vc-camoff {
@@ -109,7 +110,7 @@ html.dsc-vc-lock body {
     align-items: center;
     gap: 8px;
     padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
-    background: linear-gradient(180deg, rgba(0,0,0,.52), rgba(0,0,0,0));
+    background: linear-gradient(180deg, rgba(0,0,0,.32), rgba(0,0,0,0));
 }
 .dsc-vc-round {
     width: 38px;
@@ -222,29 +223,30 @@ html.dsc-vc-lock body {
 .dsc-vc-subs {
     position: absolute;
     z-index: 6;
-    /* 默认紧贴 58px 顶栏下方；共享时给 28px 的绿色共享条让位。 */
-    top: calc(64px + env(safe-area-inset-top));
+    /* 字幕是视频画面上的“悬浮字幕”，不是聊天卡片：整体贴着顶栏下沿，
+       容器完全透明，不模糊、不铺底、不投影，绝不遮挡摄像头画面。 */
+    top: calc(56px + env(safe-area-inset-top));
     left: 10px;
     right: 10px;
     bottom: auto;
-    max-height: min(17vh, 160px);
+    max-height: min(16vh, 150px);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 6px 7px;
-    border-radius: 14px;
-    background: linear-gradient(180deg, rgba(8,10,18,.58), rgba(8,10,18,.24));
-    border: 1px solid rgba(255,255,255,.08);
-    box-shadow: 0 8px 24px rgba(0,0,0,.18);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    padding: 0 2px;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     scrollbar-width: none;
 }
-.dsc-vc-call.sharing .dsc-vc-subs { top: calc(96px + env(safe-area-inset-top)); }
+.dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
 .dsc-vc-subs:empty { display: none; }
 .dsc-vc-subs::-webkit-scrollbar { display: none; }
 .dsc-vc-intro {
@@ -261,13 +263,15 @@ html.dsc-vc-lock body {
     gap: 5px;
     align-self: stretch;
     max-width: 100%;
-    padding: 4px 8px;
-    border-radius: 9px;
-    background: rgba(0,0,0,.26);
-    border: 1px solid rgba(255,255,255,.06);
+    padding: 1px 3px;
+    border-radius: 4px;
+    /* 纯字幕模式：完全没有底色，文字靠阴影在明暗画面上都保持可读。 */
+    background: transparent;
+    border: 0;
     box-shadow: none;
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    text-shadow: 0 1px 2px rgba(0,0,0,.96), 0 0 8px rgba(0,0,0,.72);
     font-size: 12px;
     line-height: 1.48;
     /* 不做入场淡入：流式字幕/高频重排时动画会被反复重置，
@@ -282,10 +286,10 @@ html.dsc-vc-lock body {
     align-self: stretch;
     margin-left: 0;
     max-width: 100%;
-    background: linear-gradient(135deg, rgba(49, 46, 129, .38), rgba(30, 41, 99, .30));
-    border-color: rgba(129, 140, 248, .30);
-    border-left: 2px solid rgba(129, 140, 248, .85);
-    border-radius: 9px;
+    background: transparent;
+    border: 0;
+    border-left: 2px solid rgba(165,180,252,.86);
+    border-radius: 4px;
     box-shadow: none;
 }
 .dsc-vc-sub.me .who { color: rgba(199, 210, 254, .92); }
@@ -782,8 +786,8 @@ html.dsc-vc-lock body {
 .dsc-vc-toast.success { border-color: rgba(16,185,129,.42); color: #a7f3d0; }
 
 @media (max-height: 700px) {
-    .dsc-vc-subs { top: calc(62px + env(safe-area-inset-top)); max-height: 15vh; }
-    .dsc-vc-call.sharing .dsc-vc-subs { top: calc(92px + env(safe-area-inset-top)); }
+    .dsc-vc-subs { top: calc(54px + env(safe-area-inset-top)); max-height: 14vh; }
+    .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
     .dsc-vc-centerstatus { bottom: calc(132px + env(safe-area-inset-bottom)); }
     .dsc-vc-startorb { width: 66px; height: 66px; font-size: 22px; margin-bottom: 12px; }
     .dsc-vc-h1 { font-size: 19px; }
@@ -799,7 +803,7 @@ html.dsc-vc-lock body {
     .dsc-vc-sub { font-size: 11.5px; }
 }
 @media (orientation: landscape) {
-    .dsc-vc-subs { top: calc(60px + env(safe-area-inset-top)); max-height: 18vh; bottom: auto; gap: 4px; }
+    .dsc-vc-subs { top: calc(56px + env(safe-area-inset-top)); max-height: 16vh; bottom: auto; gap: 2px; }
     .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
     .dsc-vc-controls {
         grid-template-columns: repeat(6, minmax(0, 50px)) 54px;

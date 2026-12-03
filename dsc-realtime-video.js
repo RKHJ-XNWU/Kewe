@@ -80,6 +80,11 @@
         pend: [],
         skipFrames: 0,
         playCtx: null,
+        playGain: null,
+        playComp: null,
+        playDest: null,
+        playEl: null,
+        playBaseGain: 2.0,
         sources: [],
         nextTime: 0,
         gotAudio: false,
@@ -109,6 +114,7 @@
         pageHideBound: false,
         connectTimer: null,
         bgAnchor: null,
+        bgPulse: null,
         wakeLock: null,
         micWatchdog: null,
         micBusy: false
@@ -940,7 +946,6 @@
         stopMicWatchdog();
         V.micWatchdog = setInterval(function () {
             if (!V.active && !V.connecting) return;
-            if (document.hidden) return;
             ensureMicAlive();
         }, 2500);
     }
@@ -993,6 +998,54 @@
         }
     }
 
+    function setupPlaybackGraph() {
+        var ctx = V.playCtx;
+        if (!ctx) return;
+        V.playGain = null;
+        V.playComp = null;
+        V.playDest = null;
+        V.playEl = null;
+        try { V.playGain = ctx.createGain(); } catch (e) { V.playGain = null; }
+        if (!V.playGain) return;
+        V.playGain.gain.value = Number(V.playBaseGain) || 1;
+        try {
+            if (ctx.createDynamicsCompressor) {
+                V.playComp = ctx.createDynamicsCompressor();
+                V.playComp.threshold.value = -14;
+                V.playComp.knee.value = 24;
+                V.playComp.ratio.value = 10;
+                V.playComp.attack.value = 0.003;
+                V.playComp.release.value = 0.2;
+                V.playGain.connect(V.playComp);
+            } else {
+                V.playComp = V.playGain;
+            }
+            try { V.playDest = ctx.createMediaStreamDestination(); } catch (e2) { V.playDest = null; }
+            if (V.playDest) {
+                V.playComp.connect(V.playDest);
+                var a = document.createElement('audio');
+                a.id = 'dscVcPlayOut';
+                a.autoplay = true;
+                a.volume = 1;
+                a.setAttribute('playsinline', '');
+                a.setAttribute('webkit-playsinline', '');
+                a.setAttribute('aria-hidden', 'true');
+                a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+                a.srcObject = V.playDest.stream;
+                document.body.appendChild(a);
+                V.playEl = a;
+                ctx.onstatechange = function () {
+                    if (V.playCtx && V.playCtx.state === 'suspended') resolveVideoPlayOut();
+                };
+                resolveVideoPlayOut();
+            } else {
+                V.playComp.connect(ctx.destination);
+            }
+        } catch (e) {
+            try { V.playGain.connect(ctx.destination); } catch (e2) {}
+        }
+    }
+
     function initAudio(stream) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) throw new Error('AudioContext unavailable');
@@ -1006,12 +1059,14 @@
         V.playCtx = new AC();
         V.nextTime = 0;
         V.sources = [];
+        setupPlaybackGraph();
         // 静音振荡器：即使暂时没有 AI 音频，也保持 AudioContext 处于 running，
         // 避免切后台/锁屏后播放上下文被系统 suspend，回来时听不到豆包。
         keepAlive(V.ac);
         keepAlive(V.playCtx);
         resumeAudio();
         startBgAnchor();
+        startBgPulse();
     }
 
     function keepAlive(ctx) {
@@ -1027,9 +1082,37 @@
         } catch (e) {}
     }
 
+    function resolveVideoPlayOut() {
+        if (!V.playEl) return;
+        try {
+            var p = V.playEl.play();
+            if (p && p.catch) p.catch(function () {});
+        } catch (e) {}
+        try {
+            if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
+        } catch (e) {}
+    }
+
+    function startBgPulse() {
+        if (V.bgPulse) return;
+        V.bgPulse = setInterval(function () {
+            if (!V.active && !V.connecting) return;
+            // 音视频通话切后台时，系统会挂起 AudioContext；周期性恢复音频
+            // 焦点，配合已持续播放的媒体流，避免回来时完全没声音。
+            resumeAudio();
+            ensureMicAlive();
+        }, 8000);
+    }
+
+    function stopBgPulse() {
+        if (V.bgPulse) clearInterval(V.bgPulse);
+        V.bgPulse = null;
+    }
+
     function resumeAudio() {
         try { if (V.ac && V.ac.state === 'suspended' && V.ac.resume) V.ac.resume(); } catch (e) {}
         try { if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) V.playCtx.resume(); } catch (e) {}
+        resolveVideoPlayOut();
         resumeBgAnchor();
     }
 
@@ -1123,7 +1206,7 @@
         }
         var src = ctx.createBufferSource();
         src.buffer = buf;
-        src.connect(ctx.destination);
+        src.connect(V.playGain || ctx.destination);
         var t = Math.max(ctx.currentTime + 0.03, V.nextTime || 0);
         try { src.start(t); } catch (e) { return; }
         V.nextTime = t + buf.duration;
@@ -1143,7 +1226,19 @@
     }
 
     function cleanupAudio() {
+        stopBgPulse();
         stopBgAnchor();
+        try {
+            if (V.playEl) {
+                V.playEl.pause();
+                V.playEl.srcObject = null;
+                if (V.playEl.parentNode) V.playEl.parentNode.removeChild(V.playEl);
+            }
+        } catch (e) {}
+        V.playEl = null;
+        V.playDest = null;
+        V.playGain = null;
+        V.playComp = null;
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         V.proc = null;
         try { if (V.src) V.src.disconnect(); } catch (e) {}
@@ -2763,6 +2858,9 @@
         $('dscVcClearAll').addEventListener('click', clearAllHistory);
 
         window.addEventListener('pageshow', function () { resumeAudio(); ensureMicAlive(); });
+        window.addEventListener('focus', function () { resumeAudio(); ensureMicAlive(); });
+        document.addEventListener('resume', function () { resumeAudio(); ensureMicAlive(); });
+        document.addEventListener('pointerdown', function () { resolveVideoPlayOut(); }, { once: true });
                 document.addEventListener('dsc:langchange', function () {
             applyLang();
             if (V.histOpen) renderHistory();

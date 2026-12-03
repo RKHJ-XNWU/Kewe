@@ -68,10 +68,13 @@
         silenceFrames: [],
         silenceSamples: 0,
         playGain: null,
-        // 译文播报底增益：1.0 是 WebAudio 原始电平，手机外放仍可能偏小；
-        // 1.28 配合后级压缩器提升可闻度，同时避免削波。
-        playBaseGain: 1.28,
+        // 译文播报底增益。浏览器无法读取/修改系统通话音量，但把输出挂到
+        // <audio> 媒体流后，手机侧键/媒体音量会直接控制它；2.1 倍补偿
+        // AST 译文偏小的电平，再用压缩器压住峰值。
+        playBaseGain: 2.1,
         playComp: null,
+        playDest: null,
+        playEl: null,
         duckUntil: 0,
         duckOn: false,
         duckCooldown: 0,
@@ -123,6 +126,7 @@
         ttsTimer: null,
         droppedPending: 0,
         bgAnchor: null,
+        bgPulse: null,
         langObserver: null
     };
 
@@ -396,7 +400,7 @@
         if (!g || !V.playCtx) return;
         try {
             var t = V.playCtx.currentTime;
-            // level 是相对底增益的比例：底增益已经包含 1.28 的外放补偿，
+            // level 是相对底增益的比例：底增益已经包含 2.1 的外放补偿，
             // 绝不能再用绝对值 0.12 直接把译文压成蚊子声。
             var target = (Number(V.playBaseGain) || 1) * Math.max(0, Number(level) || 0);
             if (g.gain.setTargetAtTime) {
@@ -1022,6 +1026,42 @@
         }
     }
 
+    function resolvePlayOut() {
+        if (!V.playEl) return;
+        try {
+            var p = V.playEl.play();
+            if (p && p.catch) p.catch(function () {});
+        } catch (e) {}
+        if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) {
+            try { V.playCtx.resume(); } catch (e) {}
+        }
+        try {
+            if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
+        } catch (e) {}
+    }
+
+    function startBgPulse() {
+        if (V.bgPulse) return;
+        V.bgPulse = setInterval(function () {
+            if (!V.active) return;
+            // 后台定时器会被降频，但每次触发都把被系统挂起的 AudioContext
+            // 和媒体输出拉回 running；这不是断线重连，只是恢复音频焦点。
+            resumeCtx();
+            // 麦克风被系统暂停时，业务音频会停；补一条应用层心跳，
+            // 避免本机反向代理把后台 WebSocket 当空闲连接掐掉。
+            try {
+                if (V.ws && V.ws.readyState === 1) {
+                    V.ws.send(JSON.stringify({ type: 'ping', at: Date.now() }));
+                }
+            } catch (e) {}
+        }, 8000);
+    }
+
+    function stopBgPulse() {
+        if (V.bgPulse) clearInterval(V.bgPulse);
+        V.bgPulse = null;
+    }
+
     function resumeCtx() {
         if (V.ac && V.ac.state === 'suspended' && V.ac.resume) {
             try { V.ac.resume(); } catch (e) {}
@@ -1034,6 +1074,7 @@
         } else {
             syncPlaybackGate();
         }
+        resolvePlayOut();
         resumeBgAnchor();
     }
 
@@ -1395,22 +1436,43 @@
             V.nextTime = 0;
             V.playGain = null;
             V.playComp = null;
+            V.playDest = null;
+            V.playEl = null;
             try { V.playGain = V.playCtx.createGain(); } catch (e) { V.playGain = null; }
             if (V.playGain) {
                 V.playGain.gain.value = Number(V.playBaseGain) || 1;
                 try {
-                    // 译文外放是“对方能不能听见”的关键路径：底增益 1.28
-                    // 之后串一个温和压缩器，把峰值压住，避免手机小喇叭削波，
-                    // 同时让小音量音节更清楚。
+                    // 译文外放是“对方能不能听见”的关键路径：2.1 倍补偿
+                    // AST 译文偏小的电平，后级压缩器只压峰值，不压整体响度。
                     if (V.playCtx.createDynamicsCompressor) {
                         V.playComp = V.playCtx.createDynamicsCompressor();
-                        V.playComp.threshold.value = -10;
-                        V.playComp.knee.value = 12;
-                        V.playComp.ratio.value = 3.5;
+                        V.playComp.threshold.value = -14;
+                        V.playComp.knee.value = 24;
+                        V.playComp.ratio.value = 10;
                         V.playComp.attack.value = 0.003;
-                        V.playComp.release.value = 0.25;
+                        V.playComp.release.value = 0.2;
                         V.playGain.connect(V.playComp);
-                        V.playComp.connect(V.playCtx.destination);
+                        try { V.playDest = V.playCtx.createMediaStreamDestination(); } catch (e2) { V.playDest = null; }
+                        if (V.playDest) {
+                            V.playComp.connect(V.playDest);
+                            var a = document.createElement('audio');
+                            a.id = 'dscAstPlayOut';
+                            a.autoplay = true;
+                            a.volume = 1;
+                            a.setAttribute('playsinline', '');
+                            a.setAttribute('webkit-playsinline', '');
+                            a.setAttribute('aria-hidden', 'true');
+                            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+                            a.srcObject = V.playDest.stream;
+                            document.body.appendChild(a);
+                            V.playEl = a;
+                            V.playCtx.onstatechange = function () {
+                                if (V.playCtx && V.playCtx.state === 'suspended') resolvePlayOut();
+                            };
+                            resolvePlayOut();
+                        } else {
+                            V.playComp.connect(V.playCtx.destination);
+                        }
                     } else {
                         V.playGain.connect(V.playCtx.destination);
                     }
@@ -1539,7 +1601,19 @@
                 if (m.target) V.runTarget = String(m.target);
                 if (m.source) V.runSource = String(m.source);
                 flushPendingChunks();
-                setStatus(T('同传中 · {0} → {1}', langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
+                resolvePlayOut();
+                if (m.resumed) {
+                    setStatus(T('同传已自动恢复 · {0} → {1}',
+                        langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
+                } else {
+                    setStatus(T('同传中 · {0} → {1}',
+                        langLabel(V.runSource), langLabel(V.runTarget)), 'ok');
+                }
+            } else if (m.type === 'reconnecting') {
+                // 上游抖动由后端在同一条浏览器连接内换会话；前端只提示，
+                // 绝不能关闭麦克风或重连整条 WebSocket。
+                V.ready = false;
+                setStatus(T('同传链路自动恢复中…'), 'busy');
             } else if (m.type === 'subtitle') {
                 // 上游返回原文 = 用户确实在说话，这是唯一不失真的判据。
                 if (m.kind === 'source') confirmUserSpeech(Date.now());
@@ -1742,6 +1816,7 @@
 
         requestWake();
         startWatchdog();
+        startBgPulse();
         connectWs();
     }
 
@@ -1798,6 +1873,7 @@
         if (V.stopTimer) { clearTimeout(V.stopTimer); V.stopTimer = null; }
         if (V.reconnectTimer) { clearTimeout(V.reconnectTimer); V.reconnectTimer = null; }
         stopWatchdog();
+        stopBgPulse();
         V.active = false;
         V.ready = false;
         V.stopping = false;
@@ -1818,6 +1894,15 @@
         V.ttsOn = false;
         renderUsage();
         stopBgAnchor();
+        try {
+            if (V.playEl) {
+                V.playEl.pause();
+                V.playEl.srcObject = null;
+                if (V.playEl.parentNode) V.playEl.parentNode.removeChild(V.playEl);
+            }
+        } catch (e) {}
+        V.playEl = null;
+        V.playDest = null;
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         try { if (V.worklet) { V.worklet.port.postMessage('stop'); V.worklet.disconnect(); } } catch (e) {}
         try { if (V.sink) V.sink.disconnect(); } catch (e) {}
@@ -1862,6 +1947,9 @@
         ensureAudio();
     });
     window.addEventListener('pageshow', resumeCtx);
+    window.addEventListener('focus', resumeCtx);
+    document.addEventListener('resume', resumeCtx);
+    document.addEventListener('pointerdown', function () { resolvePlayOut(); }, { once: true });
 
     window.dscInterpret = {
         open: open,

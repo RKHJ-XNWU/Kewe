@@ -49,5 +49,17 @@ void main() {
   final plain = astReqParamsWireForTest();
   check(plain['ttsResourceId'] == '', 'wire omits resource when empty');
   check(plain['speechRate'] == 0, 'wire omits zero rate');
+  check(plain['isCustomSpeaker'] == 0,
+      'clone mode never sets is_custom_speaker without a cloned speaker');
+
+  final ja = astReqParamsWireForTest(
+    target: 'ja',
+    customSpeaker: true,
+  );
+  check(ja['source'] == 'zh', 'wire keeps Chinese source');
+  check(ja['target'] == 'ja', 'wire keeps Japanese target');
+  check(ja['speaker'] == '', 'Japanese target carries no public speaker');
+  check(ja['isCustomSpeaker'] == 0,
+      'Japanese realtime clone omits is_custom_speaker');
   print('AST_PARAMS_TESTS_PASS=$_passed');
 }
