@@ -1398,6 +1398,7 @@ I18N.add('fr', {
 I18N.add('zh', {
     "音色": "音色",
     "默认（服务端）": "实时复刻我的音色（默认·服务端）",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "For non-Chinese/English targets, the voice is locked to server-side real-time cloning of your own voice; public voices are unavailable, but speed remains adjustable.",
     "语速": "语速",
     "译文播报中…": "译文播报中…",
     "本次计费 {0} 秒": "本次计费 {0} 秒"
@@ -1405,6 +1406,7 @@ I18N.add('zh', {
 I18N.add('en', {
     "音色": "Voice",
     "默认（服务端）": "Clone my voice live (default · server)",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "For non-Chinese/English targets, the voice is locked to server-side real-time cloning of your own voice; public voices are unavailable, but speed remains adjustable.",
     "语速": "Speech rate",
     "译文播报中…": "Playing translation…",
     "本次计费 {0} 秒": "{0} s billed this session"
@@ -1412,6 +1414,7 @@ I18N.add('en', {
 I18N.add('ja', {
     "音色": "音色",
     "默认（服务端）": "自分の声をリアルタイム複製（既定・サーバー）",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "中国語・英語以外のターゲットでは、音色はサーバー側のリアルタイム声複製に固定されます。公開音色は選べませんが、速度は調整できます。",
     "语速": "話速",
     "译文播报中…": "翻訳を再生中…",
     "本次计费 {0} 秒": "今回の課金 {0} 秒"
@@ -1419,6 +1422,7 @@ I18N.add('ja', {
 I18N.add('ko', {
     "音色": "음색",
     "默认（服务端）": "내 목소리 실시간 복제(기본·서버)",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "중국어/영어 이외의 대상 언어에서는 음색이 서버 실시간 음성 복제로 고정됩니다. 공용 음색은 선택할 수 없지만 속도는 조정할 수 있습니다.",
     "语速": "말하기 속도",
     "译文播报中…": "번역 재생 중…",
     "本次计费 {0} 秒": "이번 세션 과금 {0}초"
@@ -1426,6 +1430,7 @@ I18N.add('ko', {
 I18N.add('ru', {
     "音色": "Голос",
     "默认（服务端）": "Клонировать мой голос в реальном времени (по умолчанию · сервер)",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "Для целей, отличных от китайского/английского, тембр фиксируется на серверном клонировании вашего голоса; общедоступные голоса недоступны, но скорость можно менять.",
     "语速": "Скорость речи",
     "译文播报中…": "Воспроизведение перевода…",
     "本次计费 {0} 秒": "Оплачено {0} с за сеанс"
@@ -1433,6 +1438,7 @@ I18N.add('ru', {
 I18N.add('fr', {
     "音色": "Voix",
     "默认（服务端）": "Cloner ma voix en direct (par défaut · serveur)",
+    "非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。": "Pour les cibles autres que le chinois/l'anglais, la voix est fixée sur le clonage temps réel côté serveur ; les voix publiques sont indisponibles, mais la vitesse reste réglable.",
     "语速": "Débit de parole",
     "译文播报中…": "Lecture de la traduction…",
     "本次计费 {0} 秒": "{0} s facturées cette session"

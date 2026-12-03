@@ -84,7 +84,7 @@
         playComp: null,
         playDest: null,
         playEl: null,
-        playBaseGain: 2.0,
+        playBaseGain: 1.35,
         sources: [],
         nextTime: 0,
         gotAudio: false,
@@ -1011,11 +1011,13 @@
         try {
             if (ctx.createDynamicsCompressor) {
                 V.playComp = ctx.createDynamicsCompressor();
-                V.playComp.threshold.value = -14;
-                V.playComp.knee.value = 24;
-                V.playComp.ratio.value = 10;
-                V.playComp.attack.value = 0.003;
-                V.playComp.release.value = 0.2;
+                // 2.0 倍硬推会把 TTS 的齿音/爆破音压成“电流声”；
+                // 改为温和限峰，把清晰度放在音量之前。
+                V.playComp.threshold.value = -10;
+                V.playComp.knee.value = 18;
+                V.playComp.ratio.value = 4;
+                V.playComp.attack.value = 0.02;
+                V.playComp.release.value = 0.25;
                 V.playGain.connect(V.playComp);
             } else {
                 V.playComp = V.playGain;
@@ -1055,7 +1057,13 @@
         V.proc = V.ac.createScriptProcessor(2048, 1, 1);
         V.proc.onaudioprocess = onAudioProcess;
         V.src.connect(V.proc);
-        V.proc.connect(V.ac.destination);
+        // ScriptProcessor 只负责取数，输出必须是静音负载；直接接 destination
+        // 在部分 Android WebView 上会把麦克风干声漏回扬声器，听起来像电流/啸叫。
+        var micSink = V.ac.createGain();
+        micSink.gain.value = 0;
+        V.proc.connect(micSink);
+        micSink.connect(V.ac.destination);
+        V.micSink = micSink;
         V.playCtx = new AC();
         V.nextTime = 0;
         V.sources = [];
@@ -1073,7 +1081,7 @@
         if (!ctx || ctx.__dscKeep) return;
         try {
             var o = ctx.createOscillator(), g = ctx.createGain();
-            g.gain.value = 0.000001;
+            g.gain.value = 0.0000001;
             o.connect(g); g.connect(ctx.destination); o.start();
             ctx.__dscKeep = o;
             ctx.onstatechange = function () {
@@ -1128,7 +1136,7 @@
             var gain = ctx.createGain();
             osc.type = 'sine';
             osc.frequency.value = 40;
-            gain.gain.value = 0.00002;
+            gain.gain.value = 0.0000001;
             osc.connect(gain);
             gain.connect(dest);
             osc.start();
@@ -1207,7 +1215,7 @@
         var src = ctx.createBufferSource();
         src.buffer = buf;
         src.connect(V.playGain || ctx.destination);
-        var t = Math.max(ctx.currentTime + 0.03, V.nextTime || 0);
+        var t = Math.max(ctx.currentTime + 0.045, V.nextTime || 0);
         try { src.start(t); } catch (e) { return; }
         V.nextTime = t + buf.duration;
         V.sources.push(src);
@@ -1241,6 +1249,8 @@
         V.playComp = null;
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         V.proc = null;
+        try { if (V.micSink) V.micSink.disconnect(); } catch (e) {}
+        V.micSink = null;
         try { if (V.src) V.src.disconnect(); } catch (e) {}
         V.src = null;
         try { if (V.ac && V.ac.close) V.ac.close(); } catch (e) {}

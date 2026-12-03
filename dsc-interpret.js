@@ -1117,11 +1117,26 @@
     function syncVoiceFields() {
         var mode = ($('dscAstMode') || {}).value || 's2s';
         var tgt = ($('dscAstTgt') || {}).value || 'en';
-        var show = mode === 's2s' && publicVoiceOk(tgt);
+        var s2s = mode === 's2s';
+        var publicOk = publicVoiceOk(tgt);
         var v = $('dscAstVoiceRow');
-        if (v) v.style.display = show ? '' : 'none';
         var r = $('dscAstRateRow');
-        if (r) r.style.display = show ? '' : 'none';
+        if (v) v.style.display = s2s ? '' : 'none';
+        if (r) r.style.display = s2s ? '' : 'none';
+        var note = $('dscAstVoiceNote');
+        if (note) {
+            note.style.display = (s2s && !publicOk) ? 'block' : 'none';
+            note.textContent = (s2s && !publicOk)
+                ? T('非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。')
+                : '';
+        }
+        var voice = $('dscAstVoice');
+        if (voice) {
+            voice.disabled = !publicOk;
+            if (!publicOk) voice.value = '';
+        }
+        // 语速是 request.speech_rate，独立于 speaker_id；非中英复刻模式仍可调。
+        if (r) r.disabled = false;
     }
 
     function rebuildLangs() {
@@ -1204,6 +1219,7 @@
             '      <option value="20">1.2x</option>',
             '    </select></label>',
             '  </div>',
+            '  <div class="dsc-ast-note" id="dscAstVoiceNote"></div>',
             '  <div class="dsc-ast-actions">',
             '    <button type="button" class="dsc-ast-btn primary" id="dscAstStart">' + esc(T('开始同传')) + '</button>',
             '    <button type="button" class="dsc-ast-btn" id="dscAstStop" disabled>' + esc(T('结束')) + '</button>',
@@ -1441,8 +1457,14 @@
             var proc = ac.createScriptProcessor(512, 1, 1);
             proc.onaudioprocess = onAudio;
             V.src.connect(proc);
-            proc.connect(ac.destination);
+            // 与 AudioWorklet 路径一致：只接零增益负载，避免旧 WebView
+            // 把麦克风干声漏进扬声器形成电流/啸叫。
+            var scriptSink = ac.createGain();
+            scriptSink.gain.value = 0;
+            proc.connect(scriptSink);
+            scriptSink.connect(ac.destination);
             V.proc = proc;
+            V.sink = scriptSink;
             V.captureKind = 'script';
         }
         // 给新回调 3 秒到达窗口，避免看门狗立刻误判停滞。
@@ -1809,7 +1831,8 @@
         var voiceEl = $('dscAstVoice');
         var rateEl = $('dscAstRate');
         V.speaker = (mode === 's2s' && publicVoiceOk(target) && voiceEl) ? String(voiceEl.value || '') : '';
-        V.rate = (mode === 's2s' && publicVoiceOk(target) && rateEl) ? (parseInt(rateEl.value, 10) || 0) : 0;
+        // speech_rate 独立于 speaker_id：日语等复刻模式也允许调整语速。
+        V.rate = (mode === 's2s' && rateEl) ? (parseInt(rateEl.value, 10) || 0) : 0;
         // 音色/语速只在建联时生效，会话中改下拉不会热更新，直接锁住避免误解。
         if (voiceEl) voiceEl.disabled = true;
         if (rateEl) rateEl.disabled = true;

@@ -508,6 +508,15 @@ test('late spacing-only revision still merges instead of splitting', () => {
     assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
 });
 
+test('voice and rate rows stay visible for non-public targets', () => {
+    const src = fs.readFileSync(file, 'utf8');
+    assert(!/var show = mode === 's2s' && publicVoiceOk\(tgt\)/.test(src),
+        'non-English targets must not hide the whole voice/rate rows');
+    assert(src.includes('dscAstVoiceNote'), 'non-public targets need an inline explanation');
+    assert(/V\.rate = \(mode === 's2s' && rateEl\)/.test(src),
+        'speech rate must be sent for cloned-voice S2S too');
+});
+
 test('AST defaults are 1.0x and server-side real-time voice clone', () => {
     const src = fs.readFileSync(file, 'utf8');
     assert(/<option value="0" selected>1\.0x<\/option>/.test(src), 'default rate must be 1.0x');
@@ -526,6 +535,7 @@ test('seamless recovery and media-volume output are wired', () => {
     assert(src.includes("type: 'ping'"), 'background pulse must keep the browser websocket alive');
     assert(src.includes("mediaSession.playbackState = 'playing'"), 'media session must stay in playing state');
     assert(!src.includes("duckPlayback(0.12)"), 'old 12% ducking must never return');
+    assert(!src.includes("proc.connect(ac.destination)"), 'mic fallback must not monitor to speakers');
 });
 
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

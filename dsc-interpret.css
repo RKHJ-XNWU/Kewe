@@ -50,6 +50,13 @@
     outline: none;
 }
 .dsc-ast-form select option { background: #171a24; color: #fff; }
+.dsc-ast-note {
+    display: none;
+    margin: 8px 0 0;
+    color: rgba(253,230,138,.82);
+    font-size: 11px;
+    line-height: 1.5;
+}
 .dsc-ast-actions { display: flex; gap: 10px; margin-top: 14px; }
 .dsc-ast-btn {
     flex: 1; height: 46px; border-radius: 14px; border: 1px solid rgba(255,255,255,.14);

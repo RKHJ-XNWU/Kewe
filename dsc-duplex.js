@@ -221,9 +221,31 @@
     // ------------------------------------------------------------
     // 播放
     // ------------------------------------------------------------
+    function ensurePlayGraph() {
+        var ctx = D.playCtx;
+        if (!ctx || D.playGain) return;
+        var g = ctx.createGain();
+        g.gain.value = 1.0;
+        if (ctx.createDynamicsCompressor) {
+            var c = ctx.createDynamicsCompressor();
+            c.threshold.value = -8;
+            c.knee.value = 12;
+            c.ratio.value = 3;
+            c.attack.value = 0.02;
+            c.release.value = 0.25;
+            g.connect(c);
+            c.connect(ctx.destination);
+            D.playComp = c;
+        } else {
+            g.connect(ctx.destination);
+        }
+        D.playGain = g;
+    }
+
     function playPcm(b64) {
         var ctx = D.playCtx;
         if (!ctx) return;
+        ensurePlayGraph();
         var u8 = bytesFromB64(b64);
         if (u8.length < 2) return;
         var n = u8.length >> 1;
@@ -236,8 +258,8 @@
         }
         var src = ctx.createBufferSource();
         src.buffer = buf;
-        src.connect(ctx.destination);
-        var t = Math.max(ctx.currentTime + 0.03, D.nextTime || 0);
+        src.connect(D.playGain || ctx.destination);
+        var t = Math.max(ctx.currentTime + 0.045, D.nextTime || 0);
         try { src.start(t); } catch (e) { return; }
         D.nextTime = t + buf.duration;
         D.sources.push(src);
@@ -486,7 +508,13 @@
             D.proc = D.ctx.createScriptProcessor(2048, 1, 1);
             D.proc.onaudioprocess = onAudioProcess;
             D.src.connect(D.proc);
-            D.proc.connect(D.ctx.destination);
+            // ScriptProcessor 的输出只用来驱动回调，必须接零增益负载；
+            // 直接接 destination 会在部分 Android WebView 把麦克风干声
+            // 漏回扬声器，听感就是持续电流声/啸叫。
+            D.micSink = D.ctx.createGain();
+            D.micSink.gain.value = 0;
+            D.proc.connect(D.micSink);
+            D.micSink.connect(D.ctx.destination);
             D.playCtx = new AC();
             D.nextTime = 0;
             D.sources = [];
@@ -575,7 +603,7 @@
         if (!ctx || ctx.__dscKeep) return;
         try {
             var o = ctx.createOscillator(), g = ctx.createGain();
-            g.gain.value = 0.000001;
+            g.gain.value = 0.0000001;
             o.connect(g); g.connect(ctx.destination); o.start();
             ctx.__dscKeep = o;
             ctx.onstatechange = function () {
@@ -601,7 +629,7 @@
             var gain = ctx.createGain();
             osc.type = 'sine';
             osc.frequency.value = 40;
-            gain.gain.value = 0.00002;
+            gain.gain.value = 0.0000001;
             osc.connect(gain);
             gain.connect(dest);
             osc.start();
@@ -639,6 +667,12 @@
         stopBgAnchor();
         try { if (D.proc) { D.proc.onaudioprocess = null; D.proc.disconnect(); } } catch (e) {}
         D.proc = null;
+        try { if (D.micSink) D.micSink.disconnect(); } catch (e) {}
+        D.micSink = null;
+        try { if (D.playGain) D.playGain.disconnect(); } catch (e) {}
+        D.playGain = null;
+        try { if (D.playComp) D.playComp.disconnect(); } catch (e) {}
+        D.playComp = null;
         try { if (D.src) D.src.disconnect(); } catch (e) {}
         D.src = null;
         try { if (D.ctx && D.ctx.close) D.ctx.close(); } catch (e) {}

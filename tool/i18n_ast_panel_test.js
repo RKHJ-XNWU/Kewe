@@ -31,7 +31,8 @@ for (const file of fs.readdirSync(path.join(root, 'i18n/locales')).filter(x => x
 
 const src = fs.readFileSync(path.join(root, 'dsc-interpret.js'), 'utf8');
 const required = ['音色', '默认（服务端）', '语速', '译文播报中…', '本次计费 {0} 秒',
-    '同传已自动恢复 · {0} → {1}', '同传链路自动恢复中…'];
+    '同传已自动恢复 · {0} → {1}', '同传链路自动恢复中…',
+    '非中英目标语种下，音色固定为服务端实时复刻本人音色；公版音色不可选，语速仍可调整。'];
 for (const key of required) {
   if (src.indexOf("T('" + key + "'") < 0 && src.indexOf('T("' + key + '"') < 0) {
     console.error('KEY_NOT_USED_IN_AST_PANEL: ' + key);

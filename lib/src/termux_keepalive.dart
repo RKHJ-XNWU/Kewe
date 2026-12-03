@@ -5,7 +5,8 @@
 //   Android 会冻结后台浏览器页面，前端 AudioContext / WebSocket 可能被挂起。
 //   Kewe 后端本身跑在 Termux，能做的事情是：
 //     · 持有 termux-wake-lock，阻止 CPU 深度休眠；
-//     · 发一条 ongoing 通知，让 Termux 以前台服务优先级存活；
+//     · 不再主动调用 termux-notification 发通知（用户明确要求静音，
+//       通知会额外响一声；保活只依赖 wake lock + 前端媒体会话）；
 //     · 屏幕共享由后端 ADB 采集，即使浏览器切走也继续向上游注入。
 //
 // 这不能绕过 Android 对 Chrome 进程本身的冻结（浏览器麦克风仍受系统策略
@@ -20,7 +21,6 @@ import 'tools.dart';
 
 int _holders = 0;
 bool _wakeHeld = false;
-bool _notified = false;
 
 Future<void> _run(String exe, List<String> args) async {
   try {
@@ -28,7 +28,7 @@ Future<void> _run(String exe, List<String> args) async {
   } catch (_) {}
 }
 
-/// 通话开始时调用；多个通话共享同一个 wake lock / 通知。
+/// 通话开始时调用；多个通话共享同一个 wake lock。
 Future<void> retainTermuxCallKeepAlive() async {
   _holders++;
   if (_holders > 1) return;
@@ -37,33 +37,23 @@ Future<void> retainTermuxCallKeepAlive() async {
     await _run('termux-wake-lock', const <String>[]);
     logp('🔒 已请求 Termux wake lock（通话后台保活）');
   }
-  if (!_notified) {
-    _notified = true;
-    await _run('termux-notification', const <String>[
-      '--id',
-      'kewe-call',
-      '--title',
-      'Kewe 通话中',
-      '--content',
-      '语音/屏幕共享由 Termux 后台维持，返回网页可继续',
-      '--ongoing',
-      '--priority',
-      'high',
-    ]);
-  }
+  // 兼容旧版本：如果升级前已经叮过一条 kewe-call，静默移除；只移除，
+  // 绝不再创建通知，因此不会触发任何提示音。
+  await _run('termux-notification-remove', const <String>['kewe-call']);
+  // ✅ 静音保活：绝不调用 termux-notification。
+  // Termux:API 的通知会走系统通知音，用户通话中会听到额外“叮”一声；
+  // wake lock 已经足以阻止 CPU 深睡，前端再用持续媒体流保持浏览器音频焦点。
 }
 
 /// 通话结束时调用；即使没有配对调用也不会抛错。
 Future<void> releaseTermuxCallKeepAlive() async {
   if (_holders > 0) _holders--;
   if (_holders > 0) return;
-  if (_notified) {
-    _notified = false;
-    await _run('termux-notification-remove', const <String>['kewe-call']);
-  }
   if (_wakeHeld) {
     _wakeHeld = false;
     await _run('termux-wake-unlock', const <String>[]);
     logp('🔓 已释放 Termux wake lock');
   }
+  // 清理旧版本遗留的通知；remove 本身不会发声。
+  await _run('termux-notification-remove', const <String>['kewe-call']);
 }
