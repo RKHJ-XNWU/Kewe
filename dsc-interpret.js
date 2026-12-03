@@ -1816,6 +1816,16 @@
                 // 绝不能关闭麦克风或重连整条 WebSocket。
                 V.ready = false;
                 setStatus(T('同传链路自动恢复中…'), 'busy');
+            } else if (m.type === 'uplink_drop') {
+                // 后端弱网/重连时超出缓存上限会丢弃部分上行语音：
+                // 那部分原话上游根本没收到，必然没有译文。把原因摆到台面上，
+                // 用户才知道“这句没译”是网络问题，而不是同传又出故障。
+                V.uplinkDropMs = (V.uplinkDropMs || 0) + (Number(m.droppedMs) || 0);
+                var nw = Date.now();
+                if (nw - (V.uplinkDropNoticeAt || 0) > 6000) {
+                    V.uplinkDropNoticeAt = nw;
+                    setStatus(T('网络波动，部分语音未能送达（可能漏译）'), 'busy');
+                }
             } else if (m.type === 'subtitle') {
                 // 上游返回原文 = 用户确实在说话，这是唯一不失真的判据。
                 if (m.kind === 'source') confirmUserSpeech(Date.now());

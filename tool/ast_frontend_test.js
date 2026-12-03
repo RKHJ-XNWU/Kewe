@@ -283,6 +283,17 @@ test('barge-in window queues translated audio instead of dropping it', () => {
     V.playCtx = null;
 });
 
+test('dropped uplink audio is reported instead of disappearing silently', () => {
+    const fe = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
+    const be = fs.readFileSync(path.join(__dirname, '..', 'lib', 'src', 'doubao_ast.dart'), 'utf8');
+    assert(/void _noteDropped\(int bytes\)/.test(be), 'backend must log every dropped frame');
+    assert(/logp\('⚠️ 同传上行丢弃/.test(be), 'drop must be visible in Termux logs');
+    assert(/'type': 'uplink_drop'/.test(be), 'backend must notify the browser');
+    assert(!/droppedStaleAudioBytes \+= dropped\.length/.test(be),
+        'raw counter increments must go through _noteDropped');
+    assert(/m\.type === 'uplink_drop'/.test(fe), 'panel must explain possible missed translation');
+});
+
 test('loudness is locked per sentence and silence is never boosted', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
     // 逐块跟随峰值会把句中气声/底噪放大 → 持续滋滋声；必须句级冻结 + 噪声门。

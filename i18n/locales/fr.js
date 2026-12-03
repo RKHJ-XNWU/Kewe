@@ -4,6 +4,7 @@
 // 维护工具：python3 tools/i18n_rewrite.py
 // ============================================================
 I18N.add('fr',`
+    网络波动，部分语音未能送达（可能漏译）|Réseau instable : une partie de l'audio n'a pas été envoyée (traduction possiblement incomplète)
     ✂️ 分割完了、区間ごとに理解します…|✂️ Découpage terminé — analyse segment par segment…
     🎬 方舟の単一ファイル前処理上限を超えたため、無劣化で分割して理解します（{0}）|🎬 Limite de prétraitement d'un fichier Ark dépassée — analyse par segments sans perte ({0})
     ✂️ 無劣化で分割中…|✂️ Découpage sans réencodage…

@@ -4,6 +4,7 @@
 // 维护工具：python3 tools/i18n_rewrite.py
 // ============================================================
 I18N.add('en',`
+    网络波动，部分语音未能送达（可能漏译）|Network unstable — some audio was not delivered (possible missed translation)
     ✂️ 分割完了、区間ごとに理解します…|✂️ Split complete — understanding each segment…
     🎬 方舟の単一ファイル前処理上限を超えたため、無劣化で分割して理解します（{0}）|🎬 Beyond Ark's single-file preprocessing limit — switching to lossless segmented analysis ({0})
     ✂️ 無劣化で分割中…|✂️ Splitting without re-encoding…

@@ -645,13 +645,38 @@ class _AstSession {
     });
   }
 
+  /// 上行音频被丢弃时必须留下痕迹。
+  /// 以前只累加 droppedStaleAudioBytes，既没有日志也没有事件，
+  /// 用户看到“这句话没译”时无从判断是上游没识别，还是本地弱网把
+  /// 原话丢了。现在：每次丢弃写一条 Termux 日志，并最多每 3 秒
+  /// 给浏览器发一次 uplink_drop，面板据此提示“可能漏译”。
+  DateTime _lastDropNotice = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _noteDropped(int bytes) {
+    droppedStaleAudioBytes += bytes;
+    final ms = bytes * 1000 ~/ (16000 * 2);
+    final totalMs = droppedStaleAudioBytes * 1000 ~/ (16000 * 2);
+    logp('⚠️ 同传上行丢弃 ${ms}ms 语音（累计 ${totalMs}ms）：弱网/重连期间'
+        '超出缓存上限，这部分原话不会送达上游，对应内容不会翻译');
+    final now = DateTime.now();
+    if (now.difference(_lastDropNotice).inMilliseconds < 3000) return;
+    _lastDropNotice = now;
+    try {
+      send(<String, dynamic>{
+        'type': 'uplink_drop',
+        'droppedMs': ms,
+        'totalMs': totalMs,
+      });
+    } catch (_) {}
+  }
+
   void _cachePending(Uint8List pcm) {
     pending.add(pcm);
     var bytes = pending.fold<int>(0, (sum, p) => sum + p.length);
     while (bytes > _maxBufferedAudioBytes && pending.length > 1) {
       final dropped = pending.removeAt(0);
       bytes -= dropped.length;
-      droppedStaleAudioBytes += dropped.length;
+      _noteDropped(dropped.length);
     }
   }
 
@@ -672,7 +697,7 @@ class _AstSession {
       if (idx < 0) break;
       final dropped = _outQueue.removeAt(idx)!;
       _queuedAudioBytes -= dropped.length;
-      droppedStaleAudioBytes += dropped.length;
+      _noteDropped(dropped.length);
     }
   }
 
