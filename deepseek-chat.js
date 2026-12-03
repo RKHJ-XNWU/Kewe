@@ -2858,7 +2858,7 @@
         if (ms && ms.sid === state.currentSessionId &&
             (ms.dim || 'ds') === dscDimKey() &&
             ms.messages && ms.messages.length) {
-            state.messages = ms.messages;
+            state.messages = (ms.messages || []).map(function (m) { m._restored = true; return m; });
             state.hasMore = !!ms.hasMore;
             try { renderMessages(); } catch (e) {}
         }
@@ -3266,7 +3266,7 @@
             var res = await fetch('/api/ds-chat/messages?sessionId=' + encodeURIComponent(state.currentSessionId) + '&limit=' + MSG_PAGE_SIZE + '&model=' + encodeURIComponent(dscDimModel()) +
                 '&dim=' + encodeURIComponent(dscDimKey()));
             var data = await res.json();
-            state.messages = data.messages || [];
+            state.messages = (data.messages || []).map(function (m) { m._restored = true; return m; });
             state.hasMore = !!data.hasMore;
             renderMessages();
             // ★ 交给已有的 1200ms 延迟调度：同步 JSON.stringify + localStorage
@@ -3507,7 +3507,7 @@
                 '&model=' + encodeURIComponent(dscDimModel()) +
                 '&dim=' + encodeURIComponent(dscDimKey()));
             var data = await res.json();
-            var older = data.messages || [];
+            var older = (data.messages || []).map(function (m) { m._restored = true; return m; });
             state.hasMore = !!data.hasMore;
             if (older.length) {
                 // ★ KI-001：这里绝对不能再跑 renderMessages()。它会无条件重算
@@ -3626,10 +3626,9 @@
             '</div>' +
             '</div>';
 
-        // ★ 引用卡片（联网信源）：随消息持久化，刷新 / 切会话 / 重渲染后必须还原。
-        //   旧实现只在流式期间画一次，任何一次重绘都会把卡片和配图全部抹掉 ——
-        //   这就是用户看到的「后端配好的图片在前端不见了」。
-        if (!isUser && m.sources && m.sources.length) {
+        // ★ 交互卡片只在本会话内保留：切语言/重绘不丢，但刷新后不再从落库数据复活。
+        //   落库消息在装载时打 _restored 标记，渲染时直接跳过卡片。
+        if (!isUser && m.sources && m.sources.length && !m._restored) {
             var srcHost = dscSrcHost(wrap, true);
             if (srcHost) {
                 var srcSnap = m.sources;
@@ -3815,8 +3814,17 @@
             var tn = ev.target;
             if (!tn || !tn.closest) return;
             if (tn.closest('.dsc-src-head')) {
-                state.srcOpenAll = !state.srcOpenAll;
-                dscRenderSrcCards(host, state.typer.srcItems);
+                // ★ 只切换本卡的折叠态，绝不重绘列表。
+                //   旧实现用全局 state.srcOpenAll + state.typer.srcItems 重绘：
+                //   历史消息的 host 被灌进「当前这轮」的 items（甚至空数组），
+                //   于是用户点一下折叠，整块来源卡就消失。
+                var willCollapse = !host.classList.contains('collapsed');
+                host.classList.toggle('collapsed', willCollapse);
+                host.dataset.userCollapsed = willCollapse ? '1' : '0';
+                var hdEl = host.querySelector('.dsc-src-head');
+                if (hdEl) hdEl.setAttribute('aria-expanded', willCollapse ? 'false' : 'true');
+                var arEl = host.querySelector('.dsc-src-arrow');
+                if (arEl) arEl.textContent = willCollapse ? '▸' : '▾';
                 return;
             }
             var card = tn.closest('.dsc-src-card');
@@ -3998,6 +4006,8 @@
         var seen = {};
         for (var i = 0; i < m.sources.length; i++) {
             var s = m.sources[i] || {};
+            // ★ 插件交互卡不配图：对应信源即使带图也不再抽到正文末尾。
+            if (s.kind === 'plugin_result' || s.plugin === 'moji' || s.plugin === 'toutiao' || s.plugin === 'douyin') continue;
             var u = String(s.image || s.image_url || s.thumbnail || s.cover || '').trim();
             if (!u) continue;
             var fp = dscImgFingerprint(u);
@@ -4041,10 +4051,9 @@
         host.dataset.plugin = plugin;
         var label = dscPluginLabel(plugin);
         var headLabel = plugin ? label + ' · 交互卡片' : dscT('ネット検索ソース');
-        // 正文里已经画出来的图片，按顺序补给没有封面的卡片。
-        // ★ contentHint：重绘历史消息时必须用「这条消息自己的正文」，
-        //   不能沿用 state.typer.contentBuf（那是上一轮的内容，会补错图）。
-        var pool = dscHarvestImages(contentHint != null ? contentHint : (state.typer && state.typer.contentBuf));
+        // ★ 不再从正文抓图当封面（用户要求：插件交互卡片不配图）。
+        //   只使用信源自身携带的 image；没有就画插件图标占位。
+        var pool = [];
         var poolUsed = 0;
         var html = '<div class="dsc-src-head" role="button" tabindex="0" aria-expanded="' + (openAll ? 'true' : 'false') + '">'
             + '<span class="dsc-src-ic">' + dscPluginIcon(plugin) + '</span>'
@@ -4128,11 +4137,30 @@
                 + '</div>';
         }
         html += '</div>';
+        host._dscSrcItems = items;
+        host._dscSrcCount = items.length;
         host.innerHTML = html;
         host.style.display = '';
-        host.classList.toggle('collapsed', !openAll);
+        // ★ 渲染后不要覆盖用户手动折叠/展开的结果，否则每次重绘都会「自己弹开」。
+        if (host.dataset.userCollapsed === '1') {
+            host.classList.add('collapsed');
+            var hd2 = host.querySelector('.dsc-src-head');
+            if (hd2) hd2.setAttribute('aria-expanded', 'false');
+            var ar2 = host.querySelector('.dsc-src-arrow');
+            if (ar2) ar2.textContent = '▸';
+        } else if (host.dataset.userCollapsed === '0') {
+            host.classList.remove('collapsed');
+            var hd3 = host.querySelector('.dsc-src-head');
+            if (hd3) hd3.setAttribute('aria-expanded', 'true');
+            var ar3 = host.querySelector('.dsc-src-arrow');
+            if (ar3) ar3.textContent = '▾';
+        } else {
+            host.classList.toggle('collapsed', !openAll);
+        }
     }
     window.__dscRenderSrcCards = dscRenderSrcCards;
+    // 供真机 DOM 回归使用（与上面的渲染函数同一闭包，绑定同一个事件委托）
+    window.__dscBindSrcHost = dscBindSrcHost;
 
     /* 插件返回没有 citations 时，仍然给出一张可交互的结果卡：
        标题 + 摘要（模型刚生成的完整内容）+ 内联封面 + 复制/打开官网按钮。
@@ -4143,24 +4171,11 @@
         if (!t) return;
         if (!t.srcPlugin && !(t.srcItems && t.srcItems.length) && !t.pluginUsed) return;
         if (t.srcItems && t.srcItems.length) {
-            // 已有引用卡片但全都没封面：把正文里的图补进去再重绘，
-            // 保证「插件必须返回图片」不依赖插件自己给不给 cover。
-            var lacks = 0;
-            for (var zi = 0; zi < t.srcItems.length; zi++) {
-                var zs = t.srcItems[zi] || {};
-                if (!String(zs.image || '').trim()) lacks++;
-            }
-            if (lacks > 0) {
-                var zp = dscHarvestImages(t.contentBuf);
-                if (zp.length) {
-                    var zu2 = 0;
-                    for (var zj = 0; zj < t.srcItems.length && zu2 < zp.length; zj++) {
-                        var zz = t.srcItems[zj] || {};
-                        if (String(zz.image || '').trim()) continue;
-                        zz.image = zp[zu2++];
-                    }
-                    dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
-                }
+            // ★ 不再把正文图片塞进卡片封面：插件卡片不配图。
+            //   已画过且条数没变就不重绘，避免把用户的折叠状态/滚动位置打回默认。
+            var oldHost = dscSrcHost(aiMsgEl, false);
+            if (!oldHost || oldHost._dscSrcCount !== t.srcItems.length) {
+                dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
             }
             return;
         }
@@ -4169,15 +4184,7 @@
         var plugin = String(t.srcPlugin);
         var label = dscPluginLabel(plugin);
         if (!t.srcItems) t.srcItems = [];
-        // ★ 必须返回图片：插件没有给封面时，从模型正文里抓已经画出来的图，
-        //   优先第一张作为卡片封面（旧实现硬编码 image:''，卡片必然只有灰底占位）。
-        var pics = dscHarvestImages(text);
-        var cover = pics.length ? pics[0] : '';
-        if (!cover) {
-            var b = t.contentBuf ? String(t.contentBuf) : '';
-            var m = b.match(/!\[[^\]]*\]\(\s*(https?:\/\/[^\s)]+)\s*\)/);
-            if (m) cover = m[1];
-        }
+        // ★ 插件卡片不配图：正文里的图仍留在正文，不再复制成卡片封面。
         t.srcItems.push({
             title: label + ' · 本次结果',
             url: dscPluginHome(plugin),
@@ -4185,8 +4192,8 @@
             source: label,
             plugin: plugin,
             kind: 'plugin_result',
-            image: cover,
-            images: pics
+            image: '',
+            images: []
         });
         dscRenderSrcCards(dscSrcHost(aiMsgEl, true), t.srcItems);
     }
