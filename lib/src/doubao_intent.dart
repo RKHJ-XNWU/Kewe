@@ -60,30 +60,109 @@ class DbIntent {
       : 'DbIntent(none)';
 }
 
-/// 联网插件触发词表。长词在前，source 对应火山方舟 Responses API 信源。
-const List<({String prefix, String label, String source})> _dbWikiPrefixes =
-    <({String prefix, String label, String source})>[
-  (prefix: '抖音百科搜索：', label: '抖音百科搜索：', source: 'douyin'),
-  (prefix: '抖音百科搜索:', label: '抖音百科搜索:', source: 'douyin'),
-  (prefix: '抖音百科：', label: '抖音百科：', source: 'douyin'),
-  (prefix: '抖音百科:', label: '抖音百科:', source: 'douyin'),
-  (prefix: '百科：', label: '百科：', source: 'douyin'),
-  (prefix: '百科:', label: '百科:', source: 'douyin'),
-  (prefix: '墨迹天气搜索：', label: '墨迹天气搜索：', source: 'moji'),
-  (prefix: '墨迹天气搜索:', label: '墨迹天气搜索:', source: 'moji'),
-  (prefix: '墨迹天气：', label: '墨迹天气：', source: 'moji'),
-  (prefix: '墨迹天气:', label: '墨迹天气:', source: 'moji'),
-  (prefix: '天气：', label: '天气：', source: 'moji'),
-  (prefix: '天气:', label: '天气:', source: 'moji'),
-  (prefix: '头条图文搜索：', label: '头条图文搜索：', source: 'toutiao'),
-  (prefix: '头条图文搜索:', label: '头条图文搜索:', source: 'toutiao'),
-  (prefix: '头条图文：', label: '头条图文：', source: 'toutiao'),
-  (prefix: '头条图文:', label: '头条图文:', source: 'toutiao'),
-  (prefix: '头条搜索：', label: '头条搜索：', source: 'toutiao'),
-  (prefix: '头条搜索:', label: '头条搜索:', source: 'toutiao'),
-  (prefix: '头条：', label: '头条：', source: 'toutiao'),
-  (prefix: '头条:', label: '头条:', source: 'toutiao'),
+/// 信源别名：同一信源支持品牌名、动作词、简称与中英文冒号。
+///
+/// 旧实现只认固定字符串，用户写「抖音百科：」会被剥离但部分分支又当没写；
+/// 「抖音百科检索：」反而因为不在表里而原样送进模型，表现成“必须加检索”。
+/// 现在统一成「品牌名 + 可选动作词 + 可选冒号/空格」，并在任意位置按词边界命中。
+class _DbSourceAlias {
+  final String source;
+  final String label;
+  final List<String> names;
+
+  const _DbSourceAlias({
+    required this.source,
+    required this.label,
+    required this.names,
+  });
+}
+
+const List<_DbSourceAlias> _dbSourceAliases = <_DbSourceAlias>[
+  _DbSourceAlias(
+    source: 'douyin',
+    label: '抖音百科',
+    names: <String>[
+      '抖音百科',
+      '抖音百科检索',
+      '抖音百科搜索',
+      '抖音百科查询',
+      '百科',
+      '百科检索',
+      '百科搜索',
+      '百科查询',
+      'douyin wiki',
+      'douyin baike',
+    ],
+  ),
+  _DbSourceAlias(
+    source: 'moji',
+    label: '墨迹天气',
+    names: <String>[
+      '墨迹天气',
+      '墨迹天气检索',
+      '墨迹天气搜索',
+      '墨迹天气查询',
+      '天气',
+      '天气检索',
+      '天气搜索',
+      '天气查询',
+      '墨迹',
+      'moji weather',
+    ],
+  ),
+  _DbSourceAlias(
+    source: 'toutiao',
+    label: '头条图文',
+    names: <String>[
+      '头条图文',
+      '头条图文检索',
+      '头条图文搜索',
+      '头条图文查询',
+      '今日头条',
+      '头条搜索',
+      '头条查询',
+      '头条',
+      'toutiao news',
+      'toutiao',
+    ],
+  ),
 ];
+
+const String _dbPrefixBoundary = r'[\s\u00a0\u200b-\u200d\u3000，。；;,.!?！？、]';
+
+/// 从 [text] 中剥离一次 [alias]，返回 null 表示没有命中。
+///
+/// 四种合法写法，按“信息量从高到低”匹配：
+///   1. 品牌名 + 冒号：`抖音百科：` / `抖音百科 :`
+///   2. 品牌名 + 动作词（冒号可选）：`抖音百科检索：` / `墨迹天气查询`
+///   3. 品牌名独立成句：`墨迹天气` / `头条图文`
+///   4. 品牌名 + 空白 + 正文：`抖音百科 周杰伦`
+/// 不允许 `抖音百科是什么` 这种没有分隔符的句子被误判为前缀。
+String? _stripDbAliasOnce(String text, String alias) {
+  final a = RegExp.escape(alias);
+  final patterns = <RegExp>[
+    RegExp('(^|$_dbPrefixBoundary)[【\\[]\\s*$a\\s*[】\\]]\\s*',
+        caseSensitive: false),
+    RegExp('(^|$_dbPrefixBoundary)$a\\s*[:：]\\s*', caseSensitive: false),
+    RegExp('(^|$_dbPrefixBoundary)$a\\s*(?:检索|搜索|查询|查)\\s*[:：]?\\s*',
+        caseSensitive: false),
+    RegExp('(^|$_dbPrefixBoundary)$a\\s*\$', caseSensitive: false),
+    RegExp('(^|$_dbPrefixBoundary)$a\\s+', caseSensitive: false),
+  ];
+  // “百科 / 天气 / 头条 / 墨迹”是普通名词，只有出现在句首或带冒号/动作词时
+  // 才算前缀；否则“写个函数来查询天气”“解释一下头条”会把普通正文
+  // 误剥离并强制联网。品牌全名（抖音百科/墨迹天气/头条图文）不受此限。
+  final genericBare = const <String>['百科', '天气', '头条', '墨迹'].contains(alias);
+  for (var i = 0; i < patterns.length; i++) {
+    final m = patterns[i].firstMatch(text);
+    if (m == null) continue;
+    // 最后两种是“别名独立成句/别名+空白”，普通名词只允许句首命中。
+    if (genericBare && i >= 3 && m.start != 0) continue;
+    final boundary = m.group(1) ?? '';
+    return text.replaceRange(m.start, m.end, boundary);
+  }
+  return null;
+}
 
 /// 解析用户正文，得出强制意图。
 ///
@@ -101,16 +180,30 @@ DbIntent dbParseIntent(String raw) {
       );
     }
 
-    var cleaned = text;
+    var cleaned = text
+        .replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '')
+        .replaceAll('：', ':');
     final hits = <String>[];
     final sources = <String>{};
+    final aliases = <({String source, String label, String name})>[];
+    for (final group in _dbSourceAliases) {
+      for (final name in group.names) {
+        aliases.add((source: group.source, label: group.label, name: name));
+      }
+    }
+    // 长别名优先：先剥离「抖音百科检索」，避免先命中「百科」留下残词。
+    aliases.sort((a, b) => b.name.length.compareTo(a.name.length));
 
-    // 逐个触发词扫描「任意位置」，命中即剥离。
-    for (final p in _dbWikiPrefixes) {
-      if (!cleaned.contains(p.prefix)) continue;
-      hits.add(p.label);
-      sources.add(p.source);
-      cleaned = cleaned.replaceAll(p.prefix, '');
+    // 逐个别名扫描「任意位置」，命中即剥离；同一别名重复出现也一并处理。
+    for (final alias in aliases) {
+      var guard = 0;
+      while (guard++ < 8) {
+        final next = _stripDbAliasOnce(cleaned, alias.name);
+        if (next == null) break;
+        cleaned = next;
+        hits.add('${alias.label}:');
+        sources.add(alias.source);
+      }
     }
 
     if (hits.isEmpty) {
@@ -151,6 +244,15 @@ DbIntent dbParseIntent(String raw) {
   }
 }
 
+/// 手写前缀优先于工具栏一次性插件按钮。
+///
+/// 旧实现 explicitSources 在前，手写「抖音百科：」会被墨迹天气按钮覆盖，
+/// 正文剥离了、信源却没了，模型就会说“你没写前缀”。
+List<String> dbChooseForcedSources(DbIntent intent, List<String> explicit) {
+  if (intent.forced) return intent.sources;
+  return explicit;
+}
+
 /// 本次请求生效的信源。
 ///
 /// [forcedSources] 非空时直接采用（前缀强制优先）；
@@ -169,7 +271,11 @@ String dbIntentSystemRule(DbIntent intent, String lang) {
   if (intent.sources.length != 1 || !intent.hasWiki) {
     return '【联网插件强制检索】用户显式调用了 ${intent.sources.join('、')} 信源'
         '（${intent.hits.join('、')}）。必须先调用对应联网内容插件，再基于真实结果回答；'
-        '禁止跳过检索、禁止改用其他信源冒充。结果为空或失败时必须如实说明。';
+        '禁止跳过检索、禁止改用其他信源冒充。结果为空或失败时必须如实说明。'
+        '信源前缀已由系统识别并从正文剥离；禁止说用户没写前缀、只发了某个词，'
+        '或要求用户改写成“检索：”前缀。'
+        'The source prefix was recognized and stripped by the system; never claim '
+        'the user did not type it or ask them to rewrite it as “检索：”.';
   }
   final zh = <String>[
     '【强制检索规则】',
@@ -284,7 +390,11 @@ String dbIntentFallbackSearchRule(DbIntent intent, String lang) {
     return '【强制联网检索】用户显式指定了 ${intent.sources.join('、')} 信源，'
         '但当前模型通道不是豆包/方舟，不能调用对应联网内容插件。'
         '必须使用当前通道真实可用的网页搜索先检索，并明确说明实际来源不是上述插件；'
-        '禁止跳过检索或假装已经调用插件。';
+        '禁止跳过检索或假装已经调用插件。'
+        '信源前缀已由系统识别并从正文剥离；禁止说用户没写前缀、只发了某个词，'
+        '或要求用户改写成“检索：”前缀。'
+        'The source prefix was recognized and stripped by the system; never claim '
+        'the user did not type it or ask them to rewrite it as “检索：”.';
   }
   final zh = <String>[
     '【强制检索规则】',

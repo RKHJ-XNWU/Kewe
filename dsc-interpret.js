@@ -68,6 +68,10 @@
         silenceFrames: [],
         silenceSamples: 0,
         playGain: null,
+        // 译文播报底增益：1.0 是 WebAudio 原始电平，手机外放仍可能偏小；
+        // 1.28 配合后级压缩器提升可闻度，同时避免削波。
+        playBaseGain: 1.28,
+        playComp: null,
         duckUntil: 0,
         duckOn: false,
         duckCooldown: 0,
@@ -392,11 +396,14 @@
         if (!g || !V.playCtx) return;
         try {
             var t = V.playCtx.currentTime;
+            // level 是相对底增益的比例：底增益已经包含 1.28 的外放补偿，
+            // 绝不能再用绝对值 0.12 直接把译文压成蚊子声。
+            var target = (Number(V.playBaseGain) || 1) * Math.max(0, Number(level) || 0);
             if (g.gain.setTargetAtTime) {
                 g.gain.cancelScheduledValues(t);
-                g.gain.setTargetAtTime(level, t, 0.04);
+                g.gain.setTargetAtTime(target, t, 0.04);
             } else {
-                g.gain.value = level;
+                g.gain.value = target;
             }
         } catch (e) {}
     }
@@ -412,11 +419,12 @@
         if (!g || !V.playCtx) return;
         try {
             var t = V.playCtx.currentTime;
+            var base = Number(V.playBaseGain) || 1;
             if (g.gain.setTargetAtTime) {
                 g.gain.cancelScheduledValues(t);
-                g.gain.setTargetAtTime(1, t, 0.12);
+                g.gain.setTargetAtTime(base, t, 0.12);
             } else {
-                g.gain.value = 1;
+                g.gain.value = base;
             }
         } catch (e) {}
     }
@@ -425,7 +433,9 @@
     // 本地能量、过零率与周期性只用于“试探性压低”，不能作为结论；
     // 只有收到 SourceSubtitle 才确认，并把压低状态续到这句话结束。
     function confirmUserSpeech(now) {
-        if (!V.duckOn) duckPlayback(0.12);
+        // ★ 不再压低译文（旧值 0.12 会让对方完全听不见）。
+        // stable 模式播放期间上行已被硬门控，smart 模式真抢话会直接停播，
+        // 两条路径都不需要靠压低译音来防回授；这里只记录“用户在说”。
         V.duckProvisional = false;
         V.duckConfirmed = true;
         V.bargeUntil = now + 900;
@@ -609,6 +619,16 @@
             .replace(/[.,!?;:'"“”‘’()\[\]{}<>，。！？；：、…—–\-_/\\|]/g, '');
     }
 
+    // 产品名纠错：上游 ASR 对“同声传译”的声母/同音词极易识别成
+    // “同传传译”，表现为字幕少一个“声”字但音频仍在播。
+    // 这是确定性词表修复，只处理已知产品名，不改写用户其它文本。
+    function repairAstText(kind, text) {
+        var s = String(text || '');
+        if (kind !== 'source') return s;
+        return s
+            .replace(/同传[\s\u00a0\u200b·\-]*传译/g, '同声传译');
+    }
+
     // 同一字母序列的两个版本，空格更少的更可能是正确拼写（loop hole → loophole）。
     function preferTighter(cur, text) {
         var a = String(cur).replace(/\s+/g, '');
@@ -739,7 +759,7 @@
     }
 
     function pushHistory(kind, text, allowRepeat) {
-        text = String(text || '').trim();
+        text = repairAstText(kind, String(text || '')).trim();
         if (!text) return;
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var last = kind === 'source' ? V.srcLast : V.tgtLast;
@@ -809,6 +829,7 @@
     }
 
     function appendText(kind, text, isFinal, endTime, startTime) {
+        text = repairAstText(kind, text);
         if (!text) {
             // End 不带正文时也只标记分片结束，不立刻换行；下一片到来时再
             // 根据音频时间戳判断它是同一句还是新的一句。
@@ -990,7 +1011,7 @@
         V.playUntilWall = 0;
         V.duckOn = false;
         V.duckUntil = 0;
-        try { if (V.playGain) V.playGain.gain.value = 1; } catch (e) {}
+        try { if (V.playGain) V.playGain.gain.value = Number(V.playBaseGain) || 1; } catch (e) {}
     }
 
     function syncPlaybackGate() {
@@ -1040,6 +1061,11 @@
         var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
             encodeURIComponent(V.runMode) + '&source=' + encodeURIComponent(V.runSource) +
             '&target=' + encodeURIComponent(V.runTarget);
+        // 官方热词表：把产品名/高频词固定成正确写法，避免 ASR 把
+        // “同声传译”听成“同传传译”后连译文一起错。热词只影响识别偏置，
+        // 不会替换用户原话。
+        var hot = ['同声传译', '同声传译大模型', '豆包同声传译', '同传'];
+        url += '&hotwords=' + encodeURIComponent(hot.join(','));
         if (V.runMode === 's2s') {
             if (V.speaker) url += '&speaker=' + encodeURIComponent(V.speaker);
             if (V.rate) url += '&rate=' + encodeURIComponent(V.rate);
@@ -1368,10 +1394,29 @@
             V.playCtx = new AC({ latencyHint: 'interactive' });
             V.nextTime = 0;
             V.playGain = null;
+            V.playComp = null;
             try { V.playGain = V.playCtx.createGain(); } catch (e) { V.playGain = null; }
             if (V.playGain) {
-                V.playGain.gain.value = 1;
-                try { V.playGain.connect(V.playCtx.destination); } catch (e) {}
+                V.playGain.gain.value = Number(V.playBaseGain) || 1;
+                try {
+                    // 译文外放是“对方能不能听见”的关键路径：底增益 1.28
+                    // 之后串一个温和压缩器，把峰值压住，避免手机小喇叭削波，
+                    // 同时让小音量音节更清楚。
+                    if (V.playCtx.createDynamicsCompressor) {
+                        V.playComp = V.playCtx.createDynamicsCompressor();
+                        V.playComp.threshold.value = -10;
+                        V.playComp.knee.value = 12;
+                        V.playComp.ratio.value = 3.5;
+                        V.playComp.attack.value = 0.003;
+                        V.playComp.release.value = 0.25;
+                        V.playGain.connect(V.playComp);
+                        V.playComp.connect(V.playCtx.destination);
+                    } else {
+                        V.playGain.connect(V.playCtx.destination);
+                    }
+                } catch (e) {
+                    try { V.playGain.connect(V.playCtx.destination); } catch (e2) {}
+                }
             }
         }
         startBgAnchor();
@@ -1826,6 +1871,7 @@
         // 仅供自动化测试引用的纯函数/队列入口，不对外暴露业务能力。
         _test: {
             mergeText: mergeText,
+            repairAstText: repairAstText,
             pushHistory: pushHistory,
             flushCurrent: flushCurrent,
             beginLine: beginLine,

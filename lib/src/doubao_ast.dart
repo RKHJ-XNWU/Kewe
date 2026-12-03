@@ -42,6 +42,15 @@ const String dbAstDefaultUrl =
 const String dbAstDefaultResource = 'volc.service_type.10053';
 const int dbAstStatusOk = 20000000;
 
+/// 产品名热词：ASR 对“同声传译”的「声」极易吞成「同传传译」。
+/// 热词只影响识别偏置，不会替换用户原话；前端可通过 hotwords 追加自己的词。
+const List<String> dbAstDefaultHotWords = <String>[
+  '同声传译',
+  '同声传译大模型',
+  '豆包同声传译',
+  '同传',
+];
+
 /// 浏览器上行帧的二进制分支：裸 PCM16 LE / 16k / 单声道。
 /// 返回 null 表示不是可用的整帧 PCM（空、奇数长度或超过 32KB）。
 /// 文本帧（JSON）不在这里处理。
@@ -915,11 +924,13 @@ Future<void> handleDbAst(HttpRequest req) async {
   final target = (q['target'] ?? 'en').trim();
   final speaker = (q['speaker'] ?? '').trim();
   final rate = int.tryParse(q['rate'] ?? '') ?? 0;
-  final hotWords = (q['hotwords'] ?? '')
-      .split(',')
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toList();
+  final hotWords = <String>{
+    ...dbAstDefaultHotWords,
+    ...(q['hotwords'] ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty),
+  }.toList(growable: false);
   if (source.isEmpty || target.isEmpty) {
     await reject('source/target 不能为空');
     return;

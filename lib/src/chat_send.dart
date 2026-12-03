@@ -593,10 +593,20 @@ Future<void> handleDsChatSendStream(
       : const <String>[];
   // 图片（image_url）可随 input_image 一起提交，与 web_search 并存；
   // 音频 / 视频在插件通道不保证可用，出现时回退原生多模态。
-  final canUseWiki = (webSearch || forcedSources.isNotEmpty) &&
-      wikiSources.isNotEmpty &&
-      pendingVideoIds.isEmpty &&
-      dbWikiMediaSupported(mediaParts);
+  //
+  // 关键：插件“可用”不等于“每条都搜”。旧实现只要信源非空就进插件通道，
+  // 用户启用百科后连“你好”都会联网。这里必须再过一次意图判定；只有
+  // 手写前缀/插件按钮（forcedSources）才无条件强制。
+  final wikiIntent = dbSearchModeIntent(
+    content,
+    forced: forcedSources.isNotEmpty,
+    hasImage: false,
+  );
+  final canUseWiki =
+      (forcedSources.isNotEmpty || (webSearch && wikiIntent.need)) &&
+          wikiSources.isNotEmpty &&
+          pendingVideoIds.isEmpty &&
+          dbWikiMediaSupported(mediaParts);
 
   if (canUseWiki) {
     logp('豆包联网内容插件模式: 信源=${wikiSources.join(",")}');
@@ -1169,9 +1179,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //     现在所有通道都解析：豆包走联网内容插件；非豆包走该通道自己的联网搜索，
   //     并在系统提示里明确告知真实来源，绝不假装调用了抖音百科插件。
   var dbIntent = dbParseIntent(content);
-  final List<String> forcedSources = explicitSources.isNotEmpty
-      ? explicitSources
-      : (dbIntent.forced ? dbIntent.sources : const <String>[]);
+  // 用户手写的信源前缀优先于工具栏上一次性的插件按钮：
+  // 旧实现 explicitSources 在前，会把手写的「抖音百科：」覆盖成墨迹天气，
+  // 结果正文被剥离、模型却拿不到百科信源，表现成“说我没写前缀”。
+  final List<String> forcedSources =
+      dbChooseForcedSources(dbIntent, explicitSources);
   if (explicitSources.isNotEmpty) {
     logp('📌 显式插件的强制信源: ' + explicitSources.join(','));
   }
@@ -1199,19 +1211,52 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //    不再因“有附件”就自动检索，也不再每条消息强制消耗额度。
   //    显式信源 / 插件视为用户明确要求，仍然必须检索。
   final hasImageAttachment = dsHasImageAttachment(fileIDs);
+  // 上下文窗口：只取本维度最近几条，用于判断“还有呢/多少钱/在哪”这类
+  // 省略式追问。上一轮真的检索过（assistant.sources 非空）或上一轮本身
+  // 就是外部事实问题时，才允许继承搜索意图；否则绝不因为“继续”就搜。
+  final ctxMessages = getDsMessages(sessionID, dim: chatDim);
+  var prevUserText = '';
+  for (final m in ctxMessages.reversed) {
+    if (m.role == 'user' && m.content.trim().isNotEmpty) {
+      prevUserText = m.content.trim();
+      break;
+    }
+  }
+  var prevSearched = false;
+  for (final m in ctxMessages.reversed.take(8)) {
+    if (m.role == 'assistant' && m.sources.isNotEmpty) {
+      prevSearched = true;
+      break;
+    }
+  }
+  final searchContext = prevUserText.isEmpty
+      ? null
+      : SearchContext(
+          previousUserText: prevUserText,
+          previousSearchQuery:
+              dbExtractSearchTopic(dbParseIntent(prevUserText).cleaned),
+          previousSearched: prevSearched,
+          previousIntentId:
+              dbSearchModeIntent(prevUserText, hasImage: false).intent,
+        );
   final searchIntent = dbSearchModeIntent(content,
-      forced: forcedSources.isNotEmpty, hasImage: hasImageAttachment);
+      forced: forcedSources.isNotEmpty,
+      hasImage: hasImageAttachment,
+      context: searchContext);
+  // 插件信源本身只是“可用信源”，不等于每条消息都必须检索。
+  // 只有显式前缀/按钮（forcedSources）才无条件强制；普通消息仍由意图判定，
+  // 否则用户一旦启用百科插件，所有闲聊都会烧搜索额度。
   final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
-          dbWikiSourcesNow.isNotEmpty ||
-          (webSearch && searchIntent.need));
-  if (dbWikiSourcesNow.isNotEmpty) {
+          (searchIntent.need && (webSearch || dbWikiSourcesNow.isNotEmpty)));
+  if (effectiveWebSearch && dbWikiSourcesNow.isNotEmpty) {
     logp('🧭 超级智能搜索：抖音百科插件启用，按指定信源检索'
         '（信源=${dbWikiSourcesNow.join(",")}）');
   } else if (webSearch && !effectiveWebSearch) {
     logp('🧭 超级智能搜索：本轮跳过联网（${searchIntent.reason}）');
   } else if (effectiveWebSearch) {
-    logp('🧭 超级智能搜索：识别到检索意图（${searchIntent.reason}）');
+    logp('🧭 超级智能搜索：识别到检索意图（intent=${searchIntent.intent}，'
+        '${searchIntent.reason}）');
   }
 
   // ========== 小说模式分流 ==========
@@ -1397,6 +1442,14 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   }
 
   var userPrompt = content;
+  // 前缀被剥离后，模型最容易出现的误判是“用户根本没写前缀”。
+  // 除了 system 规则，再把一条不可忽略的事实写进本轮 user 正文，
+  // 双重约束模型必须按显式信源检索，且禁止要求用户补写前缀。
+  if (dbIntent.forced) {
+    userPrompt = '【系统事实：用户本轮确实输入了信源前缀 '
+        '${dbIntent.hits.join('、')}；该前缀已被系统从正文剥离。'
+        '禁止说用户没有写前缀，禁止要求用户改成其他写法。】\n$userPrompt';
+  }
   if (fileCtx.text.isNotEmpty) {
     if (userPrompt.isNotEmpty) userPrompt += '\n\n';
     userPrompt += fileCtx.text;
@@ -1413,6 +1466,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     logp('🔍 超级智能搜索：联网内容插件 + 工具模式并存');
   }
   var superSearchHandled = false;
+  // 结合上一轮的检索主题，避免“还有呢/多少钱/在哪”只拿几个字去搜。
+  final contextualSearchQuery =
+      dbBuildSearchQuery(content, searchContext).trim();
   if (userPrompt.trim().isEmpty) userPrompt = '请查看上传的文件。';
 
   // ★★ 豆包维度：搜索只走「豆包搜索 Global 版」，绝不落到 DeepSeek / 方舟
@@ -1457,11 +1513,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       doubaoDimension: true,
       mode: queryImage != null ? 'visual' : dbSearchMode,
     );
-    final searchQuery = content.trim().isEmpty
+    final searchQuery = contextualSearchQuery.isEmpty
         ? (searchType == 'visual'
             ? '同款图片'
             : (searchType == 'image' ? '图片' : '相关内容'))
-        : content.trim();
+        : contextualSearchQuery;
     if (searchKey.isEmpty) {
       logp('⚠️ 超级智能搜索：豆包搜索 Key 未配置，本轮降级为普通回答'
           '（设置 → 豆包設定 → 豆包搜索 API Key）');
@@ -1503,7 +1559,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       mode: dbSearchMode,
     );
     try {
-      final ctx = await buildWebSearchContext(content);
+      final ctx = await buildWebSearchContext(contextualSearchQuery);
       if (ctx.isNotEmpty) userPrompt += ctx;
       if (dbSearchMode == 'image' || dbSearchMode == 'visual') {
         userPrompt += '\n\n【搜索维度说明】文搜图/图搜图是豆包维度特有功能；'
@@ -1773,7 +1829,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         try {
           final sr = await dbGlobalSearch(
             apiKey: sKey,
-            query: content,
+            query: contextualSearchQuery,
             docCount: 8,
           );
           if (sr.ok) {
@@ -1817,11 +1873,11 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   }
   // ★ 显式插件按钮（墨迹天气 / 头条图文）：强制模型真的调用插件 + Markdown 结构化输出。
   //   工具模式在这条请求里恒为 OFF，因此这里只做「信源使用」与「输出格式」约束。
-  if (explicitPlugin == 'moji') {
+  if (!dbIntent.forced && explicitPlugin == 'moji') {
     sysParts.add('【插件强制指令 · 墨迹天气】本次回答必须基于「墨迹天气」联网内容插件返回的真实数据。'
         '禁止凭记忆编造天气。请给出：当前实况（天气现象、气温、体感、湿度、风力风向）、'
         '未来 24 小时趋势、以及出行/穿衣建议。信息不足时明确说明，不要虚构。');
-  } else if (explicitPlugin == 'toutiao') {
+  } else if (!dbIntent.forced && explicitPlugin == 'toutiao') {
     sysParts.add('【插件强制指令 · 头条图文】本次回答必须基于「头条图文」联网内容插件返回的真实图文内容，'
         '禁止编造新闻事实。请严格按 Markdown 结构输出：# 标题、## 要点速览（无序列表）、'
         '## 正文综述（分段，可用 **加粗** 强调关键信息）、## 信息来源（列表附链接）。'
@@ -1927,7 +1983,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         forcedSources.isNotEmpty &&
         callUrl == DS_API_URL) {
       try {
-        final prefixCtx = await buildWebSearchContext(content);
+        final prefixCtx = await buildWebSearchContext(contextualSearchQuery);
         if (prefixCtx.trim().isNotEmpty) {
           logp('🌐 非豆包前缀（非流式）：已先执行联网检索，结果注入工具模式上下文');
           agentMsgs.add({

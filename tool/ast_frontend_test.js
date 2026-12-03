@@ -194,26 +194,37 @@ test('breathing noises never trigger ducking or a speech claim', () => {
     V.playCtx = null;
 });
 
-test('only upstream source subtitles confirm real speech', () => {
+test('upstream source subtitle never attenuates the translated voice', () => {
     V.echoMode = 'smart';
     V.ttsOn = false;
     V.playUntilWall = 10000;
     V.duckOn = false;
     V.duckConfirmed = false;
     V.duckCooldown = 0;
-    V.playGain = { gain: { value: 1 } };
+    V.playBaseGain = 1.28;
+    V.playGain = { gain: { value: 1.28 } };
     V.playCtx = { currentTime: 0 };
     T.confirmUserSpeech(5000);
-    assert.strictEqual(V.duckOn, true);
+    // 旧实现这里会 duckPlayback(0.12)，把整段译文压到 12%，对方听不见。
+    assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.playGain.gain.value, 1.28);
     assert.strictEqual(V.duckConfirmed, true);
-    // 播报已结束（playUntilWall 归零）后，上游确认才允许续期与恢复。
     V.playUntilWall = 0;
     T.filterEcho(frame(0), 5500);
-    assert.strictEqual(V.duckOn, true);
     T.filterEcho(frame(0), 6000);
-    assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.playGain.gain.value, 1.28);
     V.playGain = null;
     V.playCtx = null;
+});
+
+test('product-name ASR repair restores the swallowed 声 character', () => {
+    assert.strictEqual(T.repairAstText('source', '同传传译大模型'), '同声传译大模型');
+    assert.strictEqual(T.repairAstText('source', '这是同传传译，不是同传。'), '这是同声传译，不是同传。');
+    assert.strictEqual(T.repairAstText('source', '同传 传译大模型'), '同声传译大模型');
+    assert.strictEqual(T.repairAstText('source', '同传-传译大模型'), '同声传译大模型');
+    assert.strictEqual(T.repairAstText('source', '同声传译大模型'), '同声传译大模型');
+    // 目标语字幕不强行改写，避免把用户原话中的正常“同传”改掉。
+    assert.strictEqual(T.repairAstText('translation', '同传传译'), '同传传译');
 });
 
 test('no local energy path claims the user is speaking', () => {
@@ -444,6 +455,9 @@ test('s2s url carries public voice and speech rate', () => {
     assert(u.indexOf('mode=s2s') > 0);
     assert(u.indexOf('speaker=zh_female_vv_uranus_bigtts') > 0);
     assert(u.indexOf('rate=20') > 0);
+    // 产品名热词必须随连接上行，避免“同声传译”被识别成“同传传译”。
+    assert(u.indexOf('hotwords=') > 0);
+    assert(decodeURIComponent(u).indexOf('同声传译') > 0);
     V.runMode = 's2t';
     assert(T.astWsUrl().indexOf('speaker=') < 0);
     assert(T.astWsUrl().indexOf('rate=') < 0);
