@@ -19,7 +19,9 @@ const FILES = [
     'dsc-realtime-video.js',
     'deepseek-chat.js',
     'kewe-auth.js',
-    'dsc-control-center.js'
+    'dsc-control-center.js',
+    'kewe-empire.js',
+    'kewe-toplang.js'
 ];
 const BRAND = /豆包|聚维|KEWE/g;
 const CJK = /[一-鿿]/;
