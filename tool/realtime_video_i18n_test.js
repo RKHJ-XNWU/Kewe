@@ -73,7 +73,7 @@ test('Japanese no longer falls back to Chinese for fatal call errors', () => {
 test('message strip is pinned higher under the top bar, not the bottom controls', () => {
     assert(/\.dsc-vc-subs\s*\{[^}]*top:\s*calc\(56px/.test(css), 'subs should sit higher under the top bar');
     assert(!/\.dsc-vc-subs\s*\{[^}]*bottom:\s*calc\(148px/.test(css), 'subs still pinned to bottom');
-    assert(/\.dsc-vc-sub \.txt\s*\{[^}]*-webkit-line-clamp:\s*2/.test(css), 'default caption should clamp to 2 lines');
+    assert(!/\.dsc-vc-sub \.txt\s*\{[^}]*-webkit-line-clamp/.test(css), 'captions must not clamp assistant replies');
     assert(/\.dsc-vc-subs\s*\{[^}]*box-sizing:\s*border-box/.test(css), 'subs max-height must include padding');
 });
 
@@ -88,10 +88,16 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
     assert(/background:\s*transparent/.test(one), 'caption bubble must have no background');
     assert(/backdrop-filter:\s*none/.test(one), 'caption bubble must not blur the video');
     assert(/text-shadow:/.test(one), 'caption text needs a shadow to stay readable');
-    assert(/max-height:\s*min\(16vh, 150px\)/.test(sub), 'caption block must not grow over the video');
+    assert(/max-height:\s*min\(24vh, 220px\)/.test(sub), 'caption block must stop at a screen-safe height');
     const scrim = css.slice(css.indexOf('.dsc-vc-scrim {'), css.indexOf('.dsc-vc-camoff {'));
     assert(/linear-gradient\(180deg, rgba\(0,0,0,\.18\)/.test(scrim),
         'top scrim must stay light so captions do not look like a black card');
+});
+
+test('doubao replies render fully without an expand button', () => {
+    assert(!/dsc-vc-more/.test(js), 'no expand/collapse button should be created');
+    assert(!/can-expand/.test(js), 'no collapsed row state should remain');
+    assert(!/dsc-vc-more/.test(css), 'no expand button CSS should remain');
 });
 
 test('long errors cannot cover the video', () => {

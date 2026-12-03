@@ -508,6 +508,14 @@ test('late spacing-only revision still merges instead of splitting', () => {
     assert.strictEqual(V.srcHist.split('\n').filter(Boolean).length, 1);
 });
 
+test('AST defaults are 1.0x and server-side real-time voice clone', () => {
+    const src = fs.readFileSync(file, 'utf8');
+    assert(/<option value="0" selected>1\.0x<\/option>/.test(src), 'default rate must be 1.0x');
+    assert(src.includes("rateSchema === '2'"), 'old saved 0.8 default must migrate once');
+    assert(src.includes("T('默认（服务端）')"), 'default voice must be the server-side clone option');
+    assert(/<option value="" selected>/.test(src), 'server-side clone must be selected by default');
+});
+
 test('seamless recovery and media-volume output are wired', () => {
     const src = fs.readFileSync(file, 'utf8');
     assert(/playBaseGain:\s*2\.1/.test(src), 'AST output gain should not stay at the old 1.28');

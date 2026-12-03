@@ -2313,52 +2313,6 @@
         return text;
     }
 
-    function subNeedsExpand(text) {
-        // 顶部消息栏默认只占两行，长内容点一下再展开；
-        // 这样既保留完整字幕，又不会把中间的摄像头画面盖住。
-        var s = String(text || '');
-        return s.length > 56 || s.indexOf('\n') >= 0;
-    }
-
-    function syncSubRow(row, t) {
-        var can = subNeedsExpand(subDisplayText(t));
-        row.classList.toggle('can-expand', can);
-        var expanded = !!(V.expandedSeqs && V.expandedSeqs[t.seq]);
-        row.classList.toggle('expanded', expanded);
-        var btn = row.querySelector('.dsc-vc-more');
-        if (btn) {
-            btn.textContent = expanded ? tr('collapse') : tr('expand');
-            btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-            btn.style.display = can ? '' : 'none';
-        }
-    }
-
-    function toggleSubRow(row) {
-        if (!row || !row.classList.contains('can-expand')) return;
-        var seq = row.getAttribute('data-seq');
-        if (!seq) return;
-        if (!V.expandedSeqs) V.expandedSeqs = {};
-        if (V.expandedSeqs[seq]) delete V.expandedSeqs[seq];
-        else V.expandedSeqs[seq] = true;
-        var t = null;
-        for (var i = 0; i < V.turns.length; i++) {
-            if (String(V.turns[i].seq) === seq) { t = V.turns[i]; break; }
-        }
-        if (t) syncSubRow(row, t);
-    }
-
-    function bindSubRow(row) {
-        row.addEventListener('click', function (e) {
-            if (e.target && e.target.closest && e.target.closest('.dsc-vc-more')) return;
-            toggleSubRow(row);
-        });
-        var btn = row.querySelector('.dsc-vc-more');
-        if (btn) btn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            toggleSubRow(row);
-        });
-    }
-
     function makeSubRow(t) {
         var row = document.createElement('div');
         row.className = 'dsc-vc-sub ' + (t.role === 'user' ? 'me' : 'ai') + (t.live ? ' live' : '');
@@ -2368,16 +2322,10 @@
         who.textContent = t.role === 'user' ? (V.userName || tr('you')) : tr('doubao');
         var txt = document.createElement('span');
         txt.className = 'txt';
+        // 豆包回复无论多长都直接完整渲染，不再折叠，也不创建“展开/收起”按钮。
         txt.textContent = subDisplayText(t);
-        var more = document.createElement('button');
-        more.type = 'button';
-        more.className = 'dsc-vc-more';
-        more.setAttribute('aria-expanded', 'false');
-        more.textContent = tr('expand');
         row.appendChild(who);
         row.appendChild(txt);
-        row.appendChild(more);
-        bindSubRow(row);
         return row;
     }
 
@@ -2409,10 +2357,9 @@
                 // 完整内容保留在气泡中，不再截断/省略；外层容器会自动滚到最新。
                 if (t.live) txt.scrollTop = txt.scrollHeight;
             }
-            syncSubRow(row, t);
             keep.push(row);
         });
-        // 删除过期行；复用节点可避免流式更新时按钮/展开状态被反复销毁。
+        // 删除过期行；复用节点可避免流式更新时整行反复销毁。
         for (var j = box.children.length - 1; j >= 0; j--) {
             var child = box.children[j];
             if (keep.indexOf(child) < 0) box.removeChild(child);

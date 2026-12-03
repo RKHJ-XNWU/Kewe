@@ -1192,14 +1192,14 @@
             '      <option value="off">' + esc(T('耳机模式（关闭软件回声门控）')) + '</option>',
             '    </select></label>',
             '    <label id="dscAstVoiceRow">' + esc(T('音色')) + '<select id="dscAstVoice">',
-            '      <option value="">' + esc(T('默认（服务端）')) + '</option>',
+            '      <option value="" selected>' + esc(T('默认（服务端）')) + '</option>',
             '      <option value="zh_female_vv_uranus_bigtts">Vivi（女声）</option>',
             '      <option value="zh_male_jingqiangkanye_emo_mars_bigtts">京腔侃爷（男声）</option>',
             '    </select></label>',
             '    <label id="dscAstRateRow">' + esc(T('语速')) + '<select id="dscAstRate">',
             '      <option value="-20">0.8x</option>',
             '      <option value="-10">0.9x</option>',
-            '      <option value="0">1.0x</option>',
+            '      <option value="0" selected>1.0x</option>',
             '      <option value="10">1.1x</option>',
             '      <option value="20">1.2x</option>',
             '    </select></label>',
@@ -1246,13 +1246,30 @@
         if (rateSel) {
             try {
                 var savedRate = localStorage.getItem('dsc_ast_rate');
-                if (savedRate !== null && ['-20', '-10', '0', '10', '20'].indexOf(savedRate) >= 0) {
-                    rateSel.value = savedRate;
+                var rateSchema = localStorage.getItem('dsc_ast_rate_schema');
+                if (rateSchema === '2') {
+                    if (savedRate !== null &&
+                        ['-20', '-10', '0', '10', '20'].indexOf(savedRate) >= 0) {
+                        rateSel.value = savedRate;
+                    }
+                } else {
+                    // 旧版本把 0.8 写进了 localStorage，导致升级后仍显示 0.8。
+                    // 只迁移一次旧默认值；迁移后的用户选择照常持久化。
+                    rateSel.value = '0';
+                    try {
+                        localStorage.removeItem('dsc_ast_rate');
+                        localStorage.setItem('dsc_ast_rate_schema', '2');
+                    } catch (e2) {}
                 }
-            } catch (e) {}
+            } catch (e) {
+                rateSel.value = '0';
+            }
             rateSel.addEventListener('change', function () {
                 V.rate = parseInt(rateSel.value, 10) || 0;
-                try { localStorage.setItem('dsc_ast_rate', rateSel.value); } catch (e) {}
+                try {
+                    localStorage.setItem('dsc_ast_rate', rateSel.value);
+                    localStorage.setItem('dsc_ast_rate_schema', '2');
+                } catch (e) {}
             });
         }
         echoSel.addEventListener('change', function () {

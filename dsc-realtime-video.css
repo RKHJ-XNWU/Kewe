@@ -229,7 +229,7 @@ html.dsc-vc-lock body {
     left: 10px;
     right: 10px;
     bottom: auto;
-    max-height: min(16vh, 150px);
+    max-height: min(24vh, 220px);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -310,34 +310,12 @@ html.dsc-vc-lock body {
     color: rgba(255,255,255,.94);
     word-break: break-word;
     white-space: pre-wrap;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
+    /* 豆包回复始终完整展开；容器到屏幕上限才滚动，不折叠、不要求点击。 */
+    display: block;
+    overflow: visible;
     font-size: 12.2px;
     line-height: 1.42;
 }
-.dsc-vc-sub.expanded .txt {
-    display: block;
-    -webkit-line-clamp: unset;
-    max-height: none;
-    overflow: visible;
-}
-.dsc-vc-more {
-    display: none;
-    flex: 0 0 100%;
-    margin: 1px 0 0 auto;
-    text-align: right;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: rgba(165,180,252,.92);
-    font: inherit;
-    font-size: 10.5px;
-    line-height: 1.2;
-    cursor: pointer;
-}
-.dsc-vc-sub.can-expand .dsc-vc-more { display: block; }
 .dsc-vc-sub.live .txt::after {
     content: '';
     display: inline-block;
@@ -786,7 +764,7 @@ html.dsc-vc-lock body {
 .dsc-vc-toast.success { border-color: rgba(16,185,129,.42); color: #a7f3d0; }
 
 @media (max-height: 700px) {
-    .dsc-vc-subs { top: calc(54px + env(safe-area-inset-top)); max-height: 14vh; }
+    .dsc-vc-subs { top: calc(54px + env(safe-area-inset-top)); max-height: 22vh; }
     .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
     .dsc-vc-centerstatus { bottom: calc(132px + env(safe-area-inset-bottom)); }
     .dsc-vc-startorb { width: 66px; height: 66px; font-size: 22px; margin-bottom: 12px; }
