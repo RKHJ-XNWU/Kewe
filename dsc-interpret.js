@@ -101,7 +101,15 @@
         bargeFrames: [],
         barging: false,
         bargeUntil: 0,
+        // 智能抢话确认后短暂丢弃在途 TTS，避免刚停掉又被下一包接上。
+        bargeMuteUntil: 0,
+        // 智能抢话在播报期暂存的最近 0.5 秒麦克风帧（打断后补发）。
+        bargeBuf: [],
+        bargeBufSamples: 0,
         echoMode: 'stable',
+        // 连续播报模式下的上行硬门控：播报期间麦克风整体不上行，
+        // 防止外放被自己收回去形成“一句读十遍”的回授。
+        echoGateActive: false,
         // 公版音色与语速（仅 S2S 且目标为 zh/en/zhen 时生效）。
         speaker: '',
         rate: 0,
@@ -423,34 +431,87 @@
         V.bargeUntil = now + 900;
     }
 
-    // 播报期绝不再用“静音替换麦克风”：旧实现一旦误判，就会把用户的
-    // 长句后半段、轻声整段吞掉。现在改为“自动压低译文音量”，
-    // 麦克风音频始终原样上行；既不丢话，也不让回声盖住用户。
+    // 连续播报（stable）本来就是“不打断”：播报期间直接不上行，
+    // 从源头切断「TTS 外放 → 麦克风 → 再次识别」的回授；播完（含 200ms
+    // 尾音）立即恢复。智能抢话（smart）仍走原来的持续人声判定，不静音。
+    function uplinkGated(mode, ttsOn, playUntilWall, now) {
+        // 只看真实播放结束时间，不看 ttsOn 的 1.2 秒 UI 尾灯：
+        // 否则每句播完都会把麦克风多堵 1.2 秒，用户开口就被吞。
+        if (mode !== 'stable') return false;
+        return (Number(playUntilWall) || 0) + 200 > now;
+    }
+
+    function pushBargeFrame(frame) {
+        V.bargeBuf.push(new Float32Array(frame));
+        V.bargeBufSamples += frame.length;
+        // 只留最近 0.5 秒：足够覆盖“确认抢话”所需的 240ms，又不会积压旧回声。
+        while (V.bargeBufSamples > 8000 && V.bargeBuf.length) {
+            V.bargeBufSamples -= V.bargeBuf[0].length;
+            V.bargeBuf.shift();
+        }
+    }
+
+    function takeBargeBuffer() {
+        var out = new Float32Array(V.bargeBufSamples);
+        var off = 0;
+        for (var i = 0; i < V.bargeBuf.length; i++) {
+            out.set(V.bargeBuf[i], off);
+            off += V.bargeBuf[i].length;
+        }
+        V.bargeBuf = [];
+        V.bargeBufSamples = 0;
+        return out;
+    }
+
     function filterEcho(frame, now) {
         var rms = rmsOf(frame);
         var frameMs = frame.length * 1000 / 16000;
         if (V.echoMode === 'off') {
             V.bargeMs = 0;
+            V.echoGateActive = false;
+            V.bargeBuf = [];
+            V.bargeBufSamples = 0;
             return frame;
         }
-        var playing = V.playUntilWall > now;
+        // 抢话确认后的 800ms 内，在途 TTS 包直接丢弃，避免刚停又接上。
+        var muteTts = now < (V.bargeMuteUntil || 0);
+        // 200ms 尾音覆盖最后一包的房间混响；不用 ttsOn 的 UI 尾灯做门控。
+        var playing = !muteTts && (Number(V.playUntilWall) || 0) + 200 > now;
         if (!playing) {
+            V.echoGateActive = false;
             V.bargeMs = 0;
-            if (rms < 0.025) {
-                V.noiseFloor = V.noiseFloor * 0.97 + rms * 0.03;
-            }
+            V.bargeBuf = [];
+            V.bargeBufSamples = 0;
+            if (rms < 0.025) V.noiseFloor = V.noiseFloor * 0.97 + rms * 0.03;
             if (V.duckOn && now >= V.bargeUntil) unduckPlayback();
             return frame;
         }
-        var stable = V.echoMode === 'stable';
-        var threshold = Math.max(stable ? 0.016 : 0.012,
-            V.echoFloor * (stable ? 1.7 : 1.5),
-            V.noiseFloor * (stable ? 3.2 : 3));
-        threshold = Math.min(stable ? 0.05 : 0.045, threshold);
 
-        // 只有“有基音周期、过零率像人声”的能量才计入抢话。
-        // 叹气/呼吸/摩擦声是宽带噪声：过零率高、自相关峰低，直接排除。
-        // 自相关是整条链路里最贵的本地计算：安静时直接跳过，避免手机端掉帧。
+        if (V.echoMode === 'stable') {
+            // 连续播报（不打断）：播报期直接不上行，从源头切断回授。
+            V.bargeMs = 0;
+            if (!V.echoGateActive) {
+                V.echoGateActive = true;
+                // 播报开始前残留的半帧和断句缓冲不能带到播报结束后。
+                resetContinuousSpeech();
+                V.pend = [];
+            }
+            return null;
+        }
+
+        // 智能抢话：播报期先在本地缓冲、不上行；持续人声达到门槛才真打断。
+        // 这样既不会把外放回声送回上游，也不会像硬门控那样吞掉抢话的前几个字。
+        if (!V.echoGateActive) {
+            V.echoGateActive = true;
+            V.bargeBuf = [];
+            V.bargeBufSamples = 0;
+            V.bargeMs = 0;
+            resetContinuousSpeech();
+            V.pend = [];
+        }
+        pushBargeFrame(frame);
+        var threshold = Math.max(0.012, V.echoFloor * 1.5, V.noiseFloor * 3);
+        threshold = Math.min(0.045, threshold);
         var speechLike = false;
         if (rms >= threshold * 0.5) {
             V.voiceWinLen = updateVoiceWindow(V.voiceWin, frame);
@@ -459,34 +520,25 @@
             V.voiceZcr = stats.zcr;
             speechLike = stats.zcr < 0.28 && stats.periodicity >= 0.32;
         }
-
         if (rms >= threshold && speechLike) {
             V.bargeMs += frameMs;
-            // 试探期内不延长截止时间，否则一声长叹会被误当成持续说话。
-            if (V.duckConfirmed) V.bargeUntil = Math.max(V.bargeUntil, now + 900);
         } else {
-            // 只学习“明显不是人声”的回声，避免把用户声音学成新的底噪。
-            V.echoFloor = Math.max(0.002, V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
-            V.bargeMs = Math.max(0, V.bargeMs - frameMs * 1.2);
+            V.echoFloor = Math.max(0.002,
+                V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
         }
-        // 300ms 持续人声才算抢话：一声叹气、一次呼吸都不足以触发。
-        var needMs = stable ? 300 : 240;
-        if (!V.duckOn && V.bargeMs >= needMs && now >= V.duckCooldown) {
-            // 只做“试探性压低”。叹气、深呼吸也可能同时满足能量与周期性门槛，
-            // 本地信号永远无法证明“这是人在说话”，必须等上游真正返回原文。
-            // 确认之前绝不提示“检测到你说话”，避免把呼吸声说成说话。
-            duckPlayback(0.12);
+        if (V.bargeMs >= 240 && now >= V.duckCooldown) {
+            // 真打断：停播 + 丢弃在途 TTS，并补发打断前 0.5 秒缓冲，
+            // 保证从第一个字开始，而不是从确认抢话那一刻才开始。
+            V.bargeMuteUntil = now + 800;
+            stopAudio();
             V.bargeMs = 0;
-            V.duckProvisional = true;
-            V.duckConfirmed = false;
-            V.bargeUntil = now + 1500;
+            V.bargeUntil = 0;
+            V.echoGateActive = false;
+            var merged = takeBargeBuffer();
+            var frames = continuousSpeechFrames(merged);
+            for (var i = 0; i < frames.length; i++) emitAudioFrame(frames[i]);
         }
-        // 只有上游已确认的说话才允许续期；试探期固定 1.5 秒内自证，逾期立即恢复音量。
-        if (V.duckOn && V.duckConfirmed && rms > 0.006 && speechLike) {
-            V.bargeUntil = Math.max(V.bargeUntil, now + 900);
-        }
-        if (V.duckOn && now >= V.bargeUntil) unduckPlayback();
-        return frame;
+        return null;
     }
 
     function setStatus(text, cls) {
@@ -881,6 +933,7 @@
 
     function playPcm(b64, rate, bits) {
         if (!V.playCtx || !b64) return;
+        if (Date.now() < (V.bargeMuteUntil || 0)) return;
         try {
             var bytes = bytesFromB64(b64);
             var buf, ch, i;
@@ -1613,6 +1666,9 @@
         var rateEl = $('dscAstRate');
         V.speaker = (mode === 's2s' && publicVoiceOk(target) && voiceEl) ? String(voiceEl.value || '') : '';
         V.rate = (mode === 's2s' && publicVoiceOk(target) && rateEl) ? (parseInt(rateEl.value, 10) || 0) : 0;
+        // 音色/语速只在建联时生效，会话中改下拉不会热更新，直接锁住避免误解。
+        if (voiceEl) voiceEl.disabled = true;
+        if (rateEl) rateEl.disabled = true;
         setStatus(T('请求麦克风…'), 'busy');
 
         try {
@@ -1658,6 +1714,7 @@
         var f32 = downsample(input, V.inRate, 16000);
         // 先判回声再按人声增益：底噪不会被放大成人声，轻声人声仍完整上行。
         f32 = filterEcho(f32, V.lastAudioAt);
+        if (!f32 || !f32.length) return;
         var frames = continuousSpeechFrames(f32);
         for (var i = 0; i < frames.length; i++) emitAudioFrame(frames[i]);
     }
@@ -1702,6 +1759,7 @@
         V.bargeFrames = [];
         V.barging = false;
         V.bargeUntil = 0;
+        V.bargeMuteUntil = 0;
         stopAudio();
         if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
         V.ttsOn = false;
@@ -1722,6 +1780,9 @@
         var s = $('dscAstStart'), e = $('dscAstStop');
         if (s) s.disabled = false;
         if (e) e.disabled = true;
+        var v = $('dscAstVoice'), r = $('dscAstRate');
+        if (v) v.disabled = false;
+        if (r) r.disabled = false;
         if (!V.open) return;
     }
 
@@ -1768,6 +1829,7 @@
             downsample: downsample,
             rmsOf: rmsOf,
             filterEcho: filterEcho,
+            uplinkGated: uplinkGated,
             queuePending: queuePending,
             drainPendingNow: drainPendingNow,
             onAudioFrame: onAudioFrame,

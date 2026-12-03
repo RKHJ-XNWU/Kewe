@@ -71,12 +71,69 @@ String astEffectiveSpeaker(String speaker, bool publicVoiceOk) {
 /// 官方 speech_rate 范围 [-50, 100]（100=2.0x，-50=0.5x）。
 int astClampRate(int rate) => rate.clamp(-50, 100);
 
+/// 官方要求：走精品/复刻音色链路时必须带 tts_resource_id，否则服务端
+/// 无法确定用哪代 TTS 资源，实测表现为「音色/语速都退回默认 1.0」。
+/// Vivi 是 TTS 2.0 音色（seed-tts-2.0），京腔侃爷是多情感 1.0 音色
+/// （seed-tts-1.0）——资源 ID 必须和音色代际严格对应。
+String astTtsResourceFor(String speaker) {
+  switch (speaker) {
+    case 'zh_female_vv_uranus_bigtts':
+      return 'seed-tts-2.0';
+    case 'zh_male_jingqiangkanye_emo_mars_bigtts':
+      return 'seed-tts-1.0';
+    default:
+      return '';
+  }
+}
+
+/// 回归测试专用：把 ReqParams 真正编码后再解回来，确认音色、TTS 资源 ID
+/// 与语速不是只停在 Dart 变量里，而是确实进了上行 protobuf。
+Map<String, Object> astReqParamsWireForTest({
+  String mode = 's2s',
+  String source = 'zh',
+  String target = 'en',
+  String speaker = '',
+  String ttsResourceId = '',
+  int speechRate = 0,
+}) {
+  final m = _decode(_reqParams(
+    mode: mode,
+    source: source,
+    target: target,
+    speaker: speaker,
+    ttsResourceId: ttsResourceId,
+    speechRate: speechRate,
+  ));
+  return <String, Object>{
+    'mode': _s1(m, AstF.ast_ReqParams_mode),
+    'speaker': _s1(m, AstF.ast_ReqParams_speaker_id),
+    'ttsResourceId': _s1(m, AstF.ast_ReqParams_tts_resource_id),
+    'speechRate': _toInt32(_i1(m, AstF.ast_ReqParams_speech_rate)),
+  };
+}
+
+/// protobuf int32 的负数是 10 字节符号扩展 varint，测试解码时按 32 位回绕。
+int _toInt32(int v) {
+  final u = v & 0xffffffff;
+  return u >= 0x80000000 ? u - 0x100000000 : u;
+}
+
 // ------------------------------------------------------------
 // 最小 Protobuf 编码器
 // ------------------------------------------------------------
 void _varint(BytesBuilder b, int v) {
   var x = v;
-  if (x < 0) x &= 0xffffffffffffffff;
+  if (x < 0) {
+    // protobuf int32 的负数必须按 64 位符号扩展编码成 10 字节 varint。
+    // 旧实现 `x &= 0xffffffffffffffff` 在 Dart 里等于 `x &= -1`，
+    // 结果只发了 3 个字节，服务端解出一个巨大的正数，负语速直接失效。
+    for (var i = 0; i < 9; i++) {
+      b.addByte((x & 0x7f) | 0x80);
+      x >>= 7; // 算术右移，-20 会一路补 1
+    }
+    b.addByte(0x01);
+    return;
+  }
   while (x > 0x7f) {
     b.addByte((x & 0x7f) | 0x80);
     x >>= 7;
@@ -146,6 +203,7 @@ Uint8List _reqParams({
   required String source,
   required String target,
   String speaker = '',
+  String ttsResourceId = '',
   int speechRate = 0,
   bool detect = false,
   bool customSpeaker = false,
@@ -156,6 +214,10 @@ Uint8List _reqParams({
   _pStr(b, AstF.ast_ReqParams_source_language, source);
   _pStr(b, AstF.ast_ReqParams_target_language, target);
   if (speaker.isNotEmpty) _pStr(b, AstF.ast_ReqParams_speaker_id, speaker);
+  // 精品音色必须配套资源 ID，否则服务端会退回默认音色/默认语速。
+  if (ttsResourceId.isNotEmpty) {
+    _pStr(b, AstF.ast_ReqParams_tts_resource_id, ttsResourceId);
+  }
   if (speechRate != 0) _pInt(b, AstF.ast_ReqParams_speech_rate, speechRate);
   if (detect) _pBool(b, AstF.ast_ReqParams_enable_source_language_detect, true);
   // 目标语种不是 zh/en 时，官方不允许指定公版音色播报，
@@ -182,6 +244,7 @@ Uint8List _translateRequest({
   required String target,
   Uint8List? audioData,
   String speaker = '',
+  String ttsResourceId = '',
   int speechRate = 0,
   bool customSpeaker = false,
   bool denoise = true,
@@ -214,6 +277,7 @@ Uint8List _translateRequest({
         source: source,
         target: target,
         speaker: speaker,
+        ttsResourceId: ttsResourceId,
         speechRate: speechRate,
         customSpeaker: customSpeaker,
         hotWords: hotWords,
@@ -360,6 +424,7 @@ class _AstSession {
   final String source;
   final String target;
   final String speaker;
+  final String ttsResourceId;
   final bool customSpeaker;
   final int rate;
   final List<String> hotWords;
@@ -400,6 +465,7 @@ class _AstSession {
     required this.source,
     required this.target,
     required this.speaker,
+    required this.ttsResourceId,
     required this.customSpeaker,
     required this.rate,
     required this.hotWords,
@@ -571,6 +637,7 @@ class _AstSession {
         target: target,
         audioData: audio,
         speaker: speaker,
+        ttsResourceId: ttsResourceId,
         speechRate: rate,
         customSpeaker: customSpeaker,
         hotWords: hotWords,
@@ -912,6 +979,7 @@ Future<void> handleDbAst(HttpRequest req) async {
   // 前端已经按语种隐藏音色，这里再兜一层：脏参数静默回落默认，
   // 不让一个不存在的 speaker 把整场会话打成 fatal。
   final String effectiveSpeaker = astEffectiveSpeaker(speaker, publicVoiceOk);
+  final String ttsResourceId = astTtsResourceFor(effectiveSpeaker);
   final int effectiveRate = astClampRate(rate);
   final bool customSpeaker = mode == 's2s' && !publicVoiceOk;
 
@@ -921,6 +989,7 @@ Future<void> handleDbAst(HttpRequest req) async {
     source: source,
     target: target,
     speaker: effectiveSpeaker,
+    ttsResourceId: ttsResourceId,
     customSpeaker: customSpeaker,
     rate: effectiveRate,
     hotWords: hotWords,

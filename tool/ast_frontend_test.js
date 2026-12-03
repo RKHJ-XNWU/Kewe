@@ -42,26 +42,36 @@ test('reconnect queue keeps six seconds so long sentences are not truncated', ()
     assert.strictEqual(V.droppedPending, 40);
 });
 
-test('playback never replaces the microphone with silence; it only ducks', () => {
+test('continuous mode mutes uplink while TTS plays, so echo cannot loop back', () => {
     V.echoMode = 'stable';
+    V.ttsOn = true;
     V.playUntilWall = 4000;
     V.duckOn = false;
     V.duckCooldown = 0;
     V.bargeMs = 0;
     V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
-    V.playPtx = null;
-    V.playGain = { gain: { value: 1 } };
-    V.playCtx = { currentTime: 0 };
+    V.pend = [0.1, 0.2];
     const input = frame(0.2);
-    assert.strictEqual(T.filterEcho(input, 1000), input);
-    // 300ms 持续人声才算抢话：32 帧 × 10ms，避免一声叹气误触发。
-    for (let i = 0; i < 31; i++) assert.strictEqual(T.filterEcho(input, 1010 + i * 10), input);
-    assert.strictEqual(V.duckOn, true);
-    assert(V.playGain.gain.value < 0.2);
-    assert.strictEqual(V.playUntilWall, 4000);
-    V.playGain = null;
-    V.playCtx = null;
+    assert.strictEqual(T.filterEcho(input, 1000), null);
+    // 播报中的任何音量都不上行，先清掉残留半帧，避免播完后拼出旧句子。
+    assert.strictEqual(V.pend.length, 0);
+    for (let i = 0; i < 31; i++) assert.strictEqual(T.filterEcho(input, 1010 + i * 10), null);
+    assert.strictEqual(V.duckOn, false);
+    // 播报（含 359 结束）后立刻恢复，不靠 1.2s 冷却拖延。
+    V.ttsOn = false;
+    assert.strictEqual(T.filterEcho(input, 4300), input);
+    assert.strictEqual(V.echoGateActive, false);
+    V.ttsOn = false;
+});
+
+test('uplink gate covers the 200ms TTS tail and only applies to continuous mode', () => {
+    assert.strictEqual(T.uplinkGated('stable', true, 0, 1000), false);
+    assert.strictEqual(T.uplinkGated('stable', false, 900, 1000), true);
+    assert.strictEqual(T.uplinkGated('stable', false, 700, 1000), false);
+    assert.strictEqual(T.uplinkGated('stable', false, 1500, 1000), true);
+    assert.strictEqual(T.uplinkGated('smart', true, 9999, 1000), false);
+    assert.strictEqual(T.uplinkGated('off', true, 9999, 1000), false);
 });
 
 test('headphone mode bypasses software gate', () => {
@@ -77,30 +87,37 @@ test('short noise cannot trigger ducking', () => {
     V.bargeMs = 0;
     V.bargeUntil = 0;
     V.duckOn = false;
+    V.bargeMuteUntil = 0;
     V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
     for (let i = 0; i < 10; i++) {
-        assert.strictEqual(T.filterEcho(frame(0.02), 1000 + i * 10).length, 160);
+        // 播报期一律先本地缓冲，不上行；短噪声不足以打断。
+        assert.strictEqual(T.filterEcho(frame(0.02), 1000 + i * 10), null);
     }
     assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.bargeMs, 0);
 });
 
-test('quiet speech during playback is forwarded in full, never muted', () => {
-    V.echoMode = 'stable';
+test('smart mode buffers quiet speech during playback without ducking', () => {
+    V.echoMode = 'smart';
+    V.ttsOn = true;
     V.playUntilWall = 10000;
     V.bargeMs = 0;
     V.duckOn = false;
     V.duckCooldown = 0;
+    V.bargeMuteUntil = 0;
     V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
     for (let i = 0; i < 30; i++) {
-        const out = T.filterEcho(frame(0.006), 1000 + i * 10);
-        assert.strictEqual(out.length, 160);
-        assert(out.some(v => Math.abs(v) > 0.001));
+        assert.strictEqual(T.filterEcho(frame(0.006), 1000 + i * 10), null);
     }
-    // 比回声还轻的真话不会被误当成回声吞掉，也不会误判成抢话去压译文。
+    // 播报期先缓冲，轻声不足以触发 240ms 抢话，也不会被当成上行原文。
     assert.strictEqual(V.duckOn, false);
     assert.strictEqual(V.playUntilWall, 10000);
+    assert(V.bargeBuf.length > 0);
+    V.bargeBuf = [];
+    V.bargeBufSamples = 0;
+    V.ttsOn = false;
 });
 
 test('ordinary microphone audio is untouched with no playback', () => {
@@ -128,30 +145,7 @@ test('finish drains every queued audio packet before finish can be sent', () => 
     V.ws = null;
 });
 
-test('default continuous mode ducks playback but keeps every spoken frame', () => {
-    V.echoMode = 'stable';
-    V.playUntilWall = 10000;
-    V.bargeMs = 0;
-    V.duckOn = false;
-    V.duckCooldown = 0;
-    V.echoFloor = 0.008;
-    V.noiseFloor = 0.004;
-    V.playGain = { gain: { value: 1 } };
-    V.playCtx = { currentTime: 0 };
-    let spokenFrames = 0;
-    for (let i = 0; i < 32; i++) {
-        const input = frame(0.12);
-        assert.strictEqual(T.filterEcho(input, 1000 + i * 10), input);
-        spokenFrames++;
-    }
-    assert.strictEqual(spokenFrames, 32);
-    assert.strictEqual(V.duckOn, true);
-    assert.strictEqual(V.playUntilWall, 10000);
-    V.playGain = null;
-    V.playCtx = null;
-});
-
-test('loud speech never stops queued translation audio', () => {
+test('smart mode stops playback on sustained loud speech to cut echo', () => {
     V.echoMode = 'smart';
     V.playUntilWall = 10000;
     V.bargeMs = 0;
@@ -162,22 +156,26 @@ test('loud speech never stops queued translation audio', () => {
     V.playGain = { gain: { value: 1 } };
     V.playCtx = { currentTime: 0 };
     let stopped = false;
+    V.bargeMuteUntil = 0;
     V.sources = [{ stop() { stopped = true; } }];
-    for (let i = 0; i < 32; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
-    assert.strictEqual(stopped, false);
-    assert.strictEqual(V.sources.length, 1);
-    assert.strictEqual(V.playUntilWall, 10000);
+    for (let i = 0; i < 32; i++) T.filterEcho(frame(0.12), 1000 + i * 10);
+    // 智能抢话确认后必须真停播：留 12% 回声也够麦克风再识别一轮。
+    assert.strictEqual(stopped, true);
+    assert.strictEqual(V.sources.length, 0);
+    assert.strictEqual(V.playUntilWall, 0);
+    assert(V.bargeMuteUntil >= 2000);
     V.sources = [];
     V.playGain = null;
     V.playCtx = null;
 });
 
 test('breathing noises never trigger ducking or a speech claim', () => {
-    V.echoMode = 'stable';
+    V.echoMode = 'smart';
     V.playUntilWall = 10000;
     V.duckOn = false;
     V.duckCooldown = 0;
     V.bargeMs = 0;
+    V.bargeMuteUntil = 0;
     V.echoFloor = 0.02;
     V.noiseFloor = 0.004;
     V.playGain = { gain: { value: 1 } };
@@ -187,36 +185,18 @@ test('breathing noises never trigger ducking or a speech claim', () => {
     const breath = new Float32Array(160);
     for (let i = 0; i < 160; i++) breath[i] = (i % 2 ? -1 : 1) * 0.08;
     for (let i = 0; i < 120; i++) {
-        assert.strictEqual(T.filterEcho(breath, 1000 + i * 10), breath);
+        assert.strictEqual(T.filterEcho(breath, 1000 + i * 10), null);
     }
     assert.strictEqual(V.duckOn, false);
+    assert.strictEqual(V.bargeMs, 0);
     assert(V.voiceZcr > 0.8);
     V.playGain = null;
     V.playCtx = null;
 });
 
-test('unconfirmed loud energy restores volume within 1.5s', () => {
-    V.echoMode = 'stable';
-    V.playUntilWall = 10000;
-    V.duckOn = false;
-    V.duckCooldown = 0;
-    V.bargeMs = 0;
-    V.echoFloor = 0.02;
-    V.noiseFloor = 0.004;
-    V.playGain = { gain: { value: 1 } };
-    V.playCtx = { currentTime: 0 };
-    for (let i = 0; i < 32; i++) T.filterEcho(frame(0.2), 1000 + i * 10);
-    assert.strictEqual(V.duckOn, true);
-    // 本地只是“试探性压低”；上游没有返回任何原文，就不算说话。
-    assert.strictEqual(V.duckConfirmed, false);
-    for (let t = 1500; t <= 3200; t += 20) T.filterEcho(frame(0), t);
-    assert.strictEqual(V.duckOn, false);
-    assert.strictEqual(V.playGain.gain.value, 1);
-    V.playGain = null;
-    V.playCtx = null;
-});
-
 test('only upstream source subtitles confirm real speech', () => {
+    V.echoMode = 'smart';
+    V.ttsOn = false;
     V.playUntilWall = 10000;
     V.duckOn = false;
     V.duckConfirmed = false;
@@ -226,6 +206,8 @@ test('only upstream source subtitles confirm real speech', () => {
     T.confirmUserSpeech(5000);
     assert.strictEqual(V.duckOn, true);
     assert.strictEqual(V.duckConfirmed, true);
+    // 播报已结束（playUntilWall 归零）后，上游确认才允许续期与恢复。
+    V.playUntilWall = 0;
     T.filterEcho(frame(0), 5500);
     assert.strictEqual(V.duckOn, true);
     T.filterEcho(frame(0), 6000);

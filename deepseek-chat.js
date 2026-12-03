@@ -4500,7 +4500,10 @@
 
         // ★ 搜索是同步等待：/api/ds-chat/send 会先把搜索跑完才开 SSE。
         //   旧实现这十几秒里连思考面板都不出现，看起来就是卡死。
-        //   这里在 fetch 之前先把面板立起来，用户立刻能看到“正在搜索”。
+        //   这里在 fetch 之前先把面板立起来，但只显示“正在思考”：
+        //   payload.webSearch 只是用户的联网开关，不代表模型真的会搜；
+        //   真正的“正在搜索「xxx」”由 search_progress 事件到达后再显示，
+        //   避免没搜索却写着“正在联网搜索”造成误解。
         t.searchCountShown = false;
         if (aiMsgEl) {
             var phPanel = aiMsgEl.querySelector('#dscStreamThinkPanel');
@@ -4508,10 +4511,8 @@
             var phBody = aiMsgEl.querySelector('#dscStreamThinkBody');
             if (phPanel) {
                 phPanel.style.display = '';
-                if (phLabel) phLabel.textContent = dscT('🔎 联网搜索');
-                var phLine = (payload && payload.webSearch)
-                    ? dscT('🔍 正在联网搜索…')
-                    : dscT('🧠 正在思考…');
+                if (phLabel) phLabel.textContent = dscT('🧠 正在思考…');
+                var phLine = dscT('🧠 正在思考…');
                 t.reasoningBuf = phLine;
                 t.reasoningShown = phLine;
                 if (phBody) phBody.textContent = phLine;
