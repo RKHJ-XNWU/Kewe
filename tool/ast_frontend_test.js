@@ -415,6 +415,29 @@ test('late revision of the same sentence never creates a second line', () => {
     assert.strictEqual(V.tgtHist, 'What exactly is this loophole?\n');
 });
 
+test('short sentence retranslation replaces the tail instead of duplicating', () => {
+    // 真机：末影龙被错切成 “erm ite”，随后又出一版 “Endermite.”。
+    assert.strictEqual(
+        T.mergeText('Enderman. Dragon. erm ite.', 'Endermite.'),
+        'Enderman. Dragon. Endermite.');
+    // 已经完整的短句再收到同一句，绝不能变成两遍。
+    assert.strictEqual(T.mergeText('牛乳。乳头。', '乳头。'), '牛乳。乳头。');
+    // 真正的下一句仍然要接上，不能被误删。
+    assert.strictEqual(T.mergeText('今天下雨。', '记得带伞。'), '今天下雨。记得带伞。');
+    // 同一段音频的两次翻译：只保留一版。
+    V.tgtText = V.tgtHist = '';
+    V.tgtEndTime = -1;
+    V.tgtFinalAt = 0;
+    V.tgtLast = null;
+    V.tgtPendingNew = false;
+    V.tgtSegStart = NaN;
+    V.tgtSegBase = 0;
+    T.beginLine('translation', 1000);
+    T.appendText('translation', 'Let us fix it.', true, 1400, 1000);
+    T.appendText('translation', 'Please fix it.', true, 1500, 1000);
+    assert.strictEqual(V.tgtText, 'Please fix it.');
+});
+
 test('all 23 AST language names are localized in six UI languages', () => {
     const codes = Object.keys(T.langNames);
     assert.strictEqual(codes.length, 23);

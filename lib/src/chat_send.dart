@@ -358,7 +358,16 @@ Future<void> handleDsChatSendStream(
         apiUrl == DS_API_URL &&
         preSources.isEmpty) {
       try {
+        await sse.send('search_progress', {
+          'stage': 'start',
+          'type': 'web',
+          'query': content.trim(),
+        });
         final prefixCtx = await buildWebSearchContext(content);
+        await sse.send('search_progress', {
+          'stage': 'done',
+          'type': 'web',
+        });
         if (prefixCtx.trim().isNotEmpty) {
           logp('🌐 非豆包前缀：已先执行联网检索，结果注入工具模式上下文');
           agentMsgs.add({
@@ -371,6 +380,11 @@ Future<void> handleDsChatSendStream(
         }
       } catch (e) {
         logp('⚠️ 非豆包前缀：预检索失败，交给工具模式继续尝试: $e');
+        await sse.send('search_progress', {
+          'stage': 'error',
+          'type': 'web',
+          'message': '$e',
+        });
       }
     }
     final maxIter = dbToolMaxIterFor(model, apiUrl, rounds);

@@ -52,6 +52,10 @@
         tgtFinalAt: 0,
         srcLast: null,
         tgtLast: null,
+        srcSegStart: NaN,
+        tgtSegStart: NaN,
+        srcSegBase: 0,
+        tgtSegBase: 0,
         srcPendingNew: false,
         tgtPendingNew: false,
         // 客户端短停顿桥接：抑制上游把词间停顿误判为句尾。
@@ -519,11 +523,27 @@
     // 上游会对同一句先给初稿、再给修订稿（拼写/断词/个别字调整），
     // 而且只合成一次语音。若按字面拼接就会显示两遍、听起来只有一遍。
     // 这里按“同一句修订”处理，绝不把修订版拼成新的一句。
+    function commonPrefixLen(a, b) {
+        var n = Math.min(a.length, b.length);
+        var i = 0;
+        while (i < n && a.charAt(i) === b.charAt(i)) i++;
+        return i;
+    }
+
     function sameSentenceRevision(cur, text) {
         var nc = normSub(cur);
         var nt = normSub(text);
         if (!nc || !nt) return '';
         if (nc === nt) return preferTighter(cur, text);
+        // 同一句的完整快照：前半段完全相同、后半段被细化/纠错。
+        // 真机复现“Enderman. Dragon. erm ite. Endermite.”就是这一种：
+        // 旧逻辑只判严格前缀，错切后的尾词对不上，于是又追加了一遍。
+        var cp = commonPrefixLen(nc, nt);
+        // 必须占到“较长一版”的一半以上，否则 “Endermite.” 和
+        // “Enderman…erm ite.” 只共用一个 enderm 词根也会被误判。
+        if (cp >= 6 && cp >= Math.max(nc.length, nt.length) * 0.5) {
+            return nt.length >= nc.length ? text : cur;
+        }
         if (nt.indexOf(nc) === 0) return text;
         if (nc.indexOf(nt) === 0) return cur;
         if (nt.slice(-nc.length) === nc) return text;
@@ -536,6 +556,46 @@
         return '';
     }
 
+    function editDistance(a, b) {
+        var n = a.length;
+        var m = b.length;
+        if (!n) return m;
+        if (!m) return n;
+        var prev = new Array(m + 1);
+        var cur = new Array(m + 1);
+        for (var j = 0; j <= m; j++) prev[j] = j;
+        for (var i = 1; i <= n; i++) {
+            cur[0] = i;
+            for (var k = 1; k <= m; k++) {
+                var cost = a.charAt(i - 1) === b.charAt(k - 1) ? 0 : 1;
+                cur[k] = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost);
+            }
+            var tmp = prev;
+            prev = cur;
+            cur = tmp;
+        }
+        return prev[m];
+    }
+
+    // 行尾是否已经有一份“同一句的旧译法/错切版本”。
+    // 真机案例：先出 “Enderman. Dragon. erm ite.”，再出 “Endermite.”，
+    // 严格前缀/后缀都对不上，但编辑距离只有 3，属于同一句的重译。
+    function similarTailLength(line, text) {
+        var nt = normSub(text);
+        if (nt.length < 4) return 0;
+        var maxLen = Math.min(line.length, 160);
+        // 从最短的后缀开始找：只要“够像”就停。从长往短找会把
+        // “Enderman. Dragon. erm ite.” 误砍成 “Enderman. Dra”。
+        for (var len = 3; len <= maxLen; len++) {
+            var norm = normSub(line.slice(line.length - len));
+            if (norm.length < nt.length * 0.6) continue;
+            if (norm.length > nt.length * 1.5) continue;
+            var d = editDistance(norm, nt);
+            if (d / Math.max(norm.length, nt.length) <= 0.34) return len;
+        }
+        return 0;
+    }
+
     function mergeText(cur, text) {
         cur = String(cur || '');
         text = String(text || '');
@@ -544,6 +604,14 @@
         if (text === cur) return text;
         var revised = sameSentenceRevision(cur, text);
         if (revised !== '') return revised;
+        // 行尾已有同一句的旧版本（错切/重译）：替换掉，不再追加第二遍。
+        var sim = similarTailLength(cur, text);
+        if (sim > 0) {
+            var kept = cur.slice(0, cur.length - sim);
+            // 别把英文词粘在一起：被替换的尾巴前面是字母/数字时补一个空格。
+            if (kept && /[A-Za-z0-9]$/.test(kept) && /^[A-Za-z0-9]/.test(text)) kept += ' ';
+            return kept + text;
+        }
         // 官方字幕既有“整句替换”（累计式），也有“增量追加”（差分式），两种都兼容。
         // 累计式：新文本以旧文本开头 → 整体替换。
         if (text.indexOf(cur) === 0) return text;
@@ -626,7 +694,7 @@
         }
     }
 
-    function appendText(kind, text, isFinal, endTime) {
+    function appendText(kind, text, isFinal, endTime, startTime) {
         if (!text) {
             // End 不带正文时也只标记分片结束，不立刻换行；下一片到来时再
             // 根据音频时间戳判断它是同一句还是新的一句。
@@ -650,8 +718,45 @@
                 cur = ''; // 已收进历史，新句从空行开始，绝不能拼到上一句后面
             }
         }
-        var full = mergeText(cur, text);
-        if (kind === 'source') V.srcText = full; else V.tgtText = full;
+        var segStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
+        var segBase = kind === 'source' ? V.srcSegBase : V.tgtSegBase;
+        var sameSeg = Number.isFinite(startTime) && Number.isFinite(segStart) &&
+            Math.abs(startTime - segStart) <= 20 && cur && cur.trim().length > 0;
+        var full;
+        if (sameSeg) {
+            // 同一段音频被反复翻译：只替换这一段，保留前面已合并的句子。
+            var head = cur.slice(0, Math.max(0, Math.min(segBase, cur.length)));
+            var tail = cur.slice(head.length);
+            var revised = sameSentenceRevision(tail, text);
+            if (revised !== '') {
+                full = head + revised;
+            } else {
+                // 同一段的另一种译法（短句最常见）：覆盖，不再拼一遍。
+                var tailLen = normSub(tail).length;
+                var newLen = normSub(text).length;
+                if (tailLen >= 4 && newLen >= 4 &&
+                    newLen >= tailLen * 0.5 && newLen <= tailLen * 2) {
+                    full = head + text;
+                } else {
+                    full = mergeText(cur, text);
+                }
+            }
+        } else {
+            full = mergeText(cur, text);
+        }
+        if (kind === 'source') {
+            V.srcText = full;
+            if (!sameSeg && Number.isFinite(startTime)) {
+                V.srcSegStart = startTime;
+                V.srcSegBase = cur.length;
+            }
+        } else {
+            V.tgtText = full;
+            if (!sameSeg && Number.isFinite(startTime)) {
+                V.tgtSegStart = startTime;
+                V.tgtSegBase = cur.length;
+            }
+        }
         if (isFinal) markLineFinal(kind, endTime);
         renderText(kind);
     }
@@ -675,9 +780,22 @@
         }
         if (!join) {
             // 先不换行：等下一段正文到了再判断它是新句还是同一句的修订版。
-            if (kind === 'source') V.srcPendingNew = true; else V.tgtPendingNew = true;
+            if (kind === 'source') {
+                V.srcPendingNew = true;
+                V.srcSegBase = 0;
+            } else {
+                V.tgtPendingNew = true;
+                V.tgtSegBase = 0;
+            }
         } else {
-            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+            // 同一句的下一片：本段从当前行末尾开始，重译时只替换这一段。
+            if (kind === 'source') {
+                V.srcPendingNew = false;
+                V.srcSegBase = cur.length;
+            } else {
+                V.tgtPendingNew = false;
+                V.tgtSegBase = cur.length;
+            }
         }
     }
 
@@ -934,6 +1052,10 @@
         V.tgtLast = null;
         V.srcPendingNew = false;
         V.tgtPendingNew = false;
+        V.srcSegStart = NaN;
+        V.tgtSegStart = NaN;
+        V.srcSegBase = 0;
+        V.tgtSegBase = 0;
         var a = $('dscAstSrcText'), b = $('dscAstTgtText');
         if (a) a.textContent = '';
         if (b) b.textContent = '';
@@ -1188,7 +1310,7 @@
                     beginLine(m.kind, subStart);
                 } else {
                     var isFinal = m.event === 652 || m.event === 655;
-                    appendText(m.kind, m.text || '', isFinal, subEnd);
+                    appendText(m.kind, m.text || '', isFinal, subEnd, subStart);
                 }
             } else if (m.type === 'audio') {
                 playPcm(m.audio, m.rate || 24000, m.bits || 32);

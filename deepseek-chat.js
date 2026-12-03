@@ -4491,6 +4491,26 @@
         var ctrl = new AbortController();
         state.abortCtrl = ctrl;
 
+        // ★ 搜索是同步等待：/api/ds-chat/send 会先把搜索跑完才开 SSE。
+        //   旧实现这十几秒里连思考面板都不出现，看起来就是卡死。
+        //   这里在 fetch 之前先把面板立起来，用户立刻能看到“正在搜索”。
+        t.searchCountShown = false;
+        if (aiMsgEl) {
+            var phPanel = aiMsgEl.querySelector('#dscStreamThinkPanel');
+            var phLabel = aiMsgEl.querySelector('#dscStreamThinkLabel');
+            var phBody = aiMsgEl.querySelector('#dscStreamThinkBody');
+            if (phPanel) {
+                phPanel.style.display = '';
+                if (phLabel) phLabel.textContent = dscT('🔎 联网搜索');
+                var phLine = (payload && payload.webSearch)
+                    ? dscT('🔍 正在联网搜索…')
+                    : dscT('🧠 正在思考…');
+                t.reasoningBuf = phLine;
+                t.reasoningShown = phLine;
+                if (phBody) phBody.textContent = phLine;
+            }
+        }
+
         var response;
         try {
             response = await fetch('/api/ds-chat/send', {
@@ -4597,6 +4617,32 @@
                         // 走思考面板而不是弹窗，避免打断正在进行的工具轮次。
                         if (thinkPanel && thinkPanel.style.display === 'none') thinkPanel.style.display = '';
                         if (thinkLabel) thinkLabel.textContent = '\u2139\ufe0f ' + (obj.message || '');
+
+                    } else if (currentEvent === 'search_progress') {
+                        // ★ 联网搜索是同步等待：旧实现这段没有任何事件，
+                        //   界面看起来像卡死。这里把阶段实时写进思考面板，
+                        //   并同步 reasoningShown，保证打字循环不会把它擦掉。
+                        if (thinkPanel) thinkPanel.style.display = '';
+                        if (thinkLabel) thinkLabel.textContent = dscT('🔎 联网搜索');
+                        var spStage = obj.stage || '';
+                        var spType = obj.type || 'web';
+                        var spLine = '';
+                        if (spStage === 'start') {
+                            if (spType === 'image') spLine = dscT('🔍 正在搜索图片…');
+                            else if (spType === 'visual') spLine = dscT('🔍 正在按图搜索…');
+                            else spLine = dscT('🔍 正在搜索「{0}」…', String(obj.query || '').slice(0, 60));
+                        } else if (spStage === 'done') {
+                            spLine = (typeof obj.docs === 'number' && obj.docs > 0)
+                                ? dscT('✅ 已检索 {0} 个网页，正在阅读…', obj.docs)
+                                : dscT('✅ 检索完成，正在整理…');
+                        } else if (spStage === 'error') {
+                            spLine = dscT('⚠️ 搜索失败：{0}', obj.message || '');
+                        }
+                        if (spLine) {
+                            t.reasoningBuf += (t.reasoningBuf ? '\n' : '') + spLine;
+                            t.reasoningShown = t.reasoningBuf;
+                            if (t.thinkBodyEl) t.thinkBodyEl.textContent = t.reasoningShown;
+                        }
 
                     } else if (currentEvent === 'media_progress') {
                         // 豆包大视频通道（Files API）の進捗：2GB のアップロードでも
@@ -4760,6 +4806,15 @@
                         var srcPlugin = String((obj && obj.plugin) || t.srcPlugin || '');
                         if (srcPlugin) t.srcPlugin = srcPlugin;
                         if (srcList.length) {
+                            // 真实结果数一到，就把“正在搜索”升级成“已检索 N 个网页”。
+                            if (!t.searchCountShown) {
+                                t.searchCountShown = true;
+                                var cntLine = dscT('✅ 已检索 {0} 个网页，正在阅读…', srcList.length);
+                                t.reasoningBuf = (t.reasoningBuf ? t.reasoningBuf + '\n' : '') + cntLine;
+                                t.reasoningShown = t.reasoningBuf;
+                                if (thinkPanel) thinkPanel.style.display = '';
+                                if (t.thinkBodyEl) t.thinkBodyEl.textContent = t.reasoningShown;
+                            }
                             if (!t.srcItems) t.srcItems = [];
                             if (!t.srcSeen) t.srcSeen = {};
                             var isPatch = !!(obj && obj.patch);
@@ -4861,11 +4916,15 @@
             thinkBody.removeAttribute('id');
             thinkBody.style.maxHeight = '';
             thinkBody.style.overflowY = '';
-            var finalReasoning = state.typer && state.typer.allowReasoning
+            // ★ 关闭深度思考时也要保留“正在搜索/已检索 N 个网页”的轨迹，
+            //   否则用户只看到答案，完全不知道中间有没有联网。
+            var finalReasoning = (state.typer && state.typer.allowReasoning)
                 ? ((aiMessage.reasoning && aiMessage.reasoning.trim())
                     ? aiMessage.reasoning
                     : (state.typer.reasoningBuf && state.typer.reasoningBuf.trim() ? state.typer.reasoningBuf : ''))
-                : '';
+                : ((state.typer && state.typer.reasoningBuf && state.typer.reasoningBuf.trim())
+                    ? state.typer.reasoningBuf
+                    : '');
             if (finalReasoning) {
                 thinkBody.textContent = finalReasoning;
                 aiMessage.reasoning = finalReasoning;
