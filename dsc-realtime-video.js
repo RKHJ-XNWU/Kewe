@@ -1477,12 +1477,13 @@
                 return;
             }
             // 服务端要先 ensureAdbChannel（最长约 16 秒），再抓第一帧；
-            // 25 秒仍未回应就取消，避免按钮永久卡在“连接中”。
+            // 首次 adb pull 兜底可能再花一轮截图+传输，所以给 55 秒。
+            // 仍然超时才取消，避免按钮永久卡在“连接中”。
             setTimeout(function () {
                 if (settled) return;
                 try { sendWs({ type: 'screen_share.stop' }); } catch (e) {}
                 done(false, tr('shareAdbUnavailable'));
-            }, 25000);
+            }, 55000);
         });
     }
 
