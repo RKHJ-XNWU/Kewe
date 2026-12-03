@@ -556,6 +556,7 @@
     }
 
     function setStatus(text, cls) {
+        if (cls === 'err' && window.dscLocalizeError) text = window.dscLocalizeError(text);
         var n = $('dscAstStatus');
         if (n) {
             n.textContent = text || '';

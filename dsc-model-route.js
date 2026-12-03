@@ -30,7 +30,7 @@
         if (!wrap) { console.log('[MR]', msg); return; }
         var el = document.createElement('div');
         el.className = 'dsc-toast ' + (type || '');
-        el.textContent = msg;
+        el.textContent = (type === 'error' && window.dscLocalizeError) ? window.dscLocalizeError(msg) : msg;
         wrap.appendChild(el);
         setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 3200);
     }
@@ -166,7 +166,7 @@
             }
             toast(mrT('✅ モデルルーティング設定を保存しました'), 'success');
         } catch (e) {
-            if (status) status.textContent = mrT('❌ 保存に失敗：') + e.message;
+            if (status) status.textContent = mrT('❌ 保存に失敗：') + (window.dscLocalizeError ? window.dscLocalizeError(e.message) : e.message);
             toast(mrT('ルーティング設定の保存に失敗：') + e.message, 'error');
         } finally {
             if (btn) btn.disabled = false;

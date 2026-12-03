@@ -85,7 +85,7 @@
     if (!wrap) { console.log('[VOCAB]', msg); return; }
     var el = document.createElement('div');
     el.className = 'dsc-toast ' + (type || '');
-    el.textContent = msg;
+    el.textContent = (type === 'error' && window.dscLocalizeError) ? window.dscLocalizeError(msg) : msg;
     wrap.appendChild(el);
     setTimeout(function () { el.remove(); }, 2600);
   }

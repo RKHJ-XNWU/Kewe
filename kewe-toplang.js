@@ -15,12 +15,12 @@
   };
 
   var TEXT = {
-    ja: { title: '言語を切り替え', hint: '選択後すぐに再読み込みします' },
-    zh: { title: '切换语言', hint: '选择后立即刷新页面' },
-    en: { title: 'Switch language', hint: 'The page reloads immediately' },
-    ko: { title: '언어 변경', hint: '선택하면 즉시 새로고침됩니다' },
-    ru: { title: 'Сменить язык', hint: 'Страница перезагрузится сразу' },
-    fr: { title: 'Changer de langue', hint: 'La page se recharge immédiatement' }
+    ja: { title: '言語を切り替え', hint: '選択後すぐに再読み込みします', count: '6 言語' },
+    zh: { title: '切换语言', hint: '选择后立即刷新页面', count: '6 种语言' },
+    en: { title: 'Switch language', hint: 'The page reloads immediately', count: '6 LANGUAGES' },
+    ko: { title: '언어 변경', hint: '선택하면 즉시 새로고침됩니다', count: '6개 언어' },
+    ru: { title: 'Сменить язык', hint: 'Страница перезагрузится сразу', count: '6 ЯЗЫКОВ' },
+    fr: { title: 'Changer de langue', hint: 'La page se recharge immédiatement', count: '6 LANGUES' }
   };
 
   var state = { lang: 'zh', panel: null, btn: null, wrapper: null };
@@ -67,7 +67,7 @@
     var strong = document.createElement('strong');
     strong.textContent = tx('title');
     var count = document.createElement('span');
-    count.textContent = '6 LANGUAGES';
+    count.textContent = tx('count');
     head.appendChild(strong);
     head.appendChild(count);
     panel.appendChild(head);

@@ -171,7 +171,7 @@
                 '<div class="dsc-cc-aurora" aria-hidden="true"></div>' +
                 '<header class="dsc-cc-head"><div><div class="dsc-cc-eyebrow" data-cc="outputEyebrow"></div>' +
                 '<h2 id="dscOutputTitle" data-cc="outputTitle"></h2><p data-cc="outputSubtitle"></p></div>' +
-                '<button type="button" class="dsc-cc-close" data-close="output" aria-label="Close">×</button></header>' +
+                '<button type="button" class="dsc-cc-close" data-close="output" aria-label="">×</button></header>' +
                 '<div class="dsc-output-core" aria-hidden="true"><span class="dsc-core-orbit orbit-a"></span><span class="dsc-core-orbit orbit-b"></span>' +
                 '<div class="dsc-core-center"><small data-cc="currentChoice"></small><strong id="dscOutputCurrent">384K</strong><span data-cc="maxOutput"></span></div></div>' +
                 '<div class="dsc-output-game-hint" data-cc="gameHint"></div><div id="dscOutputOptions" class="dsc-output-options" role="radiogroup"></div>' +
@@ -188,7 +188,7 @@
                 '<section class="dsc-cc-dialog dsc-context-dialog" role="dialog" aria-modal="true" aria-labelledby="dscContextTitle">' +
                 '<header class="dsc-cc-head"><div><div class="dsc-cc-eyebrow" data-cc="contextEyebrow"></div>' +
                 '<h2 id="dscContextTitle" data-cc="contextTitle"></h2><p data-cc="contextSubtitle"></p></div>' +
-                '<button type="button" class="dsc-cc-close" data-close="context" aria-label="Close">×</button></header>' +
+                '<button type="button" class="dsc-cc-close" data-close="context" aria-label="">×</button></header>' +
                 '<div class="dsc-context-hero"><div class="dsc-context-ring-wrap"><svg class="dsc-context-ring" viewBox="0 0 128 128" aria-hidden="true">' +
                 '<defs><linearGradient id="dscCtxGradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#0ea5e9"/><stop offset="1" stop-color="#14b8a6"/></linearGradient></defs>' +
                 '<circle class="dsc-ring-track" cx="64" cy="64" r="54"/><circle id="dscCtxRingProgress" class="dsc-ring-progress" cx="64" cy="64" r="54"/></svg>' +

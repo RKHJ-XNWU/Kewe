@@ -302,6 +302,7 @@ var EDGE_VOICE_POOL = {
 
     function setStatus(node, msg, kind) {
         if (!node) return;
+        if (kind === 'err' && window.dscLocalizeError) msg = window.dscLocalizeError(msg);
         node.textContent = msg || '';
         node.className = 'dsc-db-status' + (kind ? ' ' + kind : '');
     }
@@ -679,8 +680,8 @@ var EDGE_VOICE_POOL = {
         grid3.appendChild(field('全双工の音色（任意）',
             input('dscDbDuplexVoice', 'text', '空欄なら Vivi 2.0（zh_female_vv_uranus_bigtts）', '')));
         grid3.appendChild(field('全双工の言語（37 言語）',
-            select('dscDbDuplexLang', [{ value: 'auto', label: '自动跟随用户' }].concat(
-                DB_CALL_LANGS.map(function (x) { return { value: x[0], label: x[1] }; })))));
+            select('dscDbDuplexLang', [{ value: 'auto', label: T('自动跟随用户') }].concat(
+                DB_CALL_LANGS.map(function (x) { return { value: x[0], label: dscLangName(x[0]) }; })))));
         card.appendChild(grid3);
         card.appendChild(field('全双工の人設プロンプト（任意）',
             input('dscDbDuplexInstr', 'text', '空欄なら既定の短文プロンプト', '')));
@@ -4321,6 +4322,8 @@ var EDGE_VOICE_POOL = {
         } catch (e) {}
         return code;
     }
+
+    window.dscLangName = dscLangName;
 
     function dscLangOptions() {
         return TRANSLATE_LANGS.map(function (x) {

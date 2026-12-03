@@ -33,10 +33,36 @@ const video = fs.readFileSync(path.join(root, 'dsc-realtime-video.js'), 'utf8');
 assert(video.includes('function orbMark()') && video.includes("I18N.getLang() !== 'zh'"),
     'video call orb must switch to K outside Chinese');
 
+// 2026-12-03：页面标题、登录品牌、语言面板计数、视频通话状态/语言名、
+// 以及错误文案最终兜底都必须跟随六语，避免回归为中文/英文残留。
+const fixes = fs.readFileSync(path.join(root, 'i18n/locales/fixes.js'), 'utf8');
+for (const lang of ['ja', 'zh', 'en', 'ko', 'ru', 'fr']) {
+    assert(fixes.includes("I18N.add('" + lang + "', { '聚维':"), 'title key missing for ' + lang);
+}
+assert(auth.includes("lm('brand')") && (auth.match(/\bbrand: 'KEWE/g) || []).length === 6,
+    'auth brand must be localized for all six languages');
+const toplang = fs.readFileSync(path.join(root, 'kewe-toplang.js'), 'utf8');
+assert((toplang.match(/\bcount: '/g) || []).length === 6, 'language panel count missing a language');
+assert(toplang.includes("count.textContent = tx('count')") && !toplang.includes("count.textContent = '6 LANGUAGES'"),
+    'language panel count must use localized text');
+assert(video.includes('id="dscVcCenterStatus" data-vt="connecting"'), 'video connecting status not localized');
+assert(video.includes("setAttribute('aria-label', tr('callLang'))"), 'video language aria-label not localized');
+assert(video.includes('window.dscLangName') && video.includes('dscLangName(x[0])'), 'video language names not localized');
+const doubao = fs.readFileSync(path.join(root, 'dsc-doubao.js'), 'utf8');
+assert(doubao.includes('window.dscLangName = dscLangName'), 'shared language-name helper missing');
+assert(doubao.includes('label: dscLangName(x[0])'), 'duplex language options not localized');
+const chat = fs.readFileSync(path.join(root, 'deepseek-chat.js'), 'utf8');
+assert(chat.includes('function dscLocalizeError') && chat.includes("type === 'error' ? dscLocalizeError(msg)"),
+    'error toast localization guard missing');
+
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-assert(html.includes('kewe-auth.js?v=20261203-i18n3'), 'auth cache version not bumped');
+assert(html.includes('kewe-auth.js?v=20261203-i18nfull3'), 'auth cache version not bumped');
 assert(html.includes('i18n/locales/en.js?v=20261203-i18n3'), 'locale cache version not bumped');
-assert(html.includes('i18n/locales/fixes.js?v=20261203-astfix10'), 'fixes cache version not bumped');
-assert(html.includes('dsc-model-route.js?v=20261203-i18n1'), 'model route cache version not bumped');
+assert(html.includes('i18n/locales/fixes.js?v=20261203-i18nfull3'), 'fixes cache version not bumped');
+assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');
+assert(html.includes('dsc-realtime-video.js?v=20261203-i18nfull3'), 'video cache version not bumped');
+assert(html.includes('dsc-doubao.js?v=20261203-i18nfull3'), 'doubao cache version not bumped');
+assert(html.includes('deepseek-chat.js?v=20261203-i18nfull3'), 'chat cache version not bumped');
+assert(html.includes('dsc-control-center.js?v=20261203-i18nfull3'), 'control center cache version not bumped');
 
 console.log('I18N_UI_REGRESSION_PASS=1');

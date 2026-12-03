@@ -774,7 +774,11 @@
                 while ((n = w.nextNode())) {
                     var v = (n.__i18nSrc !== undefined) ? n.nodeValue : n.nodeValue;
                     if (!v) continue;
-                    if (!/[\u3040-\u309f\u30a0-\u30ff]/.test(v)) continue;
+                    // 日本語以外の界面：假名一定异常；英语/韩语/俄语/法语界面
+                    // 还要拦汉字残留（中文界面只拦假名）。
+                    var hasKana = /[\u3040-\u309f\u30a0-\u30ff]/.test(v);
+                    var hasHan = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(v);
+                    if (code === 'zh' ? !hasKana : !(hasKana || hasHan)) continue;
                     if (inSkipped(n.parentNode)) continue;
                     var s2 = String(v).trim();
                     if (s2 && !seenEl[s2]) { seenEl[s2] = 1; out.push(s2); }

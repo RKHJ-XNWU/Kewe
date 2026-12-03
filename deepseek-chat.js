@@ -1078,7 +1078,7 @@
         if (!wrap) { console.log('[DSC]', msg); return; }
         var el = document.createElement('div');
         el.className = 'dsc-toast ' + (type || '');
-        el.textContent = dscT(msg);
+        el.textContent = type === 'error' ? dscLocalizeError(msg) : dscT(msg);
         wrap.appendChild(el);
         setTimeout(function () { el.remove(); }, 2600);
     }
@@ -1110,7 +1110,7 @@
             'text-align:center;white-space:nowrap;max-width:86vw;';
 
         var body = document.createElement('div');
-        body.textContent = (msg == null ? '' : String(msg));
+        body.textContent = dscLocalizeError(msg);
         body.style.cssText = 'white-space:pre-wrap;word-break:break-word;text-align:left;';
         el.appendChild(body);
 
@@ -1362,6 +1362,32 @@
         var glue = /[\s:：、,，。]$/.test(h) ? '' : ' ';
         return h + glue + detail;
     }
+
+    // エラー本文の最終防波堤：辞書に無い日本語/中国語が UI に漏れても、
+    // 非日本語・非中国語界面では漢字・仮名ブロックを除去し、汎用エラーへ落とす。
+    function dscLocalizeError(raw) {
+        var lang = 'zh';
+        try { lang = (window.I18N && window.I18N.getLang && window.I18N.getLang()) || 'zh'; } catch (e0) {}
+        var src = raw == null ? '' : String(raw).trim();
+        var translated = dscT(src);
+        // 简繁/日文汉字共用，不能只按「有汉字」判断。这里只拦简体专用字，
+        // 避免日语界面把中文后端错误原样展示。
+        var simpOnly = /[这请说门关时间开验语译设删确认选择复图视频录网页务员户据账码错误备份恢论坛词维转站启对谈简头迹联网实键标题为问]/;
+        if (lang === 'ja') {
+            return simpOnly.test(translated) ? dscT('⚠️ エラーが発生しました') : translated;
+        }
+        if (lang === 'zh') {
+            return /[\u3040-\u309f\u30a0-\u30ff]/.test(translated) ? dscT('⚠️ エラーが発生しました') : translated;
+        }
+        var clean = dscStripKana(translated);
+        clean = dscStripHan(clean);
+        clean = clean.replace(/\s{2,}/g, ' ').replace(/^[\s:：、,，。|]+|[\s:：、,，。|]+$/g, '').trim();
+        if (!clean || /[：:]\s*$/.test(clean) || /\b(to|failed)\s*$/i.test(clean)) {
+            return dscT('⚠️ エラーが発生しました');
+        }
+        return clean;
+    }
+    window.dscLocalizeError = dscLocalizeError;
 
     function fmtTokNum(n) {
         n = Number(n) || 0;
@@ -9958,7 +9984,7 @@ function highlightInElement(root, keyword) {
             cosplayApplyState(data.state);
         } catch (e) {
             if (st) {
-                st.textContent = dscT('⚠️ キャラクターの読み込みに失敗：') + e.message;
+                st.textContent = dscT('⚠️ キャラクターの読み込みに失敗：') + dscLocalizeError(e.message);
                 st.className = 'dsc-cosplay-status err';
             }
             toast(dscErrText('キャラクターの読み込みに失敗：', e.message), 'error');

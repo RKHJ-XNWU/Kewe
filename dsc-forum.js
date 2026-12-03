@@ -55,7 +55,7 @@
     if (!wrap) { console.log('[FORUM]', msg); return; }
     var el = document.createElement('div');
     el.className = 'dsc-toast ' + (type || '');
-    el.textContent = msg;
+    el.textContent = (type === 'error' && window.dscLocalizeError) ? window.dscLocalizeError(msg) : msg;
     wrap.appendChild(el);
     setTimeout(function () { el.remove(); }, 2600);
   }
@@ -354,7 +354,11 @@
       if (offset === 0) {
         if (sub) sub.textContent = T('読み込みに失敗');
         var listEl = $('dscForumList');
-        if (listEl) listEl.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(T(e.message || '読み込みに失敗')) + '</div>';
+        if (listEl) {
+          var emsg = window.dscLocalizeError ? window.dscLocalizeError(e.message || '読み込みに失敗') : T(e.message || '読み込みに失敗');
+          emsg = String(emsg || '').replace(/^⚠️\s*/, '');
+          listEl.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(emsg) + '</div>';
+        }
       } else {
         showToast('追加読み込みに失敗', 'error');
       }
@@ -405,7 +409,11 @@
       state.detailPost = data.post;
       renderDetail(data.post);
     } catch (e) {
-      if (body) body.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(T(e.message || '読み込みに失敗')) + '</div>';
+      if (body) {
+        var emsg = window.dscLocalizeError ? window.dscLocalizeError(e.message || '読み込みに失敗') : T(e.message || '読み込みに失敗');
+        emsg = String(emsg || '').replace(/^⚠️\s*/, '');
+        body.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(emsg) + '</div>';
+      }
     }
   }
 

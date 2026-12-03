@@ -79,6 +79,7 @@
       hide: 'パスワードを隠す',
       language: '言語',
       brandSub: 'プライベートワークスペース',
+      brand: 'KEWE',
     },
     zh: {
       page404: '404 · 页面不存在',
@@ -137,6 +138,7 @@
       hide: '隐藏密码',
       language: '语言',
       brandSub: '私人工作空间',
+      brand: 'KEWE / 聚维',
     },
     en: {
       page404: '404 · Page Not Found',
@@ -195,6 +197,7 @@
       hide: 'Hide password',
       language: 'Language',
       brandSub: 'private workspace',
+      brand: 'KEWE',
     },
     ko: {
       page404: '404 · 페이지를 찾을 수 없음',
@@ -253,6 +256,7 @@
       hide: '비밀번호 숨기기',
       language: '언어',
       brandSub: '프라이빗 워크스페이스',
+      brand: 'KEWE',
     },
     ru: {
       page404: '404 · Страница не найдена',
@@ -311,6 +315,7 @@
       hide: 'Скрыть пароль',
       language: 'Язык',
       brandSub: 'приватное пространство',
+      brand: 'KEWE',
     },
     fr: {
       page404: '404 · Page introuvable',
@@ -369,6 +374,7 @@
       hide: 'Masquer le mot de passe',
       language: 'Langue',
       brandSub: 'espace privé',
+      brand: 'KEWE',
     }
   };
 
@@ -762,7 +768,7 @@
     mark.innerHTML = SVG.mark;
     brand.appendChild(mark);
     var copy = el('div', 'kewe-auth-brand-copy');
-    copy.innerHTML = '<strong>KEWE / 聚维</strong><small>' + lm('brandSub') + '</small>';
+    copy.innerHTML = '<strong>' + lm('brand') + '</strong><small>' + lm('brandSub') + '</small>';
     brand.appendChild(copy);
     brand.appendChild(languageMenu());
     card.appendChild(brand);
@@ -1036,6 +1042,16 @@
     });
   }
 
+  // 后端错误可能是旧的中文/日文字符串；非中文界面若未命中本地化，
+  // 用网络错误兜底，避免登录页残留另一种语言。
+  function safeBackendError(raw, fallback) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (!s) return fallback;
+    var lang = state.lang || 'zh';
+    if (lang !== 'zh' && /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(s)) return fallback;
+    return s;
+  }
+
   function submitForm() {
     if (!state.inputs) return;
     hideError();
@@ -1070,7 +1086,7 @@
           var code = r.data && r.data.code;
           if (code === 'username_taken') showError(lm('errTaken'));
           else if (code === 'bad_credentials') showError(lm('errBad'));
-          else showError((r.data && r.data.error) || lm('errNet'));
+          else showError(safeBackendError(r.data && r.data.error, lm('errNet')));
         }).catch(function () {
           setBusy(false);
           showError(lm('errNet'));
@@ -1187,7 +1203,7 @@
         return;
       }
       btn.disabled = false;
-      setRestoreStatus(lrc('failed', data.error || ('HTTP ' + xhr.status)), 'error');
+      setRestoreStatus(lrc('failed', safeBackendError(data.error, 'HTTP ' + xhr.status)), 'error');
     };
     xhr.onerror = function () {
       btn.disabled = false;

@@ -481,7 +481,7 @@
             '      <button class="dsc-vc-round" id="dscVcSwitchTop" type="button" title="切换摄像头">🔄</button>',
             '    </div>',
             '  </header>',
-            '  <div class="dsc-vc-centerstatus" id="dscVcCenterStatus">正在连接…</div>',
+            '  <div class="dsc-vc-centerstatus" id="dscVcCenterStatus" data-vt="connecting">正在连接…</div>',
             '  <div class="dsc-vc-sharebar" id="dscVcShareBar"><span class="dot"></span><span id="dscVcShareText"></span></div>',
             '  <div class="dsc-vc-subs" id="dscVcSubs"></div>',
             '  <div class="dsc-vc-controls" id="dscVcControls">',
@@ -502,7 +502,7 @@
             '    <div class="dsc-vc-vlabel" data-vt="voiceTitle">选择音色</div>',
             '    <div class="dsc-vc-voices" id="dscVcVoices"></div>',
             '    <div class="dsc-vc-vlabel" data-vt="callLang">通话语言（37 种）</div>',
-            '    <select class="dsc-vc-lang" id="dscVcLang" aria-label="call language"></select>',
+            '    <select class="dsc-vc-lang" id="dscVcLang" aria-label=""></select>',
             '    <div class="dsc-vc-rate" id="dscVcRate"></div>',
             '    <div class="dsc-vc-startbtns">',
             '      <button class="dsc-vc-startbtn" id="dscVcStartBtn" type="button" data-vt="start">开始视频通话</button>',
@@ -560,6 +560,8 @@
         if (ca) ca.textContent = tr('clearAll');
         var hb = $('dscVcHistIcon');
         if (hb) hb.title = tr('history');
+        var lg = $('dscVcLang');
+        if (lg) lg.setAttribute('aria-label', tr('callLang'));
         var st = $('dscVcStartBtn');
         if (st && V.connecting) st.textContent = tr('connecting');
         var bt = $('dscVcBack');
@@ -590,7 +592,8 @@
         langs.forEach(function (x) {
             var o = document.createElement('option');
             o.value = x[0];
-            o.textContent = x[1] + ' (' + x[0] + ')';
+            var nm = window.dscLangName ? window.dscLangName(x[0]) : x[1];
+            o.textContent = nm + ' (' + x[0] + ')';
             sel.appendChild(o);
         });
         var saved = '';
@@ -2753,6 +2756,7 @@
             document.body.appendChild(el);
         }
         var full = String(msg == null ? '' : msg).replace(/\s+/g, ' ').trim();
+        if (type === 'error' && window.dscLocalizeError) full = window.dscLocalizeError(full);
         // Toast 只展示一行化解法：超长 ffmpeg stderr 不能铺满整屏。
         el.textContent = full.length > 360 ? full.slice(0, 360) + '…' : full;
         el.title = full;
