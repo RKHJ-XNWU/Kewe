@@ -55,14 +55,14 @@
     // カード内のテキスト入力欄
     function makeField(id, label, value, placeholder) {
         var f = el('div', 'dsc-mr-field');
-        var lb = el('label', 'dsc-mr-field-label', label);
+        var lb = el('label', 'dsc-mr-field-label', mrT(label));
         lb.htmlFor = id;
         f.appendChild(lb);
         var inp = document.createElement('input');
         inp.type = 'text';
         inp.id = id;
         inp.value = value || '';
-        inp.placeholder = placeholder || '';
+        inp.placeholder = mrT(placeholder || '');
         inp.autocomplete = 'off';
         f.appendChild(inp);
         return f;
@@ -72,8 +72,8 @@
     function makeToggle(id, title, desc, checked) {
         var row = el('label', 'dsc-toggle-row');
         var tx = el('div', 'dsc-toggle-tx');
-        tx.appendChild(el('div', 'dsc-toggle-title', title));
-        if (desc) tx.appendChild(el('div', 'dsc-toggle-desc', desc));
+        tx.appendChild(el('div', 'dsc-toggle-title', mrT(title)));
+        if (desc) tx.appendChild(el('div', 'dsc-toggle-desc', mrT(desc)));
         row.appendChild(tx);
 
         var sw = el('span', 'dsc-switch');
@@ -92,9 +92,9 @@
         var card = el('div', 'dsc-mr-card');
         card.id = 'dscMrCard';
 
-        card.appendChild(el('div', 'dsc-settings-sec-title', 'モデル自動ルーティング'));
+        card.appendChild(el('div', 'dsc-settings-sec-title', mrT('モデル自動ルーティング')));
         card.appendChild(el('div', 'dsc-mr-sub',
-            '画像を含むときは画像認識対応のビジョンモデルへ自動切替し、Pro などのテキスト専用モデルでの画像読み取り失敗を防ぎます。'));
+            mrT('画像を含むときは画像認識対応のビジョンモデルへ自動切替し、Pro などのテキスト専用モデルでの画像読み取り失敗を防ぎます。')));
 
         card.appendChild(makeToggle('dscMrEnabled', '自動ルーティングを有効化',
             '画像を含み、かつ現在のモデルが画像認識非対応のときに自動切替', cfg ? cfg.enabled : true));
@@ -109,7 +109,7 @@
             cfg && cfg.extraText ? cfg.extraText.join(',') : '', 'deepseek-v4-pro（カンマ区切り、空欄可）'));
 
         var saveRow = el('div', 'dsc-mr-save-row');
-        var btn = el('button', 'dsc-btn primary', 'ルーティング設定を保存');
+        var btn = el('button', 'dsc-btn primary', mrT('ルーティング設定を保存'));
         btn.type = 'button';
         btn.id = 'dscMrSave';
         saveRow.appendChild(btn);
@@ -118,7 +118,7 @@
         var status = el('div', 'dsc-mr-status');
         status.id = 'dscMrStatus';
         status.textContent = caps && caps.visionModels
-            ? '内蔵ビジョンモデル：' + caps.visionModels.slice(0, 6).join('、') + ' …'
+            ? mrT('内蔵ビジョンモデル：') + caps.visionModels.slice(0, 6).join(', ') + ' …'
             : '';
         card.appendChild(status);
 
@@ -160,14 +160,14 @@
             if (!res.ok || !data.success) throw new Error(data.error || ('HTTP ' + res.status));
             cfg = data.config || body;
             if (status) {
-                status.textContent = '✅ 保存しました · ビジョンモデル=' + cfg.visionModel +
-                    (cfg.enabled ? ' · ルーティング有効' : ' · ルーティング無効') +
-                    (cfg.routeMain ? ' · メインリクエスト追従' : ' · メインリクエスト非追従');
+                status.textContent = mrT('✅ 保存しました · ビジョンモデル=') + cfg.visionModel +
+                    (cfg.enabled ? mrT(' · ルーティング有効') : mrT(' · ルーティング無効')) +
+                    (cfg.routeMain ? mrT(' · メインリクエスト追従') : mrT(' · メインリクエスト非追従'));
             }
-            toast('✅ モデルルーティング設定を保存しました', 'success');
+            toast(mrT('✅ モデルルーティング設定を保存しました'), 'success');
         } catch (e) {
-            if (status) status.textContent = '❌ 保存に失敗：' + e.message;
-            toast('ルーティング設定の保存に失敗：' + e.message, 'error');
+            if (status) status.textContent = mrT('❌ 保存に失敗：') + e.message;
+            toast(mrT('ルーティング設定の保存に失敗：') + e.message, 'error');
         } finally {
             if (btn) btn.disabled = false;
         }

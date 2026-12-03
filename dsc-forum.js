@@ -352,9 +352,9 @@
       renderList();
     } catch (e) {
       if (offset === 0) {
-        if (sub) sub.textContent = '読み込みに失敗';
+        if (sub) sub.textContent = T('読み込みに失敗');
         var listEl = $('dscForumList');
-        if (listEl) listEl.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(e.message || '読み込みに失敗') + '</div>';
+        if (listEl) listEl.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(T(e.message || '読み込みに失敗')) + '</div>';
       } else {
         showToast('追加読み込みに失敗', 'error');
       }
@@ -405,7 +405,7 @@
       state.detailPost = data.post;
       renderDetail(data.post);
     } catch (e) {
-      if (body) body.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(e.message || '読み込みに失敗') + '</div>';
+      if (body) body.innerHTML = '<div class="dsc-forum-empty"><span class="emoji">⚠️</span>' + escHtml(T(e.message || '読み込みに失敗')) + '</div>';
     }
   }
 
@@ -695,7 +695,7 @@
   function updateBatchUI() {
     var sel = Object.keys(state.selected);
     var count = $('dscForumBatchCount');
-    if (count) count.textContent = '選択 ' + sel.length;
+    if (count) count.textContent = T('選択 {0} 件', sel.length);
     var delBtn = $('dscForumBatchDelBtn');
     if (delBtn) delBtn.disabled = sel.length === 0;
     var all = $('dscForumSelectAll');
@@ -722,7 +722,7 @@
     return [
       { icon: '✍️', label: '投稿する', action: openCompose },
       { icon: '☑️', label: state.batchMode ? '一括選択を終了' : '一括選択', action: function () { setBatchMode(!state.batchMode); } },
-      { icon: '🗑️', label: '一括削除（選択 ' + selCount + '）', danger: true, action: batchDelete },
+      { icon: '🗑️', label: T('一括削除（選択 {0}）', selCount), danger: true, action: batchDelete },
       { icon: '💣', label: 'すべて削除', danger: true, action: clearAllPosts }
     ];
   }

@@ -1469,3 +1469,63 @@ I18N.add('fr', {
     "同传已自动恢复 · {0} → {1}": "Interprétation reprise · {0} → {1}",
     "同传链路自动恢复中…": "Récupération automatique du lien d’interprétation…"
 });
+I18N.add('zh', {
+    "Vivi（女声）": "Vivi（女声）",
+    "京腔侃爷（男声）": "京腔侃爷（男声）"
+});
+I18N.add('ja', {
+    "Vivi（女声）": "Vivi（女声）",
+    "京腔侃爷（男声）": "京腔侃爷（男声）"
+});
+I18N.add('en', {
+    "Vivi（女声）": "Vivi (female voice)",
+    "京腔侃爷（男声）": "Jingqiang Kanye (male voice)"
+});
+I18N.add('ko', {
+    "Vivi（女声）": "Vivi(여성 음성)",
+    "京腔侃爷（男声）": "징창 칸예(남성 음성)"
+});
+I18N.add('ru', {
+    "Vivi（女声）": "Vivi (женский голос)",
+    "京腔侃爷（男声）": "Цзинцян Канье (мужской голос)"
+});
+I18N.add('fr', {
+    "Vivi（女声）": "Vivi (voix féminine)",
+    "京腔侃爷（男声）": "Jingqiang Kanye (voix masculine)"
+});
+I18N.add('zh', {
+    "選択 {0} 件": "已选择 {0} 项"
+});
+I18N.add('ja', {
+    "選択 {0} 件": "選択 {0} 件"
+});
+I18N.add('en', {
+    "選択 {0} 件": "{0} selected"
+});
+I18N.add('ko', {
+    "選択 {0} 件": "{0}개 선택됨"
+});
+I18N.add('ru', {
+    "選択 {0} 件": "Выбрано: {0}"
+});
+I18N.add('fr', {
+    "選択 {0} 件": "{0} sélectionné(s)"
+});
+I18N.add('zh', {
+    "一括削除（選択 {0}）": "批量删除（已选 {0}）"
+});
+I18N.add('ja', {
+    "一括削除（選択 {0}）": "一括削除（選択 {0}）"
+});
+I18N.add('en', {
+    "一括削除（選択 {0}）": "Bulk delete ({0} selected)"
+});
+I18N.add('ko', {
+    "一括削除（選択 {0}）": "일괄 삭제({0}개 선택)"
+});
+I18N.add('ru', {
+    "一括削除（選択 {0}）": "Массовое удаление (выбрано {0})"
+});
+I18N.add('fr', {
+    "一括削除（選択 {0}）": "Suppression groupée ({0} sélectionné(s))"
+});

@@ -487,10 +487,18 @@
   }
 
   function readLang() {
+    // ?lang= 优先：未登录时 i18n.js 还没初始化，登录页必须自己识别 URL，
+    // 否则从 ?lang=en/ko/ru/fr/ja 进入时首屏会错误回落到中文。
+    try {
+      var q = new URLSearchParams(global.location.search).get('lang');
+      if (q && SUPPORTED.indexOf(q) >= 0) return q;
+    } catch (e) {}
     try {
       var saved = localStorage.getItem(LANG_KEY);
       if (saved && SUPPORTED.indexOf(saved) >= 0) return saved;
     } catch (e) {}
+    var htmlLang = (document.documentElement && document.documentElement.getAttribute('lang')) || '';
+    if (htmlLang && SUPPORTED.indexOf(htmlLang) >= 0) return htmlLang;
     return 'zh';
   }
 

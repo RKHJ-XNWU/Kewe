@@ -3034,7 +3034,7 @@
         if (batchBar) batchBar.classList.toggle('show', state.selectMode);
         if (selBtn) selBtn.textContent = dscT(state.selectMode ? '✕ 複数選択を終了' : '☑️ 複数選択');
         var count = Object.keys(state.checkedIds).length;
-        if (countEl) countEl.textContent = '選択 ' + count;
+        if (countEl) countEl.textContent = dscT('選択 {0} 件', count);
         var filtered = getFilteredSessions();
         if (selectAll) {
             selectAll.checked = filtered.length > 0 && filtered.every(function (s) { return state.checkedIds[s.id]; });

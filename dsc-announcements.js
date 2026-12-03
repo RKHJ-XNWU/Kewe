@@ -112,11 +112,11 @@
       var data = await res.json();
       list = data.announcements || [];
     } catch (e) {
-      listEl.innerHTML = '<div class="dsc-ann-empty">読み込みに失敗</div>';
+      listEl.innerHTML = '<div class="dsc-ann-empty">' + T('読み込みに失敗') + '</div>';
       return;
     }
     if (!list.length) {
-      listEl.innerHTML = '<div class="dsc-ann-empty">お知らせはありません</div>';
+      listEl.innerHTML = '<div class="dsc-ann-empty">' + T('お知らせはありません') + '</div>';
       return;
     }
     var now = new Date();

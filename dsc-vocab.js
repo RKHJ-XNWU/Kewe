@@ -469,7 +469,7 @@ async function loadList(reset) {
   function updateBatchUI() {
     var sel = Object.keys(state.selected);
     var cnt = $('dscVocabBatchCount');
-    if (cnt) cnt.textContent = '選択 ' + sel.length;
+    if (cnt) cnt.textContent = T('選択 {0} 件', sel.length);
     var del = $('dscVocabBatchDelBtn');
     if (del) del.disabled = sel.length === 0;
     var all = $('dscVocabSelectAll');

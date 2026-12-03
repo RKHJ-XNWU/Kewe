@@ -11,6 +11,12 @@
 (function () {
     'use strict';
 
+    // 非中文界面使用 K 品牌字标，避免视频通话头像残留汉字；中文界面保留「豆」。
+    function orbMark() {
+        try { if (window.I18N && I18N.getLang && I18N.getLang() !== 'zh') return 'K'; } catch (e) {}
+        return '豆';
+    }
+
     var IN_RATE = 16000;
     var OUT_RATE = 24000;
     var FRAME = 320;                 // 20ms @ 16k
@@ -460,7 +466,7 @@
             '<canvas id="dscVcShareCanvas" class="dsc-vc-sharecanvas" width="1280" height="720"></canvas>',
             '<div class="dsc-vc-scrim"></div>',
             '<div class="dsc-vc-camoff" id="dscVcCamOff">',
-            '  <div class="dsc-vc-orb">豆</div>',
+            '  <div class="dsc-vc-orb">' + orbMark() + '</div>',
             '  <div class="dsc-vc-camoff-text" data-vt="cameraOff">摄像头已关闭</div>',
             '</div>',
             '<div class="dsc-vc-call" id="dscVcCall">',
@@ -490,7 +496,7 @@
             '</div>',
             '<div class="dsc-vc-start" id="dscVcStart">',
             '  <div class="dsc-vc-startcard">',
-            '    <div class="dsc-vc-startorb">豆</div>',
+            '    <div class="dsc-vc-startorb">' + orbMark() + '</div>',
             '    <h1 class="dsc-vc-h1" data-vt="title">豆包实时视频通话</h1>',
             '    <p class="dsc-vc-intro" data-vt="subtitle"></p>',
             '    <div class="dsc-vc-vlabel" data-vt="voiceTitle">选择音色</div>',
