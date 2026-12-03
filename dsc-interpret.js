@@ -1656,6 +1656,14 @@
         V.reconnectAttempts = 0;
         V.pendingChunks = [];
         V.pend = [];
+        // 上一次异常结束后可能残留门控/抢话状态，新会话必须从干净状态开始。
+        V.echoGateActive = false;
+        V.bargeMs = 0;
+        V.bargeMuteUntil = 0;
+        V.bargeBuf = [];
+        V.bargeBufSamples = 0;
+        V.ttsOn = false;
+        V.playUntilWall = 0;
         if (V.stopTimer) { clearTimeout(V.stopTimer); V.stopTimer = null; }
         if (V.reconnectTimer) { clearTimeout(V.reconnectTimer); V.reconnectTimer = null; }
         V.runMode = mode;
