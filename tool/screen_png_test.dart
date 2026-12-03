@@ -14,6 +14,13 @@ Future<void> main() async {
     stderr.writeln('encode failed: ${screenEncodeError()}');
     exit(1);
   }
+  // adb/shell 可能在 PNG 末尾补一个换行；应被当作完整 PNG 接受。
+  final padded = Uint8List.fromList([...png, 0x0A]);
+  final paddedJpg = await pngToJpeg720(padded);
+  if (paddedJpg == null || paddedJpg.length < 4) {
+    stderr.writeln('trailing newline PNG was rejected: ${screenEncodeError()}');
+    exit(1);
+  }
   final cut = Uint8List.fromList(png.sublist(0, png.length - 12));
   final bad = await pngToJpeg720(cut);
   if (bad != null) {

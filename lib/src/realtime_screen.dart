@@ -138,7 +138,11 @@ String _shortErr(String s, [int max = 280]) {
 /// PNG 必须完整到 IEND；缺尾的截图 ffmpeg 会报 0 bytes left。
 bool _completePng(Uint8List b) {
   if (b.length < 20) return false;
-  final n = b.length;
+  var n = b.length;
+  while (n > 0 && (b[n - 1] == 0x0A || b[n - 1] == 0x0D || b[n - 1] == 0x20)) {
+    n--;
+  }
+  if (n < 12) return false;
   return b[n - 12] == 0 &&
       b[n - 11] == 0 &&
       b[n - 10] == 0 &&

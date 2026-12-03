@@ -194,7 +194,13 @@ Future<ProcResult> runViaAdb(String cmdStr, {Duration? timeout}) async {
 /// 但 ffmpeg 会在解码尾部报 `0 bytes left / Invalid data`。
 bool _pngHasIend(Uint8List b) {
   if (b.length < 20) return false;
-  final n = b.length;
+  // adb / shell 管道偶尔会在二进制末尾补一个换行；只修剪尾部空白，
+  // 中间的 CRC 仍然必须完整，不能放过真正的半截 PNG。
+  var n = b.length;
+  while (n > 0 && (b[n - 1] == 0x0A || b[n - 1] == 0x0D || b[n - 1] == 0x20)) {
+    n--;
+  }
+  if (n < 12) return false;
   return b[n - 12] == 0 &&
       b[n - 11] == 0 &&
       b[n - 10] == 0 &&
