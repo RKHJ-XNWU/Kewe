@@ -235,8 +235,9 @@ test('no local energy path claims the user is speaking', () => {
 
 test('large playback backlog never cancels queued audio', () => {
     assert.strictEqual(T.playbackRateFor(0.2), 1);
-    assert.strictEqual(T.playbackRateFor(0.5), 1.08);
-    assert.strictEqual(T.playbackRateFor(5), 1.35);
+    assert.strictEqual(T.playbackRateFor(0.5), 1.05);
+    // ★ 2026-12-03：上限从 1.35 降到 1.14，避免音调抬高与接缝相位跳变
+    assert.strictEqual(T.playbackRateFor(5), 1.14);
     let oldStopped = false;
     const oldSource = { stop() { oldStopped = true; } };
     let newSource;
@@ -256,9 +257,42 @@ test('large playback backlog never cancels queued audio', () => {
     T.playPcm(pcm.toString('base64'), 24000, 32);
     assert.strictEqual(oldStopped, false);
     assert.strictEqual(V.sources[0], oldSource);
-    assert.strictEqual(newSource.playbackRate.value, 1.35);
+    assert.strictEqual(newSource.playbackRate.value, 1.14);
     V.sources = [];
     V.playCtx = null;
+});
+
+test('barge-in window queues translated audio instead of dropping it', () => {
+    // 漏译根因回归：旧实现在 bargeMuteUntil 内直接 return，译文帧永久丢失。
+    const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
+    assert(!/if \(Date\.now\(\) < \(V\.bargeMuteUntil \|\| 0\)\) return;/.test(src),
+        'translated frames must never be silently discarded');
+    assert(/deferAudio\(b64, rate, bits\)/.test(src), 'barge window must defer audio');
+    assert(/function flushDeferred/.test(src), 'deferred audio must be replayed later');
+    V.deferred = [];
+    V.deferredMs = 0;
+    V.playCtx = { currentTime: 0, destination: {} };
+    V.bargeMuteUntil = Date.now() + 500;
+    const pcm = Buffer.alloc(4); pcm.writeFloatLE(0.2, 0);
+    T.playPcm(pcm.toString('base64'), 24000, 32);
+    assert.strictEqual(V.deferred.length, 1, 'frame must be queued, not dropped');
+    if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
+    V.deferred = [];
+    V.deferredMs = 0;
+    V.bargeMuteUntil = 0;
+    V.playCtx = null;
+});
+
+test('loudness is locked per sentence and silence is never boosted', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
+    // 逐块跟随峰值会把句中气声/底噪放大 → 持续滋滋声；必须句级冻结 + 噪声门。
+    assert(/sentActive/.test(src), 'loudness must be locked per sentence');
+    assert(/rms >= 0\.0035 && pk >= 0\.01/.test(src), 'silence must not enter the loudness path');
+    assert(/if \(voiced && !V\.sentActive/.test(src), 'gain may only be set at sentence start');
+    assert(/V\.sources\.shift\(\);/.test(src), 'overflow must drop references only');
+    assert(/event === 350[\s\S]{0,320}V\.sentActive = false/.test(src),
+        'each TTS sentence must re-arm the loudness decision');
+    assert(!/V\.sources\.shift\(\)\.stop\(\)/.test(src), 'overflow must never stop queued audio');
 });
 
 test('quiet speech is boosted without changing its duration or clipping', () => {

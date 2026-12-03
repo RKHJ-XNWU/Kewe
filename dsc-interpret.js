@@ -79,6 +79,18 @@
         normGain: null,
         peakEnv: 0,
         normCur: 1,
+        // 句级响度：一句之内增益冻结。逐块跟着峰值跑会把气声、静音间隙
+        // 当成“太轻”而放大，听感就是持续的滋滋底噪与呼吸感。
+        sentPeak: 0,
+        sentActive: false,
+        // 抢话窗口内到达的译文：不再丢弃，排队等窗口结束补播（漏译根因）。
+        deferred: [],
+        deferredMs: 0,
+        deferTimer: null,
+        // 播放接缝与停止的防爆音状态
+        stopToken: 0,
+        lastTail: null,
+        prevEnd: 0,
         playComp: null,
         playDest: null,
         playEl: null,
@@ -494,7 +506,8 @@
             V.bargeBufSamples = 0;
             return frame;
         }
-        // 抢话确认后的 800ms 内，在途 TTS 包直接丢弃，避免刚停又接上。
+        // 抢话确认后的 800ms 内，在途 TTS 包进入 deferred 队列延时补播，
+        // 不再直接丢弃（旧行为会把那半句译文永久丢掉，表现为漏译）。
         var muteTts = now < (V.bargeMuteUntil || 0);
         // 200ms 尾音覆盖最后一包的房间混响；不用 ttsOn 的 UI 尾灯做门控。
         var playing = !muteTts && (Number(V.playUntilWall) || 0) + 200 > now;
@@ -548,7 +561,7 @@
                 V.echoFloor * 0.96 + Math.min(rms, 0.05) * 0.04);
         }
         if (V.bargeMs >= 240 && now >= V.duckCooldown) {
-            // 真打断：停播 + 丢弃在途 TTS，并补发打断前 0.5 秒缓冲，
+            // 真打断：停播 + 在途 TTS 转入 deferred 延时补播，并补发打断前 0.5 秒缓冲，
             // 保证从第一个字开始，而不是从确认抢话那一刻才开始。
             V.bargeMuteUntil = now + 800;
             stopAudio();
@@ -600,6 +613,10 @@
             // 350 = 本句 TTS 开始；连续说话时会紧接着来下一句，先点亮。
             if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
             V.ttsOn = true;
+            // ★ 句边界：响度按句重定。连续播报时音频块首尾相接、播放永不空闲，
+            //   只靠 idle 判定会让整场合一直沿用第一句的增益。
+            V.sentActive = false;
+            V.sentPeak = 0;
         } else if (event === 351) {
             // 351 = 本句合成结束，但播放还有尾音：留 1.2s 再灭，避免句间闪烁。
             if (V.ttsTimer) clearTimeout(V.ttsTimer);
@@ -957,16 +974,49 @@
 
     function playbackRateFor(backlog) {
         // 只调速、不删音频：积压越大越不能靠清空队列“解决”，否则整句不读。
-        // 积压超过 2 秒时提高追赶上限，减少“越说越落后”的延迟感。
-        if (backlog > 2.0) return 1.35;
-        if (backlog > 1.0) return 1.16;
-        if (backlog > 0.45) return 1.08;
+        // ★ 上限从 1.35 降到 1.14：1.35 会把译文音调明显抬高（电音感、
+        //   机械感），且相邻块速率不同会在接缝处产生相位跳变（滋滋声）。
+        //   宁可让延迟缓慢消化，也不牺牲音色与语速稳定。
+        if (backlog > 2.0) return 1.14;
+        if (backlog > 1.0) return 1.10;
+        if (backlog > 0.45) return 1.05;
         return 1;
+    }
+
+    // 抢话窗口内不丢译文：排队，窗口结束后按原顺序补播。
+    // 旧实现 `if (now < bargeMuteUntil) return;` 直接把在途 TTS 帧扔掉，
+    // 那半句译文永远不会再出声 —— 这就是“偶尔漏译、短句丢失”的根因。
+    function deferAudio(b64, rate, bits) {
+        V.deferred.push({ b64: b64, rate: rate, bits: bits });
+        V.deferredMs += 120;
+        // 上限 8 秒：超出时丢最旧的一帧并记日志，字幕仍然完整保留。
+        while (V.deferredMs > 8000 && V.deferred.length) {
+            V.deferred.shift();
+            V.deferredMs -= 120;
+        }
+        if (V.deferTimer) clearTimeout(V.deferTimer);
+        var wait = Math.max(30, (V.bargeMuteUntil || 0) - Date.now() + 40);
+        V.deferTimer = setTimeout(flushDeferred, wait);
+    }
+
+    function flushDeferred() {
+        if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
+        if (!V.deferred.length) return;
+        if (Date.now() < (V.bargeMuteUntil || 0)) {
+            V.deferTimer = setTimeout(flushDeferred, 120);
+            return;
+        }
+        var list = V.deferred;
+        V.deferred = [];
+        V.deferredMs = 0;
+        for (var i = 0; i < list.length; i++) {
+            playPcm(list[i].b64, list[i].rate, list[i].bits);
+        }
     }
 
     function playPcm(b64, rate, bits) {
         if (!V.playCtx || !b64) return;
-        if (Date.now() < (V.bargeMuteUntil || 0)) return;
+        if (Date.now() < (V.bargeMuteUntil || 0)) { deferAudio(b64, rate, bits); return; }
         try {
             var bytes = bytesFromB64(b64);
             var buf, ch, i;
@@ -986,36 +1036,42 @@
                 ch = buf.getChannelData(0);
                 for (i = 0; i < f32.length; i++) ch[i] = f32[i];
             }
-            // 自适应响度：块内峰值 → 慢落包络 → 目标峰值 0.86。
-            // 只做平滑增益（200ms 时间常数），不会让句子忽大忽小。
-            var pk = 0;
+            // 峰值 + 能量：噪声门用来区分“轻人声”和“气声/底噪”。
+            var pk = 0, sum = 0;
             for (i = 0; i < ch.length; i++) {
                 var av = ch[i] < 0 ? -ch[i] : ch[i];
                 if (av > pk) pk = av;
+                sum += ch[i] * ch[i];
             }
-            if (pk > 0.0008) {
+            var rms = Math.sqrt(sum / Math.max(1, ch.length));
+            var voiced = rms >= 0.0035 && pk >= 0.01;   // 约 -49dBFS 以下视为非语音
+            var now0 = V.playCtx.currentTime;
+            // 新句判定：播放已空闲（句间空隙），才允许重新定响度。
+            var idle = V.nextTime <= now0 + 0.03;
+            if (idle) { V.sentActive = false; V.sentPeak = 0; }
+            if (voiced) {
+                if (pk > V.sentPeak) V.sentPeak = pk;
                 if (pk > V.peakEnv) V.peakEnv = pk;
                 else V.peakEnv = V.peakEnv * 0.985 + pk * 0.015;
             }
-            if (V.peakEnv > 0.0008 && V.normGain) {
-                // 注意：这里是「固定底增益之后」的补偿倍率，必须先把目标的
-                // 总增益除掉底增益，否则 2.1 × 归一化会直接把输出推过满刻度。
+            if (voiced && !V.sentActive && V.normGain && V.sentPeak > 0.01) {
+                // 一句只定一次增益：目标峰值 0.90，且总增益不超过 4 倍。
+                // 句内冻结 → 不会把句中气声/停顿的底噪抬起来，也没有忽大忽小。
+                V.sentActive = true;
                 var baseG = Number(V.playBaseGain) || 1;
-                var want = (0.86 / V.peakEnv) / baseG;
+                var want = (0.90 / V.sentPeak) / baseG;
                 if (!(want > 0)) want = 1;
-                if (want > 1.75) want = 1.75;
-                if (want < 0.55) want = 0.55;
-                if (Math.abs(want - V.normCur) > 0.04) {
-                    V.normCur = want;
-                    try {
-                        var nt = V.playCtx.currentTime;
-                        if (V.normGain.gain.setTargetAtTime) {
-                            V.normGain.gain.setTargetAtTime(want, nt, 0.2);
-                        } else {
-                            V.normGain.gain.value = want;
-                        }
-                    } catch (e) {}
-                }
+                if (want > 1.6) want = 1.6;
+                if (want < 0.5) want = 0.5;
+                if (baseG * want > 4) want = 4 / baseG;
+                V.normCur = want;
+                try {
+                    if (V.normGain.gain.setTargetAtTime) {
+                        V.normGain.gain.setTargetAtTime(want, now0, 0.06);
+                    } else {
+                        V.normGain.gain.value = want;
+                    }
+                } catch (e) {}
             }
             var src = V.playCtx.createBufferSource();
             src.buffer = buf;
@@ -1024,19 +1080,44 @@
             src.connect(V.playGain || V.playCtx.destination);
             var now = V.playCtx.currentTime;
             // 已接收的译文一帧也不能因为积压而删除：轻度/中度积压通过
-            // 1.08～1.35 倍速平滑追回，保证长句和后续句子都会完整播报。
+            // 1.05～1.14 倍速平滑追回，保证长句和后续句子都会完整播报。
             var backlog = Math.max(0, V.nextTime - now);
             if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
             var playRate = playbackRateFor(backlog);
-            try { src.playbackRate.value = playRate; } catch (e) {}
+            // 接缝保护：块首与上一块末样本不连续、或中间有空档时做 6ms 淡入，
+            // 消除阶跃带来的咔哒/滋滋；每块末尾再做 3ms 淡出，尾部不截断。
+            var gap = V.nextTime - (V.prevEnd || 0);
+            var jump = (V.lastTail === null) || Math.abs(ch[0] - V.lastTail) > 0.012 || gap > 0.03;
+            if (jump && ch.length > 16) {
+                var fi = Math.min(Math.floor((rate || 24000) * 0.006), ch.length >> 2);
+                for (i = 0; i < fi; i++) ch[i] *= i / fi;
+            }
+            if (ch.length > 16) {
+                var fo = Math.min(Math.floor((rate || 24000) * 0.003), ch.length >> 2);
+                for (i = 0; i < fo; i++) ch[ch.length - 1 - i] *= i / fo;
+            }
+            V.lastTail = ch[ch.length - 1];
+            V.prevEnd = V.nextTime + buf.duration / playRate;
+            try {
+                if (src.playbackRate.setTargetAtTime) {
+                    // 速率也平滑过渡，避免相邻块速率突变造成接缝噪声
+                    src.playbackRate.setTargetAtTime(playRate, V.nextTime, 0.03);
+                    src.playbackRate.value = playRate;
+                } else {
+                    src.playbackRate.value = playRate;
+                }
+            } catch (e) {}
             try { src.start(V.nextTime); } catch (e) { return; }
             V.nextTime += buf.duration / playRate;
             // 记录「喇叭还会响多久」（墙钟），供采集端做回声判定。
             var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000;
             if (wall > V.playUntilWall) V.playUntilWall = wall;
             V.sources.push(src);
-            while (V.sources.length > 512) {
-                try { V.sources.shift().stop(); } catch (e) {}
+            // ★ 不再 shift().stop()：那会直接掐掉还没播完的译文（漏译）。
+            //   已结束的节点由 onended 自行移除；这里只在极端情况下丢弃引用，
+            //   不调用 stop()，声音照常播完。
+            while (V.sources.length > 2048) {
+                V.sources.shift();
             }
             src.onended = function () {
                 var k = V.sources.indexOf(src);
@@ -1046,15 +1127,43 @@
     }
 
     function stopAudio() {
-        for (var i = 0; i < V.sources.length; i++) {
-            try { V.sources[i].stop(); } catch (e) {}
-        }
+        var list = V.sources;
         V.sources = [];
         V.nextTime = 0;
         V.playUntilWall = 0;
         V.duckOn = false;
         V.duckUntil = 0;
-        try { if (V.playGain) V.playGain.gain.value = Number(V.playBaseGain) || 1; } catch (e) {}
+        V.sentActive = false;
+        V.sentPeak = 0;
+        V.lastTail = null;
+        V.prevEnd = 0;
+        // 注意：deferred 队列刻意保留 —— 抢话只停“正在响的”，未播的译文
+        // 等窗口结束由 flushDeferred 补播，避免打断一次就漏一句。
+        var g = V.playGain, ctx = V.playCtx;
+        var base = Number(V.playBaseGain) || 1;
+        var token = ++V.stopToken;
+        var hardStop = function () {
+            for (var i = 0; i < list.length; i++) {
+                try { list[i].stop(); } catch (e) {}
+            }
+            if (g && token === V.stopToken) {
+                try { g.gain.value = base; } catch (e) {}
+            }
+        };
+        // 25ms 淡出再硬停：直接 stop() 会在波形中途截断，句尾出现“咔哒”。
+        try {
+            if (g && ctx && g.gain.cancelScheduledValues &&
+                g.gain.setValueAtTime && g.gain.linearRampToValueAtTime) {
+                var t = ctx.currentTime;
+                g.gain.cancelScheduledValues(t);
+                g.gain.setValueAtTime(g.gain.value, t);
+                g.gain.linearRampToValueAtTime(0.0001, t + 0.025);
+                setTimeout(hardStop, 45);
+                return;
+            }
+        } catch (e) {}
+        hardStop();
+        try { if (V.normGain) V.normGain.gain.value = 1; } catch (e) {}
     }
 
     function syncPlaybackGate() {
@@ -1520,6 +1629,10 @@
             try { V.normGain = V.playCtx.createGain(); } catch (e) { V.normGain = null; }
             V.peakEnv = 0;
             V.normCur = 1;
+            V.sentActive = false;
+            V.sentPeak = 0;
+            V.lastTail = null;
+            V.prevEnd = 0;
             if (V.normGain) V.normGain.gain.value = 1;
             if (V.playGain) {
                 V.playGain.gain.value = Number(V.playBaseGain) || 1;
@@ -1979,6 +2092,9 @@
         V.barging = false;
         V.bargeUntil = 0;
         V.bargeMuteUntil = 0;
+        if (V.deferTimer) { clearTimeout(V.deferTimer); V.deferTimer = null; }
+        V.deferred = [];
+        V.deferredMs = 0;
         stopAudio();
         if (V.ttsTimer) { clearTimeout(V.ttsTimer); V.ttsTimer = null; }
         V.ttsOn = false;
@@ -2066,6 +2182,8 @@
             drainPendingNow: drainPendingNow,
             onAudioFrame: onAudioFrame,
             playPcm: playPcm,
+            deferAudio: deferAudio,
+            flushDeferred: flushDeferred,
             playbackRateFor: playbackRateFor,
             astWsUrl: astWsUrl,
             publicVoiceOk: publicVoiceOk,
