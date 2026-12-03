@@ -142,7 +142,10 @@
         playHead: 0.06,       // 播放提前量（抖动缓冲，自适应 60~180ms）
         lastTail: null,       // 上一块 PCM 的末样本，用于跳变检测
         playUntilWall: 0,     // 喇叭还会响到什么时候（墙钟），用于回声豁免
-        stopToken: 0
+        stopToken: 0,
+        // 人设提示词：与语音通话共用 duplexInstructions，
+        // 面板若提供独立的视频人设框（dscDbVideoInstr）则优先使用。
+        instructions: ''
     };
 
     // 观察窗与判定阈值（单位 ms）
@@ -829,6 +832,27 @@
         V.playUntilWall = 0;
     }
 
+    // 读取人设提示词。此前视频通话的 session.create 从不携带 instructions，
+    // 只能依赖后端 cfg 兜底，面板上看不到也无法按场景区分。现在显式下发：
+    //   ① 视频独立人设框（若存在）→ ② 语音通话人设框 → ③ 已保存的配置。
+    async function loadVideoInstructions() {
+        try {
+            var own = $('dscDbVideoInstr');
+            if (own && own.value && own.value.trim()) return own.value.trim();
+        } catch (e) {}
+        try {
+            var shared = $('dscDbDuplexInstr');
+            if (shared && shared.value && shared.value.trim()) return shared.value.trim();
+        } catch (e) {}
+        try {
+            var cfg = await fetch('/api/doubao/config', { cache: 'no-store' })
+                .then(function (r) { return r.json(); });
+            return String((cfg && cfg.duplexInstructions) || '').trim();
+        } catch (e) {
+            return '';
+        }
+    }
+
     async function startCall() {
         if (V.active || V.connecting) return;
         if (!V.status || !V.status.available) {
@@ -852,6 +876,8 @@
         $('dscVcCost').textContent = '¥0.00';
         $('dscVcSubs').innerHTML = '';
         setCenterStatus(tr('connecting'));
+        // 人设提示词随本次通话快照：通话中途改面板不影响正在进行的一通。
+        V.instructions = await loadVideoInstructions();
 
         var mic = null;
         try {
@@ -916,6 +942,10 @@
                 event_id: newId(),
                 session: {
                     model: '1.3.0.0',
+                    // 人设提示词：显式下发到上游；后端 dbPrepareVideoUpstream
+                    // 只在 session.instructions 为空时才用配置兜底，因此这里的
+                    // 值优先级最高，且原样使用、不再追加语言后缀。
+                    instructions: V.instructions || '',
                     audio: {
                         input: { format: { type: 'pcm', rate: IN_RATE } },
                         output: { format: { type: 'pcm_s16le', rate: OUT_RATE }, voice: V.voice }

@@ -115,6 +115,17 @@ test('call never answers before the user finishes speaking', () => {
     assert(/HOLD_VOICE_MS = 130/.test(js), 'judgement needs sustained voice, not a cough');
 });
 
+test('video call sends the persona prompt like the voice call', () => {
+    assert(/function loadVideoInstructions/.test(js), 'video call must load the persona prompt');
+    assert(/dscDbVideoInstr/.test(js), 'an optional video-only persona box wins');
+    assert(/dscDbDuplexInstr/.test(js), 'voice-call persona box is shared with video');
+    assert(/duplexInstructions/.test(js), 'saved duplexInstructions is the fallback');
+    assert(/instructions: V\.instructions \|\| ''/.test(js),
+        'session.create must carry instructions explicitly');
+    assert(/V\.instructions = await loadVideoInstructions\(\)/.test(js),
+        'persona is snapshotted when the call starts');
+});
+
 test('doubao replies render fully without an expand button', () => {
     assert(!/dsc-vc-more/.test(js), 'no expand/collapse button should be created');
     assert(!/can-expand/.test(js), 'no collapsed row state should remain');
