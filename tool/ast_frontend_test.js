@@ -371,19 +371,18 @@ test('subtitle finals coalesce within continuous speech and split after a real p
     V.srcText = V.srcHist = V.tgtText = V.tgtHist = '';
     V.srcEndTime = V.tgtEndTime = -1;
     V.srcFinalAt = V.tgtFinalAt = 0;
+    // 协议语义：每个句子只发一次 Start(650)，所以 Start 到了就是新的一句。
     T.beginLine('source', 0);
     T.appendText('source', '这是', true, 300);
     assert.strictEqual(V.srcHist, '');
-    T.beginLine('source', 500);
+    T.beginLine('source', 500);      // 起点变了 = 新句
     T.appendText('source', '什么意思', true, 900);
-    assert.strictEqual(V.srcText, '这是什么意思');
+    assert.strictEqual(V.srcHist, '这是\n', '上一句立即收行');
+    assert.strictEqual(V.srcText, '什么意思');
     T.beginLine('source', 3000);
-    // 新句只在“正文到达”时才换行，先到的 Start 不提前切分。
-    assert.strictEqual(V.srcHist, '');
     T.appendText('source', '下一句', true, 3200);
-    assert.strictEqual(V.srcHist, '这是什么意思\n');
     T.flushCurrent('source');
-    assert.strictEqual(V.srcHist, '这是什么意思\n下一句\n');
+    assert.strictEqual(V.srcHist, '这是\n什么意思\n下一句\n');
 });
 
 test('English subtitle fragments receive a space when coalesced', () => {
@@ -395,7 +394,8 @@ test('English subtitle fragments receive a space when coalesced', () => {
     T.beginLine('translation', 500);
     T.appendText('translation', 'What does it mean?', true, 900);
     T.flushCurrent('translation');
-    assert.strictEqual(V.tgtHist, 'This is. What does it mean?\n');
+    // 起点 0 → 500 是两个句子边界，和原文同款用例保持一致：一句一行。
+    assert.strictEqual(V.tgtHist, 'This is.\nWhat does it mean?\n');
 });
 
 test('same sentence revision is replaced, not displayed twice', () => {
@@ -665,11 +665,37 @@ test('真机截图序列：连说一句只出一条，重复 final 不落第二�
     T.beginLine('source', 1800);
     T.appendText('source', '大家好。', true, 2100, 1800);
     T.appendText('source', '大家好。', true, 2160, 1800);   // 同一句的第二次 final
-    assert.strictEqual(V.srcText, '豆包你好。谢谢。你好。大家好。',
-        '同一句的两版 final 只出现一次，实际=' + V.srcText);
+    // 每句独占一行，同一句的两版 final 只出现一次。
+    assert.strictEqual(V.srcText, '大家好。', '当前行是最后一句，实际=' + V.srcText);
     T.flushCurrent('source');
-    const lines = V.srcHist.split('\n').filter(Boolean);
-    assert.strictEqual(lines.length, 1, '收行后只有一行，实际=' + V.srcHist.replace(/\n/g, '|'));
+    assert.strictEqual(V.srcHist, '豆包你好。\n谢谢。\n你好。\n大家好。\n',
+        '收行后应为 4 行、每句一行，实际=' + V.srcHist.replace(/\n/g, '|'));
+});
+
+
+test('半句分片不会被当成整句重译吞掉', () => {
+    // 截图同款：一句被切成“现在开始测试。”+“完毕。”两片，前半句必须保留。
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    T.beginLine('source', 0);
+    T.appendText('source', '现在开始测试。', true, 400, 0);
+    T.appendText('source', '完毕。', true, 600, 0);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '现在开始测试。完毕。\n');
+});
+
+test('同一句里的重复分片不再写第二遍', () => {
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    T.beginLine('source', 1600);
+    T.appendText('source', '大家好呀。', true, 1900, 1600);
+    T.appendText('source', '好呀。', true, 2000, 1600);
+    T.appendText('source', '好呀。', true, 2100, 1600);
+    T.flushCurrent('source');
+    // 取舍：同句内反复念同一个短句时只保留一次，绝不重复显示。
+    assert.strictEqual(V.srcHist, '大家好呀。\n', '重复的“好呀”不再出现');
 });
 
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

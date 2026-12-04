@@ -786,9 +786,15 @@
         // ★ 2026-12-04：上游对同一句会发多个 final 修订版，字面常常一模一样。
         // 无论结尾时间戳怎么变，同一句只留一条，绝不追加第二遍。
         if (ncur && ntx && ncur === ntx) return cur;
-        if (ntx.length >= 3 && ncur.indexOf(ntx) >= 0) return cur;
+        // 整句级的重复（占当前行六成以上且已出现过）不再追加；
+        // 短片段（“好呀。”“'s wrong?”）仍然追加，避免把真实说出的话吞掉。
+        if (ntx.length >= 2 && ncur.indexOf(ntx) >= 0 &&
+            ntx.length >= ncur.length * 0.6) return cur;
+        // 累计式增长：新文本以当前行开头，是更完整的一版，整行替换。
+        if (ncur.length >= 2 && ntx.indexOf(ncur) === 0) return text;
         // 两个独立英文字片段合并时必须补空格；中文、标点不需要。
-        if (/[A-Za-z0-9][.!?]?$/.test(cur) && /^[A-Za-z0-9]/.test(text)) {
+        // 撇号开头的英文片段（'s wrong?）也要补空格，否则会粘成 on?'s wrong?
+        if (/[A-Za-z0-9][.!?]?$/.test(cur) && /^[A-Za-z0-9']/.test(text)) {
             return cur + ' ' + text;
         }
         return cur + text;
@@ -919,43 +925,42 @@
                 }
             }
         }
+        // ★ 2026-12-04 删除按字符偏移（segBase）切 head/tail 的覆盖逻辑。
+        // 那套做法在译文长度变化时会把词切两半（what's → what + 's），
+        // 再拼成 “'s wrong?” 这类碎片。
+        // 现在每句独占一行，同段重译直接整行替换，不同段才走 mergeText 合并。
         var segStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
-        var segBase = kind === 'source' ? V.srcSegBase : V.tgtSegBase;
         var sameSeg = Number.isFinite(startTime) && Number.isFinite(segStart) &&
             Math.abs(startTime - segStart) <= 20 && cur && cur.trim().length > 0;
         var full;
         if (sameSeg) {
-            // 同一段音频被反复翻译：只替换这一段，保留前面已合并的句子。
-            var head = cur.slice(0, Math.max(0, Math.min(segBase, cur.length)));
-            var tail = cur.slice(head.length);
-            var revised = sameSentenceRevision(tail, text);
-            if (revised !== '') {
-                full = head + revised;
+            // 同一段音频的另一种「整句」译法：整行替换，绝不做字符切片。
+            // 只有以句末标点结尾、且长度与当前行相近的才算整句；
+            // 半句分片（“这是没事，”）继续走合并，不会被当成重译吞掉。
+            var tailLen = normSub(cur).length;
+            var newLen = normSub(text).length;
+            var endsSentence = /[.!?]\s*$|[。！？]\s*$/.test(String(text).trim());
+            if (endsSentence && newLen >= tailLen * 0.55 && newLen <= tailLen * 2.2) {
+                full = text;
             } else {
-                // 同一段的另一种译法（短句最常见）：覆盖，不再拼一遍。
-                var tailLen = normSub(tail).length;
-                var newLen = normSub(text).length;
-                if (tailLen >= 4 && newLen >= 4 &&
-                    newLen >= tailLen * 0.5 && newLen <= tailLen * 2) {
-                    full = head + text;
-                } else {
-                    full = mergeText(cur, text);
-                }
+                full = mergeText(cur, text);
             }
         } else {
             full = mergeText(cur, text);
         }
         if (kind === 'source') {
             V.srcText = full;
-            if (!sameSeg && Number.isFinite(startTime)) {
-                V.srcSegStart = startTime;
-                V.srcSegBase = cur.length;
+            // 句子起点只在行首记录一次；后续分片沿用同一句的起点，
+            // 这样「句子开始」事件才能正确判断是重译还是新句。
+            if (!cur || !cur.trim()) {
+                if (Number.isFinite(startTime)) V.srcSegStart = startTime;
+                V.srcSegBase = 0;
             }
         } else {
             V.tgtText = full;
-            if (!sameSeg && Number.isFinite(startTime)) {
-                V.tgtSegStart = startTime;
-                V.tgtSegBase = cur.length;
+            if (!cur || !cur.trim()) {
+                if (Number.isFinite(startTime)) V.tgtSegStart = startTime;
+                V.tgtSegBase = 0;
             }
         }
         if (isFinal) markLineFinal(kind, endTime);
@@ -965,39 +970,15 @@
     function beginLine(kind, startTime) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         if (!cur || !cur.trim()) {
-            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+            if (kind === 'source') { V.srcPendingNew = false; V.srcSegBase = 0; }
+            else { V.tgtPendingNew = false; V.tgtSegBase = 0; }
             return;
         }
-        var end = kind === 'source' ? V.srcEndTime : V.tgtEndTime;
-        var finalAt = kind === 'source' ? V.srcFinalAt : V.tgtFinalAt;
-        var join = false;
-        if (Number.isFinite(startTime) && Number.isFinite(end) && end >= 0) {
-            // start/end 是上游音频时间，不受翻译网络耗时影响。短间隔说明
-            // 是同一个连续发言被上游切片，绝不能另起一行。
-            join = startTime - end <= 1400;
-        } else if (finalAt) {
-            // 兼容旧后端/缺失时间戳：使用本地结束到下一开始的真实间隔。
-            join = Date.now() - finalAt <= 1600;
-        }
-        if (!join) {
-            // 先不换行：等下一段正文到了再判断它是新句还是同一句的修订版。
-            if (kind === 'source') {
-                V.srcPendingNew = true;
-                V.srcSegBase = 0;
-            } else {
-                V.tgtPendingNew = true;
-                V.tgtSegBase = 0;
-            }
-        } else {
-            // 同一句的下一片：本段从当前行末尾开始，重译时只替换这一段。
-            if (kind === 'source') {
-                V.srcPendingNew = false;
-                V.srcSegBase = cur.length;
-            } else {
-                V.tgtPendingNew = false;
-                V.tgtSegBase = cur.length;
-            }
-        }
+        // ★ 2026-12-04 换行不再看时间间隔，也不立即收行。
+        // Start 事件只标记“可能出现了新句”，真正的切分推迟到正文到达后按
+        // 文本相似度裁决：同一句的修订 → 覆盖当前行；文本不同 → 才换行。
+        // 既不会把连续说话压进一行，也不会把同句重译拆成两行。
+        if (kind === 'source') V.srcPendingNew = true; else V.tgtPendingNew = true;
     }
 
     function playbackRateFor(backlog) {
