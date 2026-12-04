@@ -1072,7 +1072,13 @@
     }
 
     document.addEventListener('visibilitychange', function () {
-        if (D.active) resumeAudio();
+        if (!D.active) return;
+        // 切后台/回前台都清一次下行积压：后台期间解码照常推进，
+        // 音频输出被系统挂起，回来时积压块会同时开播，听感就是杂音爆音。
+        try {
+            if (D.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(D.play);
+        } catch (e0) {}
+        resumeAudio();
     });
     window.addEventListener('pageshow', function () {
         if (D.active) resumeAudio();

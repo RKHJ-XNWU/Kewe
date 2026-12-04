@@ -3029,6 +3029,10 @@
             // 切到其他 App/桌面时不能停麦克风、WebSocket 或 AudioContext；
             // 先恢复被系统挂起的上下文，再重新申请 Wake Lock / 检查麦克风轨。
             resumeAudio();
+            // 后台期间下行音频会积压，回来时同时开播就是杂音；先清队列。
+            try {
+                if (V.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(V.play);
+            } catch (e1) {}
             if (!document.hidden) {
                 requestWakeLock();
                 ensureMicAlive();

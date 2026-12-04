@@ -220,6 +220,30 @@
         }, Math.ceil(fade * 1000) + 20);
     }
 
+
+    /// 切后台/回前台时重置时间轴：丢弃还没播完的积压块。
+    /// 后台期间系统会挂起音频输出，媒体解码却照常往前跑，回到前台时
+    /// 几十块音频挤在同一时刻开播，听感就是"一阵杂音/爆音"。
+    /// 这里只清队列、不动 ctx，麦克风和 WebSocket 都不受影响。
+    function reset(pipe) {
+        if (!pipe || !pipe.ctx) return 0;
+        var list = pipe.sources;
+        pipe.sources = [];
+        pipe.nextTime = 0;
+        pipe.prevEnd = 0;
+        pipe.lastTail = null;
+        var dropped = 0;
+        for (var i = 0; i < list.length; i++) {
+            try { list[i].onended = null; list[i].stop(); dropped++; } catch (e) {}
+        }
+        try {
+            var ctx = pipe.ctx;
+            pipe.gain.gain.cancelScheduledValues(ctx.currentTime);
+            pipe.gain.gain.value = pipe.baseGain;
+        } catch (e0) {}
+        return dropped;
+    }
+
     /// 释放：通话退出必须走这里，避免节点和 ctx 泄漏。
     function dispose(pipe, closeCtx) {
         if (!pipe) return;
@@ -237,6 +261,7 @@
         create: create,
         push: push,
         stop: stop,
+        reset: reset,
         dispose: dispose,
         playUntil: playUntil,
         decode: decode,

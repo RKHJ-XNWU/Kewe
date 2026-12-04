@@ -131,6 +131,18 @@ Pcm.dispose(p3, true);
 ok(p3.ctx === null, 'dispose 后 ctx 引用清空');
 ok(p3.sources.length === 0, 'dispose 后节点队列清空');
 
+
+// ---------- 切后台 reset：积压丢弃、时间轴归零、上下文保留 ----------
+const pr = Pcm.create(makeCtx(48000), { baseGain: 1 });
+Pcm.push(pr, b64Of(i16Bytes([0.2, 0.2, 0.2, 0.2, 0.2, 0.2])), { rate: 24000, bits: 16 });
+Pcm.push(pr, b64Of(i16Bytes([0.3, 0.3, 0.3, 0.3, 0.3, 0.3])), { rate: 24000, bits: 16 });
+const backlog = pr.sources.length;
+ok(backlog > 0, 'reset 前存在积压块');
+const dropped = Pcm.reset(pr);
+ok(dropped === backlog, 'reset 丢弃全部积压块');
+ok(pr.nextTime === 0 && pr.prevEnd === 0 && pr.sources.length === 0, 'reset 后时间轴归零');
+ok(pr.ctx !== null, 'reset 不销毁上下文，麦克风/WebSocket 不受影响');
+
 // ---------- 通话脚本确实走这条管线 ----------
 const duplex = fs.readFileSync(path.join(root, 'dsc-duplex.js'), 'utf8');
 const video = fs.readFileSync(path.join(root, 'dsc-realtime-video.js'), 'utf8');
@@ -143,6 +155,7 @@ ok(!/var start = prevEnd;[\s\S]{0,220}start = now \+ V\.playHead/.test(video), '
 ok(duplex.includes('playPcm(b64, rate, bits)'), '语音通话把上游 rate/bits 传下来');
 ok(video.includes('playPcm(b64, rate, bits)'), '视频通话把上游 rate/bits 传下来');
 ok(!interpret.includes('KewePcm'), '同传未接入公共管线，仍是独立基线（本次不动）');
+ok(duplex.includes('KewePcm.reset') && video.includes('KewePcm.reset'), '切后台/回前台清下行积压');
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const idxPcm = html.indexOf('audio-pcm.js');
