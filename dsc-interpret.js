@@ -1017,9 +1017,11 @@
         // ★ 上限从 1.35 降到 1.14：1.35 会把译文音调明显抬高（电音感、
         //   机械感），且相邻块速率不同会在接缝处产生相位跳变（滋滋声）。
         //   宁可让延迟缓慢消化，也不牺牲音色与语速稳定。
-        if (backlog > 2.0) return 1.14;
-        if (backlog > 1.0) return 1.10;
-        if (backlog > 0.45) return 1.05;
+        // ★ 追速上限从 1.14 收到 1.06：1.14 倍速会把音高抬高 14%，
+        //   在句内频繁变速时听感就是“变调 + 电流感”。
+        if (backlog > 2.0) return 1.06;
+        if (backlog > 1.0) return 1.04;
+        if (backlog > 0.45) return 1.02;
         return 1;
     }
 
@@ -1070,11 +1072,13 @@
                 // 句内冻结 → 不会把句中气声/停顿的底噪抬起来，也没有忽大忽小。
                 V.sentActive = true;
                 var baseG = Number(V.playBaseGain) || 1;
-                var want = (0.90 / V.sentPeak) / baseG;
+                var want = (0.80 / V.sentPeak) / baseG;
                 if (!(want > 0)) want = 1;
-                if (want > 1.6) want = 1.6;
+                // ★ 上限收到 1.25：以前 1.6 叠在 2.1 倍底增益上是 3.36 倍，
+                //   波形被削平后再进限幅器，听感就是爆音和滋滋谐波。
+                if (want > 1.25) want = 1.25;
                 if (want < 0.5) want = 0.5;
-                if (baseG * want > 4) want = 4 / baseG;
+                if (baseG * want > 1.6) want = 1.6 / baseG;
                 V.normCur = want;
                 try {
                     if (V.normGain.gain.setTargetAtTime) {
@@ -1111,9 +1115,9 @@
             V.prevEnd = V.nextTime + buf.duration / playRate;
             try {
                 if (src.playbackRate.setTargetAtTime) {
-                    // 速率也平滑过渡，避免相邻块速率突变造成接缝噪声
-                    src.playbackRate.setTargetAtTime(playRate, V.nextTime, 0.03);
-                    src.playbackRate.value = playRate;
+                    // 只走 setTargetAtTime，不要再写 .value：
+                    // 两者同时设置会让排程值被覆盖，块首速率突跳，听感是咔哒声。
+                    src.playbackRate.setTargetAtTime(playRate, V.nextTime, 0.05);
                 } else {
                     src.playbackRate.value = playRate;
                 }

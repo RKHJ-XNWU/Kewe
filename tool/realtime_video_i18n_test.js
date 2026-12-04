@@ -146,8 +146,9 @@ test('long errors cannot cover the video', () => {
 });
 
 test('video audio follows hardware media volume and survives background', () => {
-    assert(/a\.volume = 1/.test(js), 'remote audio element must stay at full user volume');
-    assert(js.includes('createMediaStreamDestination'), 'video output must be a media stream');
+    assert(!/dscVcPlayOut/.test(js) && !/sink: V\.playDest/.test(js), 'video output no longer goes through an audio element');
+    assert(!/sink: V\.playDest/.test(js), 'video output must not route through MediaStreamDestination (two clocks drift)');
+assert(js.includes('sink: ctx.destination'), 'video output goes straight to the audio context');
     assert(js.includes('startBgPulse'), 'video call needs a background audio pulse');
     assert(js.includes("navigator.mediaSession.playbackState = 'playing'"), 'media session must stay playing');
 });

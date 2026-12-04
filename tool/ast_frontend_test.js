@@ -235,9 +235,9 @@ test('no local energy path claims the user is speaking', () => {
 
 test('large playback backlog never cancels queued audio', () => {
     assert.strictEqual(T.playbackRateFor(0.2), 1);
-    assert.strictEqual(T.playbackRateFor(0.5), 1.05);
-    // ★ 2026-12-03：上限从 1.35 降到 1.14，避免音调抬高与接缝相位跳变
-    assert.strictEqual(T.playbackRateFor(5), 1.14);
+    assert.strictEqual(T.playbackRateFor(0.5), 1.02);
+    // ★ 2026-12-04：上限从 1.14 再降到 1.06，14% 的提速已经明显变调
+    assert.strictEqual(T.playbackRateFor(5), 1.06);
     let oldStopped = false;
     const oldSource = { stop() { oldStopped = true; } };
     let newSource;
@@ -257,7 +257,7 @@ test('large playback backlog never cancels queued audio', () => {
     T.playPcm(pcm.toString('base64'), 24000, 32);
     assert.strictEqual(oldStopped, false);
     assert.strictEqual(V.sources[0], oldSource);
-    assert.strictEqual(newSource.playbackRate.value, 1.14);
+    assert.strictEqual(newSource.playbackRate.value, 1.06);
     V.sources = [];
     V.playCtx = null;
 });

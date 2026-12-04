@@ -1093,27 +1093,14 @@
         var ctx = V.playCtx;
         if (!ctx || V.play) return;
         if (typeof window === 'undefined' || !window.KewePcm) return;
-        // 输出拓扑保持不变：仍走 MediaStreamDestination → <audio>（跟随媒体音量），
-        // 只把排程/解码/淡变交给公共管线。
-        if (!V.playDest) {
-            try { V.playDest = ctx.createMediaStreamDestination(); } catch (e2) { V.playDest = null; }
-            if (V.playDest) {
-                var a = document.createElement('audio');
-                a.id = 'dscVcPlayOut';
-                a.autoplay = true;
-                a.volume = 1;
-                a.setAttribute('playsinline', '');
-                a.setAttribute('webkit-playsinline', '');
-                a.setAttribute('aria-hidden', 'true');
-                a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
-                a.srcObject = V.playDest.stream;
-                document.body.appendChild(a);
-                V.playEl = a;
-            }
-        }
+        // ★ 输出改直连 AudioContext：以前走 MediaStreamDestination → <audio>，
+        //   AudioContext 与 audio 元素是两条独立时钟，安卓 WebView 下会缓慢漂移，
+        //   媒流体周期性补帧/丢帧，听感就是持续的滋滋声和偶发爆音。
+        //   语音通话本来就是直连 ctx.destination，这也是它没有杂音的原因。
+        //   媒体音量键对 AudioContext 输出同样生效，切后台也会被系统正常挂起。
         V.play = window.KewePcm.create(ctx, {
             baseGain: Number(V.playBaseGain) || 1,
-            sink: V.playDest || ctx.destination
+            sink: ctx.destination
         });
         V.playGain = V.play.gain;
         V.playComp = V.play.comp;
