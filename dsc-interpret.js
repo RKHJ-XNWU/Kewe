@@ -947,6 +947,20 @@
                     renderText(kind);
                     return;
                 }
+                // ★ 被硬切开的半句：上一行没有句末标点，且这一片紧跟着就来了
+                //   （间隔 < 300ms）。这是服务端在长句中途强制切段留下的碎片，
+                //   不是用户说完了一句。直接并回上一行，用户不必为了它改说话方式。
+                var cutAt = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
+                var glued = !/[.!?。！？]\s*$/.test(String(cur).trim()) &&
+                    Number.isFinite(startTime) && Number.isFinite(cutAt) &&
+                    startTime - cutAt >= 0 && startTime - cutAt < 300;
+                if (glued && rev === '') {
+                    var gfull = mergeText(cur, text);
+                    if (kind === 'source') V.srcText = gfull; else V.tgtText = gfull;
+                    if (isFinal) markLineFinal(kind, endTime);
+                    renderText(kind);
+                    return;
+                }
                 flushCurrent(kind);
                 cur = ''; // 已收进历史，新句从空行开始，绝不能拼到上一句后面
                 // 这一行是用户重复说的同一句：下一次收行允许与上一行字面相同。

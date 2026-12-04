@@ -722,4 +722,18 @@ test('译文行数不会超过原文，多出的碎片并回上一行', () => {
     assert.ok(lines[1].indexOf('Second one.') === 0, '碎片并回上一行尾部');
 });
 
+
+test('被硬切开的半句自动并回上一行，不逼用户改说话方式', () => {
+    V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
+    V.srcLast = V.tgtLast = null;
+    T.beginLine('source', 0);
+    T.appendText('source', '这是一句还没说完的话', true, 1500, 0);
+    T.flushCurrent === 'function'; // no-op guard
+    T.beginLine('source', 1600);
+    T.appendText('source', '后半截到了。', true, 1900, 1600);
+    T.flushCurrent('source');
+    var lines = V.srcHist.split('\n').filter(function (x) { return x.trim(); });
+    assert.strictEqual(lines.length, 1, '硬切碎片必须合成一行');
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);
