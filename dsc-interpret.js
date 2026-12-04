@@ -837,6 +837,15 @@
         }
     }
 
+
+    function histLines(kind) {
+        var h = kind === 'source' ? V.srcHist : V.tgtHist;
+        if (!h) return 0;
+        var parts = h.split('\n'), n = 0;
+        for (var i = 0; i < parts.length; i++) if (parts[i].trim()) n++;
+        return n;
+    }
+
     function flushCurrent(kind) {
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         var armed = kind === 'source' ? V.srcRepeatArmed : V.tgtRepeatArmed;
@@ -846,6 +855,28 @@
         } else {
             V.tgtPendingNew = false;
             V.tgtRepeatArmed = false;
+        }
+        // ★ 2026-12-04：译文不许比原文多行。
+        // 上游常把一句译文拆成好几片（'s wrong? / 's on?），原来每片各收一行，
+        // 译文行数就超过原文，两栏错位。这里把多出来的译文并回上一行，
+        // 保证「原文一行 ↔ 译文一行」的行数对齐；原文还没收行（0）时不限制。
+        if (kind === 'translation' && cur && cur.trim()) {
+            var srcN = histLines('source');
+            var tgtN = histLines('translation');
+            if (srcN > 0 && tgtN >= srcN) {
+                var body = V.tgtHist.endsWith('\n') ? V.tgtHist.slice(0, -1) : V.tgtHist;
+                var idx = body.lastIndexOf('\n');
+                var head = idx >= 0 ? body.slice(0, idx + 1) : '';
+                var prev = idx >= 0 ? body.slice(idx + 1) : body;
+                var merged = mergeText(prev, cur);
+                V.tgtHist = head + merged + '\n';
+                V.tgtLast = { text: merged, norm: normSub(merged) };
+                V.tgtText = '';
+                V.tgtEndTime = -1;
+                V.tgtFinalAt = 0;
+                renderText('translation');
+                return;
+            }
         }
         if (cur && cur.trim()) pushHistory(kind, cur, armed);
         if (kind === 'source') {

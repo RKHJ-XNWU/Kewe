@@ -698,4 +698,28 @@ test('同一句里的重复分片不再写第二遍', () => {
     assert.strictEqual(V.srcHist, '大家好呀。\n', '重复的“好呀”不再出现');
 });
 
+
+test('译文行数不会超过原文，多出的碎片并回上一行', () => {
+    V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
+    V.srcLast = V.tgtLast = null;
+    T.beginLine('source', 0);
+    T.appendText('source', '第一句。', true, 400, 0);
+    T.flushCurrent('source');
+    T.appendText('translation', 'First one.', true, 900, 0);
+    T.flushCurrent('translation');
+
+    T.beginLine('source', 1200);
+    T.appendText('source', '第二句。', true, 1600, 1200);
+    T.flushCurrent('source');
+    T.appendText('translation', 'Second one.', true, 2000, 1200);
+    T.flushCurrent('translation');
+    // 上游把第二句译文又拆了一片，原文只有两行，这一片必须并回上一行。
+    T.appendText('translation', "'s wrong?", true, 2200, 1200);
+    T.flushCurrent('translation');
+
+    var lines = V.tgtHist.split('\n').filter(function (x) { return x.trim(); });
+    assert.strictEqual(lines.length, 2, '译文必须与原文同为两行');
+    assert.ok(lines[1].indexOf('Second one.') === 0, '碎片并回上一行尾部');
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);
