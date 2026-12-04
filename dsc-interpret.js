@@ -783,6 +783,9 @@
         // 由 appendText 按音频时间戳推进判定换行，不走这里。
         var ncur = normSub(cur);
         var ntx = normSub(text);
+        // ★ 2026-12-04：上游对同一句会发多个 final 修订版，字面常常一模一样。
+        // 无论结尾时间戳怎么变，同一句只留一条，绝不追加第二遍。
+        if (ncur && ntx && ncur === ntx) return cur;
         if (ntx.length >= 3 && ncur.indexOf(ntx) >= 0) return cur;
         // 两个独立英文字片段合并时必须补空格；中文、标点不需要。
         if (/[A-Za-z0-9][.!?]?$/.test(cur) && /^[A-Za-z0-9]/.test(text)) {
@@ -872,34 +875,22 @@
             return;
         }
         var cur = kind === 'source' ? V.srcText : V.tgtText;
-        // ★ 2026-12-04 去重口径修复：字面相同不代表“同一句的重译”。
-        // 上游对同一段音频重译时结尾时间戳不变；用户真的把“你好”又说一遍时，
-        // 这遍的结尾时间戳一定往后推进。旧逻辑只看字面，第二遍被当成修订吞掉，
-        // 于是源字幕少一句、译文却因为走另一条判据多一句。
-        var nCur = normSub(cur);
-        var nTxt = normSub(text);
-        var prevFinalEnd = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
-        // 必须字面完全一致：只差空格/连字符的（loop hole → loophole）是修订稿，
-        // 不能当成用户又念了一遍，否则晚到的修订会被拆成两行。
-        var exactSame = String(cur).trim() === String(text).trim();
-        if (isFinal && exactSame && nCur && nTxt && nCur === nTxt &&
-            Number.isFinite(endTime) && Number.isFinite(prevFinalEnd) &&
-            endTime - prevFinalEnd > 150) {
-            // 这一遍已经收进历史，当前行重新从这一遍开始，两遍都会留在屏幕上。
-            pushHistory(kind, cur, true);
+        // ★ 2026-12-04 硬保障：同一句只留一条。
+        // 上游对同一句会基于同一段音频反复发 final（重译），字面往往一模一样。
+        // 不管走 pendingNew、sameSeg 还是 mergeText 哪条路径，只要这一版的
+        // 归一化文本与当前行相同，就只更新收尾时间，绝不追加、绝不换行。
+        // 真机截图“只说一句却出现两行”就是这条路径缺失造成的。
+        var sameText = normSub(cur);
+        var incomingText = normSub(text);
+        if (sameText && incomingText && sameText === incomingText) {
             if (kind === 'source') {
                 V.srcText = text;
-                V.srcSegStart = startTime;
-                V.srcSegBase = 0;
-                // 收行时允许与上一行字面相同：这确实是用户念的第二遍。
-                V.srcRepeatArmed = true;
+                V.srcPendingNew = false;
             } else {
                 V.tgtText = text;
-                V.tgtSegStart = startTime;
-                V.tgtSegBase = 0;
-                V.tgtRepeatArmed = true;
+                V.tgtPendingNew = false;
             }
-            markLineFinal(kind, endTime);
+            if (isFinal) markLineFinal(kind, endTime);
             renderText(kind);
             return;
         }

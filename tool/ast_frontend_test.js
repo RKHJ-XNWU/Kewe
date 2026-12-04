@@ -528,7 +528,7 @@ test('usage billing takes max and tts state renders six-language text', () => {
     V.billingMs = 0; V.ttsOn = false;
 });
 
-test('same short sentence repeated after a real gap stays two lines', () => {
+test('同字面句子即使隔了 2.5 秒，也只留一条（宁可合并，绝不重复）', () => {
     V.srcText = V.srcHist = '';
     V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
     V.srcPendingNew = false; V.srcSegStart = NaN; V.srcSegBase = 0;
@@ -537,7 +537,7 @@ test('same short sentence repeated after a real gap stays two lines', () => {
     T.beginLine('source', 3000); // 间隔 2.5 秒，判为新的一段
     T.appendText('source', '好的。', true, 3500, 3000);
     T.flushCurrent('source');
-    assert.strictEqual(V.srcHist, '好的。\n好的。\n');
+    assert.strictEqual(V.srcHist, '好的。\n', '同字面只允许一行');
 });
 
 test('late spacing-only revision still merges instead of splitting', () => {
@@ -589,7 +589,7 @@ test('seamless recovery and media-volume output are wired', () => {
 });
 
 
-test('同一句重译只留一份，用户真说了两遍才落两行', () => {
+test('同一句无论上游发几次 final，都只留一条', () => {
     // 场景 A：上游对同一段音频重译，结尾时间戳不变 → 仍是一行。
     V.srcText = '';
     V.srcHist = '';
@@ -601,16 +601,37 @@ test('同一句重译只留一份，用户真说了两遍才落两行', () => {
     assert.strictEqual(V.srcText, '你好', '重译版不能变成两行');
     assert.strictEqual(V.srcHist, '', '重译版不能推进历史');
 
-    // 场景 B：结尾时间戳往后推进 → 用户真的说了第二遍，必须落两行。
+    // 场景 B：结尾时间戳往后推进（真机截图就是这种）→ 仍然只留一条。
     V.srcText = '';
     V.srcHist = '';
     V.srcLast = null;
     V.srcFinalEnd = undefined;
     V.srcPendingNew = false;
     T.appendText('source', '你好', true, 300, 0);
-    T.appendText('source', '你好', true, 700, 400);
-    assert.strictEqual(V.srcHist, '你好\n', '第一遍已收进历史');
-    assert.strictEqual(V.srcText, '你好', '第二遍仍在当前行');
+    T.appendText('source', '你好', true, 700, 100);
+    T.appendText('source', '你好', true, 1100, 200);
+    assert.strictEqual(V.srcHist, '', '重译版绝不能推进历史');
+    assert.strictEqual(V.srcText, '你好', '只留一条');
+
+    // 场景 C：短句（2 字）走不到“长句修订”判据，也必须只留一条。
+    V.srcText = '';
+    V.srcHist = '';
+    V.srcLast = null;
+    V.srcPendingNew = false;
+    T.appendText('source', '谢谢。', true, 500, 200);
+    T.appendText('source', '谢谢。', true, 900, 260);
+    assert.strictEqual(V.srcText, '谢谢。', '短句重复不能变成“谢谢。谢谢。”');
+    assert.strictEqual(V.srcHist, '', '短句重复不能落两行');
+
+    // 场景 D：译文同样只留一条。
+    V.tgtText = '';
+    V.tgtHist = '';
+    V.tgtLast = null;
+    V.tgtPendingNew = false;
+    T.appendText('translation', 'Thank you.', true, 500, 200);
+    T.appendText('translation', 'Thank you.', true, 900, 260);
+    assert.strictEqual(V.tgtText, 'Thank you.', '译文重复只留一条');
+    assert.strictEqual(V.tgtHist, '', '译文重复不能落两行');
 });
 
 test('已上屏的整句不再被重译版本追加第二遍', () => {
@@ -625,6 +646,30 @@ test('已上屏的整句不再被重译版本追加第二遍', () => {
     // 新内容仍必须追加，不能因为去重把正常续写吞掉
     assert.strictEqual(T.mergeText('Is there an error?', ' Yes, a big one.'),
         'Is there an error? Yes, a big one.');
+});
+
+
+test('真机截图序列：连说一句只出一条，重复 final 不落第二行', () => {
+    // 截图事实：一句“谢谢。”被上游发两次 final，屏幕上出现两行。
+    V.srcText = ''; V.srcHist = ''; V.srcLast = null; V.srcPendingNew = false;
+    V.srcSegStart = -1; V.srcSegBase = 0; V.srcFinalEnd = undefined;
+    V.srcFinalAt = 0; V.srcRepeatArmed = false; V.srcEndTime = -1;
+    T.beginLine('source', 0);
+    T.appendText('source', '豆包你好。', true, 320, 0);
+    T.beginLine('source', 600);
+    T.appendText('source', '谢谢。', true, 900, 600);
+    T.appendText('source', '谢谢。', true, 960, 600);      // 同一句的第二次 final
+    T.beginLine('source', 1200);
+    T.appendText('source', '你好。', true, 1500, 1200);
+    T.appendText('source', '你好。', true, 1560, 1200);     // 同一句的第二次 final
+    T.beginLine('source', 1800);
+    T.appendText('source', '大家好。', true, 2100, 1800);
+    T.appendText('source', '大家好。', true, 2160, 1800);   // 同一句的第二次 final
+    assert.strictEqual(V.srcText, '豆包你好。谢谢。你好。大家好。',
+        '同一句的两版 final 只出现一次，实际=' + V.srcText);
+    T.flushCurrent('source');
+    const lines = V.srcHist.split('\n').filter(Boolean);
+    assert.strictEqual(lines.length, 1, '收行后只有一行，实际=' + V.srcHist.replace(/\n/g, '|'));
 });
 
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);
