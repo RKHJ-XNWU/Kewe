@@ -1,0 +1,249 @@
+/* ============================================================
+ * audio-pcm.js — 通话下行 PCM 的唯一播放管线
+ * ------------------------------------------------------------
+ * 语音通话（dsc-duplex.js）与音视频通话（dsc-realtime-video.js）
+ * 共用本模块，不再各自维护一份 playPcm。同声传译（dsc-interpret.js）
+ * 保持原实现不动：它是本次修复的干净回归基线。
+ *
+ * 解决的问题（详见 docs/audio-noise-fix-report.md）：
+ *   1) 起播点不连续：旧代码在帧迟到时把起点直接跳到 now+playHead，
+ *      恢复后又因为 playHead 回落与上一块重叠 —— 空档与叠加每 20ms
+ *      出现一次，听感就是滋滋 + 偶发爆音。这里改为 nextTime 连续，
+ *      欠载补静音，永不重叠。
+ *   2) 块尾无淡变：旧代码只有块首淡入。这里每块末尾 3ms 淡出，
+ *      与同传基线一致。
+ *   3) 采样率/位深写死：旧代码一律按 24k/int16 解码，忽略上游声明。
+ *      这里读消息里的 rate/bits，显式标记，并在日志里打印来源率 → 目标率。
+ *   4) 增益叠加：单一入口增益 + 固定限峰常量，不再逐处调数字。
+ *   5) 实例泄漏：dispose() 负责 stop → disconnect → 清队列。
+ *
+ * 没有浏览器音频环境时（node 测试）本模块只导出纯函数，不碰 AudioContext。
+ * ============================================================ */
+(function (global) {
+    'use strict';
+
+    var DEFAULT_RATE = 24000;
+    var BASE_LEAD = 0.020;        // 最小提前量 20ms，与同传基线一致
+    var MAX_LEAD = 0.180;         // 弱网时最多攒到 180ms，不再无上限抬
+    var FADE_IN_MS = 6;
+    var FADE_OUT_MS = 3;
+    var STOP_FADE_MS = 30;
+    var JUMP_DELTA = 0.012;       // 块首与上一块末样本差超过此值即视为跳变
+    var LIMITER = { threshold: -2.5, knee: 0, ratio: 20, attack: 0.002, release: 0.12 };
+
+    function bytesFromB64(b64) {
+        var bin = global.atob ? global.atob(b64) : Buffer.from(b64, 'base64').toString('binary');
+        var n = bin.length;
+        var out = new Uint8Array(n);
+        for (var i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+
+    /// 位深必须显式：16 = pcm_s16le，32 = 32bit float。禁止隐式假设。
+    function decode(b64, bits) {
+        var u8 = bytesFromB64(b64);
+        var b = Number(bits) === 32 ? 32 : 16;
+        if (b === 16) {
+            var n16 = u8.length >> 1;
+            if (!n16) return null;
+            var f16 = new Float32Array(n16);
+            for (var i = 0; i < n16; i++) {
+                var v = u8[2 * i] | (u8[2 * i + 1] << 8);
+                if (v >= 0x8000) v -= 0x10000;
+                f16[i] = v / 32768;
+            }
+            return { data: f16, bits: 16 };
+        }
+        var n32 = Math.floor(u8.length / 4);
+        if (!n32) return null;
+        var f32 = new Float32Array(n32);
+        for (var j = 0; j < n32; j++) {
+            var w = u8[4 * j] | (u8[4 * j + 1] << 8) | (u8[4 * j + 2] << 16) | (u8[4 * j + 3] << 24);
+            f32[j] = new Float32Array(new Int32Array([w]).buffer)[0];
+        }
+        return { data: f32, bits: 32 };
+    }
+
+    function fadeIn(ch, ms, rate) {
+        var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
+        for (var i = 0; i < n; i++) ch[i] *= i / n;
+    }
+
+    function fadeOut(ch, ms, rate) {
+        var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
+        for (var i = 0; i < n; i++) ch[ch.length - 1 - i] *= i / n;
+    }
+
+    /// 一条播放管线 = 一个 ctx + 一个入口 gain + 一个限峰 + 一条排程队列。
+    function create(ctx, opts) {
+        opts = opts || {};
+        var baseGain = Number(opts.baseGain) || 1;
+        // 视频通话沿用 MediaStreamDestination → <audio> 的既有输出拓扑
+        // （跟随媒体音量），这里只接管排程与解码，不改拓扑。
+        var sink = opts.sink || ctx.destination;
+        var gain = ctx.createGain();
+        gain.gain.value = baseGain;
+        var comp = null;
+        if (ctx.createDynamicsCompressor) {
+            comp = ctx.createDynamicsCompressor();
+            comp.threshold.value = LIMITER.threshold;
+            comp.knee.value = LIMITER.knee;
+            comp.ratio.value = LIMITER.ratio;
+            comp.attack.value = LIMITER.attack;
+            comp.release.value = LIMITER.release;
+            gain.connect(comp);
+            comp.connect(sink);
+        } else {
+            gain.connect(sink);
+        }
+        var pipe = {
+            ctx: ctx,
+            gain: gain,
+            comp: comp,
+            baseGain: baseGain,
+            nextTime: 0,
+            prevEnd: 0,
+            lastTail: null,
+            sources: [],
+            stats: { underruns: 0, seams: 0, tails: 0, frames: 0, bytes: 0 },
+            rateNote: ''
+        };
+        return pipe;
+    }
+
+    function nowOf(pipe) {
+        return pipe.ctx.currentTime;
+    }
+
+    /// 真实播放时长窗口（墙钟毫秒），供上层做回声门控。
+    function playUntil(pipe) {
+        var left = Math.max(0, pipe.nextTime - nowOf(pipe));
+        return Date.now() + left * 1000;
+    }
+
+    function push(pipe, b64, meta) {
+        if (!pipe || !pipe.ctx || !b64) return false;
+        meta = meta || {};
+        var dec = decode(b64, meta.bits);
+        if (!dec || !dec.data.length) return false;
+        var srcRate = Number(meta.rate) > 0 ? Number(meta.rate) : DEFAULT_RATE;
+        var ctxRate = pipe.ctx.sampleRate || 48000;
+
+        // 采样率统一：AudioBuffer 显式声明来源率，由浏览器多相滤波器转换到
+        // ctx.sampleRate。日志如实打印来源率 → 目标率，便于现场核对。
+        var buf = pipe.ctx.createBuffer(1, dec.data.length, srcRate);
+        var ch = buf.getChannelData(0);
+        ch.set(dec.data);
+        if (!pipe.rateNote) {
+            pipe.rateNote = srcRate + ' → ' + ctxRate + '（AudioBuffer 声明 · 浏览器多相）';
+            try {
+                if (global.console && console.log) {
+                    console.log('[KEWE/AUDIO] 下行采样率 ' + pipe.rateNote +
+                        ' / ' + dec.bits + 'bit');
+                }
+            } catch (e) {}
+        }
+
+        var now = nowOf(pipe);
+        // 欠载：补齐到最小提前量，插入静音而不是把起点往后跳。
+        // 旧实现直接 t = now + playHead，既有空档，恢复时又会与上一块重叠。
+        if (pipe.nextTime < now + 0.008) {
+            var target = now + BASE_LEAD;
+            if (target > pipe.nextTime + 1e-4) {
+                pipe.stats.underruns++;
+                // 用一个静音块占住这段时间轴，保证后续块严格连续
+                var padLen = Math.max(1, Math.round((target - pipe.nextTime) * ctxRate));
+                var pad = pipe.ctx.createBuffer(1, padLen, ctxRate);
+                var padSrc = pipe.ctx.createBufferSource();
+                padSrc.buffer = pad;
+                padSrc.connect(pipe.gain);
+                try { padSrc.start(pipe.nextTime); } catch (e) {}
+                pipe.nextTime = target;
+            }
+        }
+        var start = pipe.nextTime;
+        var gap = start - (pipe.prevEnd || 0);
+        var jump = (pipe.lastTail === null) ||
+            (Math.abs(ch[0] - pipe.lastTail) > JUMP_DELTA) || (gap > 0.03);
+        if (jump) { fadeIn(ch, FADE_IN_MS, srcRate); pipe.stats.seams++; }
+        // 块尾 3ms 淡出：与同传基线一致，消除块边阶跃。
+        if (ch.length > 16) { fadeOut(ch, FADE_OUT_MS, srcRate); pipe.stats.tails++; }
+        pipe.lastTail = ch[ch.length - 1];
+
+        var src = pipe.ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(pipe.gain);
+        try { src.start(start); } catch (e) { return false; }
+        pipe.prevEnd = start + buf.duration;
+        pipe.nextTime = pipe.prevEnd;
+        pipe.stats.frames++;
+        pipe.stats.bytes += dec.data.length;
+        pipe.sources.push(src);
+        src.onended = function () {
+            var k = pipe.sources.indexOf(src);
+            if (k >= 0) pipe.sources.splice(k, 1);
+        };
+        return true;
+    }
+
+    /// 停止：先把入口增益淡出，再硬停所有节点，最后清空引用。
+    function stop(pipe, fadeMs) {
+        if (!pipe || !pipe.ctx) return;
+        var ctx = pipe.ctx;
+        var list = pipe.sources;
+        pipe.sources = [];
+        pipe.nextTime = 0;
+        pipe.prevEnd = 0;
+        pipe.lastTail = null;
+        if (!list.length) {
+            try {
+                pipe.gain.gain.cancelScheduledValues(ctx.currentTime);
+                pipe.gain.gain.setValueAtTime(pipe.baseGain, ctx.currentTime);
+            } catch (e) {}
+            return;
+        }
+        var fade = (fadeMs === 0) ? 0 : (fadeMs || STOP_FADE_MS) / 1000;
+        try {
+            pipe.gain.gain.cancelScheduledValues(ctx.currentTime);
+            pipe.gain.gain.setValueAtTime(pipe.baseGain, ctx.currentTime);
+            pipe.gain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + fade);
+        } catch (e) {}
+        setTimeout(function () {
+            for (var i = 0; i < list.length; i++) {
+                try { list[i].stop(0); } catch (e) {}
+                try { list[i].disconnect(); } catch (e) {}
+            }
+            try {
+                pipe.gain.gain.cancelScheduledValues(ctx.currentTime);
+                pipe.gain.gain.setValueAtTime(pipe.baseGain, ctx.currentTime);
+            } catch (e) {}
+        }, Math.ceil(fade * 1000) + 20);
+    }
+
+    /// 释放：通话退出必须走这里，避免节点和 ctx 泄漏。
+    function dispose(pipe, closeCtx) {
+        if (!pipe) return;
+        try { stop(pipe, 0); } catch (e) {}
+        try { pipe.gain.disconnect(); } catch (e) {}
+        try { if (pipe.comp) pipe.comp.disconnect(); } catch (e) {}
+        pipe.sources = [];
+        if (closeCtx !== false && pipe.ctx && pipe.ctx.close) {
+            try { pipe.ctx.close(); } catch (e) {}
+        }
+        pipe.ctx = null;
+    }
+
+    global.KewePcm = {
+        create: create,
+        push: push,
+        stop: stop,
+        dispose: dispose,
+        playUntil: playUntil,
+        decode: decode,
+        constants: {
+            DEFAULT_RATE: DEFAULT_RATE, BASE_LEAD: BASE_LEAD, MAX_LEAD: MAX_LEAD,
+            FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: JUMP_DELTA,
+            LIMITER: LIMITER
+        }
+    };
+})(typeof window !== 'undefined' ? window : globalThis);

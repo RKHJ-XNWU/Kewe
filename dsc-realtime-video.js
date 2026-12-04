@@ -86,6 +86,7 @@
         pend: [],
         skipFrames: 0,
         playCtx: null,
+        play: null,
         playGain: null,
         playComp: null,
         playDest: null,
@@ -1090,34 +1091,13 @@
 
     function setupPlaybackGraph() {
         var ctx = V.playCtx;
-        if (!ctx) return;
-        V.playGain = null;
-        V.playComp = null;
-        V.playDest = null;
-        V.playEl = null;
-        try { V.playGain = ctx.createGain(); } catch (e) { V.playGain = null; }
-        if (!V.playGain) return;
-        V.playGain.gain.value = Number(V.playBaseGain) || 1;
-        try {
-            if (ctx.createDynamicsCompressor) {
-                V.playComp = ctx.createDynamicsCompressor();
-                // ★ 唱歌杂音修复（2026-12-03）：旧参数是 -10dB / 4:1 的压缩器，
-                //   对语音够用，但唱歌是持续宽带信号，4:1 压缩会把整段音乐
-                //   反复“压下去再抬起来”，听感就是嗡动的杂音/破音。
-                //   改成真正的限峰：只削过载峰值（-2.5dB / 20:1），
-                //   其余动态原样保留，音乐和语音都不再被压扁。
-                V.playComp.threshold.value = -2.5;
-                V.playComp.knee.value = 0;
-                V.playComp.ratio.value = 20;
-                V.playComp.attack.value = 0.002;
-                V.playComp.release.value = 0.12;
-                V.playGain.connect(V.playComp);
-            } else {
-                V.playComp = V.playGain;
-            }
+        if (!ctx || V.play) return;
+        if (typeof window === 'undefined' || !window.KewePcm) return;
+        // 输出拓扑保持不变：仍走 MediaStreamDestination → <audio>（跟随媒体音量），
+        // 只把排程/解码/淡变交给公共管线。
+        if (!V.playDest) {
             try { V.playDest = ctx.createMediaStreamDestination(); } catch (e2) { V.playDest = null; }
             if (V.playDest) {
-                V.playComp.connect(V.playDest);
                 var a = document.createElement('audio');
                 a.id = 'dscVcPlayOut';
                 a.autoplay = true;
@@ -1129,16 +1109,14 @@
                 a.srcObject = V.playDest.stream;
                 document.body.appendChild(a);
                 V.playEl = a;
-                ctx.onstatechange = function () {
-                    if (V.playCtx && V.playCtx.state === 'suspended') resolveVideoPlayOut();
-                };
-                resolveVideoPlayOut();
-            } else {
-                V.playComp.connect(ctx.destination);
             }
-        } catch (e) {
-            try { V.playGain.connect(ctx.destination); } catch (e2) {}
         }
+        V.play = window.KewePcm.create(ctx, {
+            baseGain: Number(V.playBaseGain) || 1,
+            sink: V.playDest || ctx.destination
+        });
+        V.playGain = V.play.gain;
+        V.playComp = V.play.comp;
     }
 
     function initAudio(stream) {
@@ -1158,6 +1136,7 @@
         micSink.connect(V.ac.destination);
         V.micSink = micSink;
         V.playCtx = new AC();
+        V.play = null;
         V.nextTime = 0;
         V.sources = [];
         setupPlaybackGraph();
@@ -1324,109 +1303,26 @@
         });
     }
 
-    function playPcm(b64) {
-        var ctx = V.playCtx;
-        if (!ctx) return;
-        var u8;
-        try { u8 = bytesFromB64(b64); } catch (e) { return; }
-        if (u8.length < 2) return;
-        var n = u8.length >> 1;
-        var buf = ctx.createBuffer(1, n, OUT_RATE);
-        var ch = buf.getChannelData(0);
-        for (var i = 0; i < n; i++) {
-            var v = u8[2 * i] | (u8[2 * i + 1] << 8);
-            if (v >= 0x8000) v -= 0x10000;
-            ch[i] = v / 32768;
-        }
-        var now = ctx.currentTime;
-        var prevEnd = V.nextTime || 0;
-        var start = prevEnd;
-        // ★ 抖动缓冲：块没接上（网络抖动/后台回来）时不要贴着当前时间硬塞，
-        //   否则会先空一段再突然出声，音乐里就是“咔哒 + 破音”。
-        //   这里把提前量自适应抬到 180ms 顶格，稳住后再缓慢回落。
-        if (start < now + 0.008) {
-            start = now + V.playHead;
-            if (V.playHead < 0.18) V.playHead = Math.min(0.18, V.playHead + 0.02);
-        } else if (V.playHead > 0.06) {
-            V.playHead = Math.max(0.06, V.playHead - 0.002);
-        }
-        // ★ 跳变保护：块首与上一块末样本不连续、或中间有空档时，
-        //   给这 5ms 做淡入，消除拼接处的爆音（唱歌时最容易听出来）。
-        var jump = (V.lastTail === null) ||
-            (Math.abs(ch[0] - V.lastTail) > 0.015) ||
-            (start - prevEnd > 0.045);
-        if (jump) {
-            var fade = Math.min(Math.floor(OUT_RATE * 0.005), n >> 1);
-            for (var f = 0; f < fade; f++) ch[f] *= f / fade;
-        }
-        V.lastTail = ch[n - 1];
-        // 上一次 stopPlayback 可能留了 30ms 淡出：新音频必须先把主增益拉回，
-        // 否则开头一小段会被压成静音（听感就是“第一个字被吞”）。
-        try {
-            var g0 = V.playGain && V.playGain.gain;
-            if (g0 && g0.value < 0.05) {
-                var base0 = Number(V.playBaseGain) || 1;
-                g0.cancelScheduledValues(now);
-                g0.setValueAtTime(base0, now);
-            }
-        } catch (e) {}
-        var src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(V.playGain || ctx.destination);
-        try { src.start(start); } catch (e) { return; }
-        V.nextTime = start + buf.duration;
-        V.playUntilWall = Date.now() + Math.max(0, V.nextTime - ctx.currentTime) * 1000;
-        V.sources.push(src);
-        src.onended = function () {
-            var k = V.sources.indexOf(src);
-            if (k >= 0) V.sources.splice(k, 1);
-        };
+    function playPcm(b64, rate, bits) {
+        if (!V.playCtx) return;
+        setupPlaybackGraph();
+        if (!V.play) return;
+        if (!window.KewePcm.push(V.play, b64, { rate: rate, bits: bits })) return;
+        var sent = window.KewePcm.playUntil(V.play);
+        if (sent > V.playUntilWall) V.playUntilWall = sent;
     }
 
     // 停止播放：默认 30ms 淡出再硬停，避免打断/挂断瞬间的爆音。
     function stopPlayback(smooth) {
-        var list = V.sources;
-        V.sources = [];
-        V.nextTime = 0;
         V.lastTail = null;
         V.playHead = 0.06;
         V.playUntilWall = Date.now() + 120;
-        var g = V.playGain, ctx = V.playCtx;
-        if (!list.length) {
-            // 队列本来就空：上一次淡出（若有）必须立即复位，否则会永久静音
-            if (g && ctx) {
-                try {
-                    g.gain.cancelScheduledValues(ctx.currentTime);
-                    g.gain.setValueAtTime(Number(V.playBaseGain) || 1, ctx.currentTime);
-                } catch (e) {}
-            }
-            return;
-        }
-        var token = ++V.stopToken;
-        var hardStop = function () {
-            for (var i = 0; i < list.length; i++) {
-                try { list[i].stop(); } catch (e) {}
-            }
-            if (g && ctx && token === V.stopToken) {
-                try {
-                    g.gain.cancelScheduledValues(ctx.currentTime);
-                    g.gain.setValueAtTime(Number(V.playBaseGain) || 1, ctx.currentTime);
-                } catch (e) {}
-            }
-        };
-        if (smooth === false || !g || !ctx) { hardStop(); return; }
-        try {
-            var t = ctx.currentTime;
-            if (g.gain.cancelScheduledValues) g.gain.cancelScheduledValues(t);
-            g.gain.setValueAtTime(g.gain.value, t);
-            if (g.gain.linearRampToValueAtTime) g.gain.linearRampToValueAtTime(0.0001, t + 0.03);
-            setTimeout(hardStop, 55);
-        } catch (e) { hardStop(); }
+        if (!V.play || !window.KewePcm) return;
+        window.KewePcm.stop(V.play, smooth === false ? 0 : 30);
+        var until = window.KewePcm.playUntil(V.play);
+        if (until > V.playUntilWall) V.playUntilWall = until;
     }
 
-    // ------------------------------------------------------------
-    // 防抢答：话没说完，不许豆包开口
-    // ------------------------------------------------------------
     function resetHold() {
         if (V.holdTimer) { clearTimeout(V.holdTimer); V.holdTimer = null; }
         V.holdUntil = 0;
@@ -1483,11 +1379,13 @@
         setCallStatusUi('speaking');
         var shown = String(V.audioText || V.curText || '').trim();
         if (shown) showLiveAssistant(shown);
-        for (var i = 0; i < list.length; i++) playPcm(list[i]);
+        for (var i = 0; i < list.length; i++) {
+            playPcm(list[i].b64, list[i].rate, list[i].bits);
+        }
     }
 
-    function pushHold(b64) {
-        V.holdBuf.push(b64);
+    function pushHold(b64, rate, bits) {
+        V.holdBuf.push({ b64: b64, rate: rate, bits: bits });
         V.holdBytes += b64.length;
         // 最多压 0.55 秒；再压延迟会明显变差，宁可先放出来
         if (V.holdBytes > 34000) resolveHold();
@@ -1505,6 +1403,8 @@
         } catch (e) {}
         V.playEl = null;
         V.playDest = null;
+        try { if (V.play && window.KewePcm) window.KewePcm.dispose(V.play, false); } catch (e) {}
+        V.play = null;
         V.playGain = null;
         V.playComp = null;
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
@@ -2215,8 +2115,8 @@
             if (!a) return;
             if (V.dropAll) return;          // 已判抢答：本轮残留音频全部丢弃
             V.gotAudio = true;
-            if (V.holdTimer) { pushHold(a); return; }  // 观察窗内先压住
-            playPcm(a);
+            if (V.holdTimer) { pushHold(a, m.rate, m.bits); return; }  // 观察窗内先压住
+            playPcm(a, m.rate, m.bits);
             return;
         }
         if (t === 'response.output_audio.done' || t === 'response.audio.done') {

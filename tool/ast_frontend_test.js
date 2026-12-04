@@ -588,4 +588,43 @@ test('seamless recovery and media-volume output are wired', () => {
     assert(!src.includes("proc.connect(ac.destination)"), 'mic fallback must not monitor to speakers');
 });
 
+
+test('同一句重译只留一份，用户真说了两遍才落两行', () => {
+    // 场景 A：上游对同一段音频重译，结尾时间戳不变 → 仍是一行。
+    V.srcText = '';
+    V.srcHist = '';
+    V.srcLast = null;
+    V.srcFinalEnd = undefined;
+    V.srcPendingNew = false;
+    T.appendText('source', '你好', true, 300, 0);
+    T.appendText('source', '你好', true, 300, 0);
+    assert.strictEqual(V.srcText, '你好', '重译版不能变成两行');
+    assert.strictEqual(V.srcHist, '', '重译版不能推进历史');
+
+    // 场景 B：结尾时间戳往后推进 → 用户真的说了第二遍，必须落两行。
+    V.srcText = '';
+    V.srcHist = '';
+    V.srcLast = null;
+    V.srcFinalEnd = undefined;
+    V.srcPendingNew = false;
+    T.appendText('source', '你好', true, 300, 0);
+    T.appendText('source', '你好', true, 700, 400);
+    assert.strictEqual(V.srcHist, '你好\n', '第一遍已收进历史');
+    assert.strictEqual(V.srcText, '你好', '第二遍仍在当前行');
+});
+
+test('已上屏的整句不再被重译版本追加第二遍', () => {
+    // 真机截图：Is there a display error?  error? Is there an error? .
+    assert.strictEqual(
+        T.mergeText('Is there a display error? error?', 'Is there a display error?'),
+        'Is there a display error? error?',
+        '已出现过的整句不能追加');
+    assert.strictEqual(
+        T.mergeText('Is there an error?', 'Is there an error?'),
+        'Is there an error?', '完全相同只留一份');
+    // 新内容仍必须追加，不能因为去重把正常续写吞掉
+    assert.strictEqual(T.mergeText('Is there an error?', ' Yes, a big one.'),
+        'Is there an error? Yes, a big one.');
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

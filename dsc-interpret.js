@@ -777,6 +777,13 @@
                 return cur + text.slice(k);
             }
         }
+        // 同一句的多个重译版本陆续送达时，旧逻辑会一份份追加，屏幕上就成了
+        // “Is there a display error?  error? Is there an error?.”。
+        // 已经完整上屏过的整句不再追加第二遍；用户真的重复说同一句，
+        // 由 appendText 按音频时间戳推进判定换行，不走这里。
+        var ncur = normSub(cur);
+        var ntx = normSub(text);
+        if (ntx.length >= 3 && ncur.indexOf(ntx) >= 0) return cur;
         // 两个独立英文字片段合并时必须补空格；中文、标点不需要。
         if (/[A-Za-z0-9][.!?]?$/.test(cur) && /^[A-Za-z0-9]/.test(text)) {
             return cur + ' ' + text;
@@ -847,9 +854,11 @@
     function markLineFinal(kind, endTime) {
         if (kind === 'source') {
             V.srcEndTime = Number.isFinite(endTime) ? endTime : -1;
+            V.srcFinalEnd = V.srcEndTime;
             V.srcFinalAt = Date.now();
         } else {
             V.tgtEndTime = Number.isFinite(endTime) ? endTime : -1;
+            V.tgtFinalEnd = V.tgtEndTime;
             V.tgtFinalAt = Date.now();
         }
     }
@@ -863,6 +872,37 @@
             return;
         }
         var cur = kind === 'source' ? V.srcText : V.tgtText;
+        // ★ 2026-12-04 去重口径修复：字面相同不代表“同一句的重译”。
+        // 上游对同一段音频重译时结尾时间戳不变；用户真的把“你好”又说一遍时，
+        // 这遍的结尾时间戳一定往后推进。旧逻辑只看字面，第二遍被当成修订吞掉，
+        // 于是源字幕少一句、译文却因为走另一条判据多一句。
+        var nCur = normSub(cur);
+        var nTxt = normSub(text);
+        var prevFinalEnd = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
+        // 必须字面完全一致：只差空格/连字符的（loop hole → loophole）是修订稿，
+        // 不能当成用户又念了一遍，否则晚到的修订会被拆成两行。
+        var exactSame = String(cur).trim() === String(text).trim();
+        if (isFinal && exactSame && nCur && nTxt && nCur === nTxt &&
+            Number.isFinite(endTime) && Number.isFinite(prevFinalEnd) &&
+            endTime - prevFinalEnd > 150) {
+            // 这一遍已经收进历史，当前行重新从这一遍开始，两遍都会留在屏幕上。
+            pushHistory(kind, cur, true);
+            if (kind === 'source') {
+                V.srcText = text;
+                V.srcSegStart = startTime;
+                V.srcSegBase = 0;
+                // 收行时允许与上一行字面相同：这确实是用户念的第二遍。
+                V.srcRepeatArmed = true;
+            } else {
+                V.tgtText = text;
+                V.tgtSegStart = startTime;
+                V.tgtSegBase = 0;
+                V.tgtRepeatArmed = true;
+            }
+            markLineFinal(kind, endTime);
+            renderText(kind);
+            return;
+        }
         var pendingNew = kind === 'source' ? V.srcPendingNew : V.tgtPendingNew;
         if (pendingNew) {
             if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;

@@ -14,9 +14,14 @@ assert(!/D\.proc\.connect\(D\.ctx\.destination\)/.test(src), 'duplex mic must ne
 assert(src.includes('ensurePlayGraph'), 'duplex playback graph must exist');
 // ★ 2026-12-03：-8dB / 3:1 压缩器在唱歌时会把音乐反复压起压落（杂音），
 //   改为只削峰值的限峰器；播放改用自适应抖动缓冲，不再固定 45ms 硬塞。
-assert(/threshold\.value = -2\.5/.test(src), 'duplex limiter threshold must only catch peaks');
-assert(/ratio\.value = 20/.test(src), 'duplex limiter ratio must be high enough to stop clipping');
-assert(src.includes('D.playHead'), 'duplex playback must use a jitter buffer lead');
+// ★ 2026-12-04：播放链路已收敛到 audio-pcm.js 单一实现，限峰参数搬到公共模块，
+//   两条通话链路共用一份，避免各自调数字。
+const pcmSrc = fs.readFileSync(path.join(__dirname, '..', 'audio-pcm.js'), 'utf8');
+assert(/threshold: -2\.5/.test(pcmSrc), 'limiter threshold must only catch peaks');
+assert(/ratio: 20/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
+assert(src.includes('KewePcm.push'), 'duplex playback must go through the shared PCM pipeline');
+assert(!/t = now \+ D\.playHead/.test(src), 'duplex must not jump the playhead on underrun');
+assert(!/createBuffer\(1, n, OUT_RATE\)/.test(src), 'duplex must not hardcode 24k/int16 decoding');
 assert(/echoCancellation: true[\s\S]{0,180}noiseSuppression: true[\s\S]{0,220}autoGainControl: false/.test(src),
     'keep hardware AEC/ANS but disable gain pumping');
 assert(!/autoGainControl: true/.test(src), 'capture AGC must stay disabled');

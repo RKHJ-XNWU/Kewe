@@ -92,6 +92,7 @@
         guardUntil: 0,
         playHead: 0.05,
         lastTail: null,
+        play: null,
         playUntilWall: 0,
         stopToken: 0
     };
@@ -284,122 +285,35 @@
     // ------------------------------------------------------------
     // 播放
     // ------------------------------------------------------------
+    // 下行播放统一交给 audio-pcm.js：起播点连续、欠载补静音、块尾淡出、
+    // 采样率/位深按上游声明解码。语音通话与视频通话共用这一份实现。
     function ensurePlayGraph() {
         var ctx = D.playCtx;
-        if (!ctx || D.playGain) return;
-        var g = ctx.createGain();
-        g.gain.value = 1.12;   // 限峰器保住峰值后，底增益可以略微抬高
-        if (ctx.createDynamicsCompressor) {
-            var c = ctx.createDynamicsCompressor();
-            // ★ 唱歌杂音修复（2026-12-03）：-8dB / 3:1 的压缩器对持续音乐
-            //   会把整段反复压起压落，听感就是嗡动的杂音。改为限峰：
-            //   只削过载峰值（-2.5dB / 20:1），语音与歌声的动态都保留。
-            c.threshold.value = -2.5;
-            c.knee.value = 0;
-            c.ratio.value = 20;
-            c.attack.value = 0.002;
-            c.release.value = 0.12;
-            g.connect(c);
-            c.connect(ctx.destination);
-            D.playComp = c;
-        } else {
-            g.connect(ctx.destination);
-        }
-        D.playGain = g;
+        if (!ctx || D.play) return;
+        if (typeof window === 'undefined' || !window.KewePcm) return;
+        D.play = window.KewePcm.create(ctx, { baseGain: 1.12 });
+        D.playGain = D.play.gain;
+        D.playComp = D.play.comp;
     }
 
-    function playPcm(b64) {
-        var ctx = D.playCtx;
-        if (!ctx) return;
+    function playPcm(b64, rate, bits) {
+        if (!D.playCtx) return;
         ensurePlayGraph();
-        var u8 = bytesFromB64(b64);
-        if (u8.length < 2) return;
-        var n = u8.length >> 1;
-        var buf = ctx.createBuffer(1, n, OUT_RATE);
-        var ch = buf.getChannelData(0);
-        for (var i = 0; i < n; i++) {
-            var v = (u8[2 * i] | (u8[2 * i + 1] << 8));
-            if (v >= 0x8000) v -= 0x10000;
-            ch[i] = v / 32768;
-        }
-        var now = ctx.currentTime;
-        var prevEnd = D.nextTime || 0;
-        var t = prevEnd;
-        // 抖动缓冲：接不上时不要贴着当前时间硬塞，提前量自适应抬到 150ms
-        if (t < now + 0.008) {
-            t = now + D.playHead;
-            if (D.playHead < 0.15) D.playHead = Math.min(0.15, D.playHead + 0.02);
-        } else if (D.playHead > 0.05) {
-            D.playHead = Math.max(0.05, D.playHead - 0.002);
-        }
-        // 跳变保护：块首不连续或中间有空档时做 5ms 淡入，消除拼接爆音
-        var jump = (D.lastTail === null) ||
-            (Math.abs(ch[0] - D.lastTail) > 0.015) ||
-            (t - prevEnd > 0.045);
-        if (jump) {
-            var fade = Math.min(Math.floor(OUT_RATE * 0.005), n >> 1);
-            for (var f = 0; f < fade; f++) ch[f] *= f / fade;
-        }
-        D.lastTail = ch[n - 1];
-        // 淡出后起播：先把主增益拉回，避免开头被吞
-        try {
-            var g0 = D.playGain && D.playGain.gain;
-            if (g0 && g0.value < 0.05) {
-                g0.cancelScheduledValues(now);
-                g0.setValueAtTime(1.12, now);
-            }
-        } catch (e) {}
-        var src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(D.playGain || ctx.destination);
-        try { src.start(t); } catch (e) { return; }
-        D.nextTime = t + buf.duration;
-        D.playUntilWall = Date.now() + Math.max(0, D.nextTime - ctx.currentTime) * 1000;
-        D.sources.push(src);
-        src.onended = function () {
-            var k = D.sources.indexOf(src);
-            if (k >= 0) D.sources.splice(k, 1);
-        };
+        if (!D.play) return;
+        if (!window.KewePcm.push(D.play, b64, { rate: rate, bits: bits })) return;
+        var sent = window.KewePcm.playUntil(D.play);
+        if (sent > D.playUntilWall) D.playUntilWall = sent;
     }
 
     // 停止播放：默认 30ms 淡出，避免打断瞬间的爆音
     function stopPlayback(smooth) {
-        var list = D.sources;
-        D.sources = [];
-        D.nextTime = 0;
         D.lastTail = null;
         D.playHead = 0.05;
         D.playUntilWall = Date.now() + 120;
-        var g = D.playGain, ctx = D.playCtx;
-        if (!list.length) {
-            if (g && ctx) {
-                try {
-                    g.gain.cancelScheduledValues(ctx.currentTime);
-                    g.gain.setValueAtTime(1.12, ctx.currentTime);
-                } catch (e) {}
-            }
-            return;
-        }
-        var token = ++D.stopToken;
-        var hardStop = function () {
-            for (var i = 0; i < list.length; i++) {
-                try { list[i].stop(); } catch (e) {}
-            }
-            if (g && ctx && token === D.stopToken) {
-                try {
-                    g.gain.cancelScheduledValues(ctx.currentTime);
-                    g.gain.setValueAtTime(1.12, ctx.currentTime);
-                } catch (e) {}
-            }
-        };
-        if (smooth === false || !g || !ctx) { hardStop(); return; }
-        try {
-            var t = ctx.currentTime;
-            if (g.gain.cancelScheduledValues) g.gain.cancelScheduledValues(t);
-            g.gain.setValueAtTime(g.gain.value, t);
-            if (g.gain.linearRampToValueAtTime) g.gain.linearRampToValueAtTime(0.0001, t + 0.03);
-            setTimeout(hardStop, 55);
-        } catch (e) { hardStop(); }
+        if (!D.play || !window.KewePcm) return;
+        window.KewePcm.stop(D.play, smooth === false ? 0 : 30);
+        var until = window.KewePcm.playUntil(D.play);
+        if (until > D.playUntilWall) D.playUntilWall = until;
     }
 
     // ------------------------------------------------------------
@@ -466,11 +380,13 @@
             uiBubble('ai', shown);
             D.lastBubbleText = shown;
         }
-        for (var i = 0; i < list.length; i++) playPcm(list[i]);
+        for (var i = 0; i < list.length; i++) {
+            playPcm(list[i].b64, list[i].rate, list[i].bits);
+        }
     }
 
-    function pushHold(b64) {
-        D.holdBuf.push(b64);
+    function pushHold(b64, rate, bits) {
+        D.holdBuf.push({ b64: b64, rate: rate, bits: bits });
         D.holdBytes += b64.length;
         if (D.holdBytes > 34000) resolveHold();
     }
@@ -635,8 +551,8 @@
             if (!audioB64) return;
             if (D.dropAll) return;                       // 已判抢答：残留音频全部丢弃
             D.gotAudio = true;
-            if (D.holdTimer) { pushHold(audioB64); return; }  // 观察窗内先压住
-            playPcm(audioB64);
+            if (D.holdTimer) { pushHold(audioB64, m.rate, m.bits); return; }  // 观察窗内先压住
+            playPcm(audioB64, m.rate, m.bits);
             return;
         }
         if (t === 'response.output_audio.done') {
@@ -755,6 +671,7 @@
             D.proc.connect(D.micSink);
             D.micSink.connect(D.ctx.destination);
             D.playCtx = new AC();
+            D.play = null;
             D.nextTime = 0;
             D.sources = [];
             // 静音振荡器保持两个 AudioContext 常驻 running；切后台/回桌面时
@@ -908,9 +825,9 @@
         D.proc = null;
         try { if (D.micSink) D.micSink.disconnect(); } catch (e) {}
         D.micSink = null;
-        try { if (D.playGain) D.playGain.disconnect(); } catch (e) {}
+        try { if (D.play && window.KewePcm) window.KewePcm.dispose(D.play, false); } catch (e) {}
+        D.play = null;
         D.playGain = null;
-        try { if (D.playComp) D.playComp.disconnect(); } catch (e) {}
         D.playComp = null;
         try { if (D.src) D.src.disconnect(); } catch (e) {}
         D.src = null;

@@ -101,10 +101,13 @@ test('video audio avoids clipping and mic bleed', () => {
     assert(!/V\.proc\.connect\(V\.ac\.destination\)/.test(js), 'mic must never monitor to speakers');
     // ★ 2026-12-03 唱歌杂音修复：4:1 压缩器会把持续音乐压出嗡动杂音，
     //   改为只削峰值的限峰器（-2.5dB / 20:1），动态保留、峰值不溢出。
-    assert(/playComp\.threshold\.value = -2\.5/.test(js), 'limiter threshold must only catch peaks');
-    assert(/playComp\.ratio\.value = 20/.test(js), 'limiter ratio must be high enough to stop clipping');
-    assert(/playHead/.test(js), 'playback needs a jitter buffer lead');
-    assert(/linearRampToValueAtTime\(0\.0001/.test(js), 'stopping playback must fade out to avoid pops');
+    // ★ 2026-12-04：限峰与淡出搬到 audio-pcm.js 公共管线，两条通话共用。
+    const pcmSrc = fs.readFileSync(path.join(__dirname, '..', 'audio-pcm.js'), 'utf8');
+    assert(/threshold: -2\.5/.test(pcmSrc), 'limiter threshold must only catch peaks');
+    assert(/ratio: 20/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
+    assert(js.includes('KewePcm.push'), 'video playback must go through the shared PCM pipeline');
+    assert(!/start = now \+ V\.playHead/.test(js), 'video must not jump the playhead on underrun');
+    assert(/linearRampToValueAtTime\(0\.0001/.test(pcmSrc), 'stopping playback must fade out to avoid pops');
     assert(!/autoGainControl: true/.test(js), 'capture AGC must not pump background noise');
     const agcOff = js.match(/autoGainControl: false/g) || [];
     assert.strictEqual(agcOff.length, 2, 'initial mic and mic recovery must both disable AGC');
