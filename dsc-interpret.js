@@ -1719,7 +1719,8 @@
                             if (voiceOut) {
                                 if (voiceOut.ready) {
                                     voiceOut.ready.then(function (ok) {
-                                        if (!ok) directPlay();
+                                        var dead = !!(voiceOut.isClosed && voiceOut.isClosed());
+                                        if (!ok || dead) directPlay();
                                     });
                                 }
                             } else {

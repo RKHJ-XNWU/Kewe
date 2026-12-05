@@ -341,7 +341,8 @@
         D.play = window.KewePcm.create(ctx, { baseGain: 12.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
-                if (!ok && D.play && window.KewePcm && window.KewePcm.setSink) {
+                var dead = !!(D.voiceOut && D.voiceOut.isClosed && D.voiceOut.isClosed());
+                if ((!ok || dead) && D.play && window.KewePcm && window.KewePcm.setSink) {
                     try { window.KewePcm.setSink(D.play, ctx.destination); } catch (e) {}
                 }
             });

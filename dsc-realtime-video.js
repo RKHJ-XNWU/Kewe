@@ -1137,7 +1137,8 @@
         V.playComp = V.play.comp;
         if (V.voiceOut && V.voiceOut.ready) {
             V.voiceOut.ready.then(function (ok) {
-                if (!ok && V.play && window.KewePcm && window.KewePcm.setSink) {
+                var dead = !!(V.voiceOut && V.voiceOut.isClosed && V.voiceOut.isClosed());
+                if ((!ok || dead) && V.play && window.KewePcm && window.KewePcm.setSink) {
                     try { window.KewePcm.setSink(V.play, ctx.destination); } catch (e) {}
                 }
             });
