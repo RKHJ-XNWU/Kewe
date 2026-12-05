@@ -83,6 +83,15 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **主聊天朗读切后台仍被掐**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext 缓冲直出，页面一隐藏就被挂起，和 Edge TTS 的 `<audio>` 是两套链路。现在 `playTTSChunks` 记录本轮原文与语种，`visibilitychange` 一进后台就把整段文本 POST 到 `/api/doubao/tts/speak`，由 Termux 侧合成播放；停止/切换消息/关闭应用同步 `/api/doubao/tts/stop`，并用 `ttsGen` 代际号防止把上一轮已停的内容重读。
 - **音色映射**：后台朗读按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
 
+## 本次新增（2026-12-05 第 5 轮：Seed Audio 1.0 / 1.5 可选）
+
+- **模型自选**：生成弹窗新增「モデル」下拉，可选 `Seed Audio 1.5`（默认）或 `Seed Audio 1.0`；切换时标题、时长提示、参考音频数量/体积上限同步变化。
+- **能力差异**：1.5 单次最长 6 分钟、提示词 10000 字符、参考音频最多 6 段（单段 2~30 秒 / ≤15MB / 合计 ≤180 秒）、支持 srt 字幕；1.0 单次最长 2 分钟、提示词 3000 字符、参考音频最多 3 段（单段 ≤30 秒 / ≤10MB）、无 srt。
+- **两套接口彻底隔离**：1.5 走方舟 `POST /api/v3/contents/generations`（Bearer 方舟 Key）；1.0 走 OpenSpeech `POST https://openspeech.bytedance.com/api/v3/tts/create`（`X-Api-Key`，取设置里的 OpenSpeech API Key）。1.5 不再回退使用 OpenSpeech Key，1.0 也不会拿方舟 Key 去试，额度与鉴权不会串。
+- **版本白名单**：后端只接受 `1.0` / `1.5`，其他值直接报「不支持的音频模型版本」，不存在隐式回退。
+- **返回归一**：1.0 的 `url` / base64 `audio` 两种返回都兼容，统一落本地音频库并返回 `/api/ds-files/download?id=…`；`duration` 秒换算成 `durationMs`。
+- **测试**：`tool/seed_audio_test.js` 扩到 77 项（双端点、双模型常量、版本白名单、两套限额、Key 隔离），i18n 2351 / 1627 通过，`dart analyze` 零问题。
+
 ## 本次新增（2026-12-05 第 4 轮：Seed Audio 1.5 音频生成）
 
 - **接入方舟新模型**：火山方舟音频生成 1.5（`doubao-seed-audio-1-5-261128`），走 `POST /api/v3/contents/generations`，不再走旧版 OpenSpeech。后端新增 `dbSeedAudioGenerate()` 与路由 `/api/doubao/seed-audio`。

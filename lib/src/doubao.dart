@@ -2882,6 +2882,8 @@ Future<void> handleDbTtsStop(HttpRequest req) async {
 /// 支持「文本 / 文本+参考图 / 文本+参考音频」三类互斥任务。
 /// 限制：不支持纯音乐，提示词里必须写明台词，否则上游直接报错。
 const String DB_SEED_AUDIO_MODEL = 'doubao-seed-audio-1-5-261128';
+const String DB_SEED_AUDIO_V10_MODEL = 'seed-audio-1.0';
+const String DB_OPENSPEECH_BASE = 'https://openspeech.bytedance.com';
 
 /// 调一次 Seed Audio 1.5，把生成结果落盘并返回可播放地址。
 /// [imageDataUrl] 形如 `data:image/png;base64,...`（图片与音频/视频互斥）。
@@ -2896,12 +2898,19 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   int pitchRate = 0,
   bool subtitles = true,
   bool watermark = false,
+  String version = '1.5',
 }) async {
+  final ver = version.trim();
+  if (ver != '1.5' && ver != '1.0') {
+    throw Exception('不支持的音频模型版本：$version（仅 1.0 / 1.5）');
+  }
   var text = prompt.trim();
   if (text.isEmpty) {
     throw Exception('提示词不能为空');
   }
-  if (text.length > 10000) text = text.substring(0, 10000);
+  // 1.0 提示词上限 3000 字符，1.5 为 10000
+  final textLimit = ver == '1.0' ? 3000 : 10000;
+  if (text.length > textLimit) text = text.substring(0, textLimit);
   final img = imageDataUrl.trim();
   final refs = referenceAudios
       .map((e) => e.trim())
@@ -2911,8 +2920,10 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   if (img.isNotEmpty && refs.isNotEmpty) {
     throw Exception('参考图片不能与参考音频同时传入');
   }
-  if (refs.length > 6) {
-    throw Exception('参考音频最多 6 段');
+  // 1.0 最多 3 段参考音频，1.5 最多 6 段
+  final maxRefs = ver == '1.0' ? 3 : 6;
+  if (refs.length > maxRefs) {
+    throw Exception('参考音频最多 $maxRefs 段');
   }
   for (final a in refs) {
     final isHttp = a.startsWith('http://') || a.startsWith('https://');
@@ -2920,8 +2931,26 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     if (!isHttp && !isData) {
       throw Exception('参考音频必须是音频文件或可访问的 URL');
     }
-    // 15MB 原始字节经 base64 约 20MB 字符，超限直接拒绝，避免请求体被打爆
-    if (a.length > 20000000) throw Exception('单个参考音频不能超过 15MB');
+    // 1.0 单段上限 10MB，1.5 为 15MB；base64 膨胀约 1.34 倍
+    final maxChars = (ver == '1.0' ? 10 : 15) * 1000 * 1000 * 4 ~/ 3;
+    if (a.length > maxChars) {
+      throw Exception('单个参考音频不能超过 ${ver == '1.0' ? 10 : 15}MB');
+    }
+  }
+
+  if (ver == '1.0') {
+    return _seedAudioV10(
+      text: text,
+      img: img,
+      refs: refs,
+      fmtInput: outputFormat,
+      sampleRate: sampleRate,
+      speechRate: speechRate,
+      loudnessRate: loudnessRate,
+      pitchRate: pitchRate,
+      subtitles: subtitles,
+      watermark: watermark,
+    );
   }
 
   final content = <Map<String, dynamic>>[
@@ -2967,10 +2996,9 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   }
 
   final cfg = getDbConfig();
-  final key = cfg.apiKey.trim().isNotEmpty
-      ? cfg.apiKey.trim()
-      : cfg.audioGenApiKey.trim();
-  if (key.isEmpty) throw Exception('未配置方舟 API Key');
+  // 1.5 只认方舟 Key；OpenSpeech Key 属于 1.0，不能拿来试 1.5，避免串额度
+  final key = cfg.apiKey.trim();
+  if (key.isEmpty) throw Exception('未配置方舟 API Key（Seed Audio 1.5）');
 
   final res = await _httpRaw(
     'POST',
@@ -3041,7 +3069,122 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     'format': fmt,
     'durationMs': intArgDefault(usage, 'duration_ms', 0),
     'srt': srt,
+    'version': '1.5',
+    'model': DB_SEED_AUDIO_MODEL,
   };
+}
+
+/// Seed Audio 1.0：OpenSpeech 接口，与 1.5 的方舟接口完全隔离。
+/// 只读取音频生成专用 Key（audioGenApiKey），不会拿方舟 Key 去试，
+/// 避免同一份额度被错误扣到别的服务上。
+Future<Map<String, dynamic>> _seedAudioV10({
+  required String text,
+  required String img,
+  required List<String> refs,
+  required String fmtInput,
+  required int sampleRate,
+  required int speechRate,
+  required int loudnessRate,
+  required int pitchRate,
+  required bool subtitles,
+  required bool watermark,
+}) async {
+  final cfg = getDbConfig();
+  final key = cfg.audioGenApiKey.trim();
+  if (key.isEmpty) {
+    throw Exception('未配置 Seed Audio 1.0 的 API Key（音频生成 Key）');
+  }
+  final references = <Map<String, dynamic>>[];
+  if (img.isNotEmpty) references.add({'image_data': _stripDataUrl(img)});
+  for (final a in refs) {
+    references.add({'audio_data': _stripDataUrl(a)});
+  }
+  final fmt = <String>{'wav', 'mp3', 'pcm', 'ogg_opus'}.contains(fmtInput)
+      ? fmtInput
+      : 'mp3';
+  final rate = <int>[8000, 16000, 24000, 32000, 40000, 44100, 48000]
+          .contains(sampleRate)
+      ? sampleRate
+      : 44100;
+  final body = <String, dynamic>{
+    'model': DB_SEED_AUDIO_V10_MODEL,
+    'text_prompt': text,
+    if (references.isNotEmpty) 'references': references,
+    'audio_config': <String, dynamic>{
+      'format': fmt,
+      'sample_rate': rate,
+      'speech_rate': speechRate.clamp(-50, 100),
+      'loudness_rate': loudnessRate.clamp(-50, 100),
+      'pitch_rate': pitchRate.clamp(-12, 12),
+      'enable_subtitle': subtitles,
+    },
+    'watermark': <String, dynamic>{'aigc_watermark': watermark},
+  };
+  final res = await _httpRaw(
+    'POST',
+    '$DB_OPENSPEECH_BASE/api/v3/tts/create',
+    headers: <String, String>{
+      'Content-Type': 'application/json',
+      'X-Api-Key': key,
+    },
+    body: utf8.encode(jsonEncode(body)),
+    timeout: const Duration(minutes: 6),
+  );
+  if (res.code != 200) {
+    throw Exception('Seed Audio 1.0 生成失败：${_errFromBytes(res.bytes)}');
+  }
+  final j = asMap(jsonDecode(utf8.decode(res.bytes, allowMalformed: true)));
+  final msg = mStr(j, 'message');
+  if (mStr(j, 'audio').isEmpty && mStr(j, 'url').isEmpty) {
+    throw Exception('Seed Audio 1.0 生成失败：${msg.isEmpty ? '未返回音频' : msg}');
+  }
+  List<int> bytes;
+  final remoteUrl = mStr(j, 'url');
+  if (remoteUrl.isNotEmpty) {
+    final dl = await _httpRaw('GET', remoteUrl,
+        timeout: const Duration(minutes: 3));
+    if (dl.code != 200 || dl.bytes.length < 200) {
+      throw Exception('Seed Audio 1.0 音频下载失败（HTTP ${dl.code}）');
+    }
+    bytes = dl.bytes;
+  } else {
+    try {
+      bytes = base64Decode(mStr(j, 'audio'));
+    } catch (_) {
+      throw Exception('Seed Audio 1.0 返回的音频无法解码');
+    }
+  }
+  final mime = switch (fmt) {
+    'wav' => 'audio/wav',
+    'ogg_opus' => 'audio/ogg',
+    'pcm' => 'audio/pcm',
+    _ => 'audio/mpeg',
+  };
+  final meta = saveDbBlob(
+    bytes,
+    'seed_audio_v10_${fmtStamp14(DateTime.now())}.$fmt',
+    mime,
+    'audio',
+    source: 'seed-audio-1.0',
+    prompt: truncateRunes(text, 120),
+  );
+  final durSec = (j['duration'] is num) ? (j['duration'] as num).toDouble() : 0.0;
+  return <String, dynamic>{
+    'success': true,
+    'file': _fileJson(meta),
+    'audioUrl': meta == null ? '' : '/api/ds-files/download?id=${meta.id}',
+    'format': fmt,
+    'durationMs': (durSec * 1000).round(),
+    'srt': '',
+    'version': '1.0',
+    'model': DB_SEED_AUDIO_V10_MODEL,
+  };
+}
+
+String _stripDataUrl(String v) {
+  final i = v.indexOf(',');
+  if (v.startsWith('data:') && i > 0) return v.substring(i + 1);
+  return v;
 }
 
 Future<void> handleDbSeedAudio(HttpRequest req) async {
@@ -3077,6 +3220,7 @@ Future<void> handleDbSeedAudio(HttpRequest req) async {
       pitchRate: intArgDefault(body, 'pitchRate', 0),
       subtitles: body['subtitles'] != false,
       watermark: body['watermark'] == true,
+      version: trimOr(mStr(body, 'version'), '1.5'),
     );
     await dsJSONOk(res, 200, out);
   } catch (e) {

@@ -251,8 +251,8 @@
         <!-- Seed Audio 1.5 音声生成 -->
         <div class="dsc-modal-overlay" id="dscSeedAudioOverlay">
             <div class="dsc-modal" style="max-width:520px;">
-                <div class="dsc-modal-title">🎙️ Seed Audio 1.5</div>
-                <div class="dsc-modal-sub" style="margin-bottom:10px;">1回の生成は最大6分です</div>
+                <div class="dsc-modal-title">🎙️ <span id="dscSeedTitleText">Seed Audio 1.5</span></div>
+                <div class="dsc-modal-sub" id="dscSeedLimit" style="margin-bottom:10px;">1回の生成は最大6分です</div>
                 <div class="dsc-field">
                     <textarea id="dscSeedPrompt" rows="5" placeholder="台詞を含む提示詞を入力（例：若い女性が…「こんにちは」）" style="resize:vertical;min-height:110px;"></textarea>
                 </div>
@@ -273,6 +273,14 @@
                     <span id="dscSeedAudioHint" class="dsc-seed-name">参考音声（任意・最大6件）</span>
                 </div>
                 <div id="dscSeedAudioList" class="dsc-seed-audio-list"></div>
+                <div class="dsc-seed-row">
+                    <label class="dsc-seed-label">モデル
+                        <select id="dscSeedVersion" class="dsc-seed-select">
+                            <option value="1.5" selected>Seed Audio 1.5 · 最大6分</option>
+                            <option value="1.0">Seed Audio 1.0 · 最大2分</option>
+                        </select>
+                    </label>
+                </div>
                 <div class="dsc-seed-row">
                     <label class="dsc-seed-label">形式
                         <select id="dscSeedFormat" class="dsc-seed-select">
@@ -1089,7 +1097,7 @@
 <script src="dsc-vocab.js?v=20261203-i18nfull3"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-doubao.js?v=20261203-callfix1"></script>
-<script src="dsc-seed-audio.js?v=20261205-seedaudio3"></script>
+<script src="dsc-seed-audio.js?v=20261205-seedaudio4"></script>
 <script src="audio-pcm.js?v=20261205-voicesink1"></script>
 <script src="kewe-voice-out.js?v=20261205-safetop1"></script>
 <script src="dsc-realtime-video.js?v=20261204-audiopipe3"></script>

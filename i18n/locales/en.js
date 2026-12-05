@@ -1624,4 +1624,11 @@ I18N.add('en',`
     プロンプトを入力してください|Please enter a prompt
     音声を読み込み中…|Reading audio…
     Seed Audio 1.5 音声生成|Seed Audio 1.5 audio generation
+    Seed Audio 1.5 · 最大6分|Seed Audio 1.5 · up to 6 min
+    Seed Audio 1.0 · 最大2分|Seed Audio 1.0 · up to 2 min
+    1回の生成は最大2分です|Each generation can be up to 2 minutes
+    音声は最大3件まで|Up to 3 audio clips
+    ファイルが大きすぎます（10MBまで）|File too large (max 10MB)
+    合計90秒までです|Total length up to 90 seconds
+    参考音声（任意・最大3件）|Reference audio (optional, up to 3)
 `);
