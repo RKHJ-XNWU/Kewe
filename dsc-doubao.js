@@ -551,6 +551,7 @@ var EDGE_VOICE_POOL = {
         if (old && old.getAttribute('data-lang') === lang()) return;
         if (old) {
             if (busy) return;
+            if (id === 'dscDbTranslateOverlay') stopTransAudio();
             if (old.parentNode) old.parentNode.removeChild(old);
         }
         builder();
@@ -567,6 +568,7 @@ var EDGE_VOICE_POOL = {
     function closeModal(id) {
         var ov = $(id);
         if (ov) ov.classList.remove('open');
+        if (id === 'dscDbTranslateOverlay') stopTransAudio();
         if (id === 'dscDbCallOverlay') stopCall();
         if (id === 'dscDbVideoOverlay' && S.pollTimer) {
             clearTimeout(S.pollTimer);
@@ -4889,7 +4891,7 @@ var EDGE_VOICE_POOL = {
     //        （音频被自动播放策略静默拦截、mp3 分片追加失败导致无声），
     //        现按要求回退到最稳妥的落盘播放，行为可预期、出错能看见。
     // ------------------------------------------------------------
-    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0, objectUrl: '' };
+    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0, objectUrl: '', token: 0 };
 
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
@@ -4912,8 +4914,12 @@ var EDGE_VOICE_POOL = {
         }
     }
 
-    /// 停掉翻译朗读正在播放的音频
-    function stopTransAudio() {
+    /// 停掉翻译朗读正在播放的音频。
+    /// [bump=false] 只清理当前播放、不作废正在请求的合成（换新音频时用）；
+    /// 默认会推进 token，关闭页面/手动停止时让尚未返回的请求作废。
+    function stopTransAudio(bump) {
+        if (!TRANS_AUDIO) return;
+        if (bump !== false) TRANS_AUDIO.token = (TRANS_AUDIO.token || 0) + 1;
         try {
             if (TRANS_AUDIO.audio) {
                 TRANS_AUDIO.audio.pause();
@@ -5027,11 +5033,16 @@ var EDGE_VOICE_POOL = {
         }
 
         var useVoice = getTTSVoiceForLang(lang);
+        // 先停掉上一段（不推进 token），再拿一个新 token 作废更早的合成请求：
+        // 用户连续点几行、或在加载中关闭翻译页时，迟到返回的 Blob 不能再出声。
+        stopTransAudio(false);
+        var token = ++TRANS_AUDIO.token;
         // ★ 页面已在后台：不要再走 <audio>（会被系统立刻掐掉），
         //   直接让 Termux 侧合成并播放，切回前台也能听到尾音。
         //   Termux 侧仍写 .tts_tmp，但播放结束/停止/启动时都会清理。
         if (typeof document !== 'undefined' && document.hidden) {
             stopTransAudio();
+            token = ++TRANS_AUDIO.token;
             TRANS_AUDIO.backend = true;
             TRANS_AUDIO.text = text;
             TRANS_AUDIO.voice = useVoice;
@@ -5039,9 +5050,11 @@ var EDGE_VOICE_POOL = {
                 method: 'POST',
                 body: { text: text, voice: useVoice, lang: lang }
             }).then(function (d) {
+                if (token !== TRANS_AUDIO.token) return;
                 if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
                 restore();
             }).catch(function (e) {
+                if (token !== TRANS_AUDIO.token) return;
                 toast(T('音声生成に失敗：{0}', e.message), 'error');
                 restore();
             });
@@ -5050,7 +5063,8 @@ var EDGE_VOICE_POOL = {
         apiAudio('/tts/raw', {
             text: text, voice: useVoice, lang: lang
         }).then(function (blob) {
-            stopTransAudio();
+            if (token !== TRANS_AUDIO.token) return;
+            stopTransAudio(false);
             var url = URL.createObjectURL(blob);
             var audio = new Audio(url);
             TRANS_AUDIO.audio = audio;
@@ -5075,6 +5089,7 @@ var EDGE_VOICE_POOL = {
                 restore();
             });
         }).catch(function (e) {
+            if (token !== TRANS_AUDIO.token) return;
             toast(T('音声生成に失敗：{0}', e.message), 'error');
             restore();
         });

@@ -35,6 +35,9 @@ has(dsc, 'function playCallAudio(src)', '通话播放支持 Blob/URL 两种来�
 has(dsc, 'URL.revokeObjectURL', 'Blob URL 播放结束/停止时释放');
 has(dsc, "outputFormat: 'wav'", 'Seed Audio 请求 WAV');
 has(dsc, 'stopTransAudio();\n            closeModal', '退出翻译页停止朗读');
+has(dsc, "if (id === 'dscDbTranslateOverlay') stopTransAudio();", '遮罩/X 关闭翻译页也停止朗读');
+has(dsc, 'var token = ++TRANS_AUDIO.token', '翻译朗读用代际号作废迟到请求');
+has(dsc, 'if (bump !== false)', '关闭页面时推进代际号');
 
 const dart = read('lib/src/doubao.dart');
 has(dart, 'audioFormatFromBytes', '音频落盘前识别真实文件头');
@@ -53,7 +56,7 @@ has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 const html = read('index.html');
 has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
 has(html, 'kewe-voice-out.js?v=20261205-loud4', '通话回环缓存已刷新');
-has(html, 'dsc-doubao.js?v=20261205-audiogen3', '翻译/音频生成脚本缓存已刷新');
+has(html, 'dsc-doubao.js?v=20261205-audiogen5', '翻译/音频生成脚本缓存已刷新');
 has(read('dsc-duplex.js'), 'forceSpeaker: true', '语音通话优先锁定外放');
 has(read('dsc-realtime-video.js'), 'forceSpeaker: true', '视频通话优先锁定外放');
 has(read('dsc-interpret.js'), 'forceSpeaker: true', '同传优先锁定外放');
