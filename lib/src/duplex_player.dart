@@ -25,6 +25,27 @@ import 'globals.dart';
 /// 与上游输出格式一致：24kHz / 16bit / 单声道
 const int duplexPcmRate = 24000;
 
+/// 对 24k/16bit/单声道 PCM 做数字增益 + 与前台一致的限峰。
+/// 外部播放器（ffplay/sox）本身没有 KewePcm 的 1.35 增益，这里补齐。
+Uint8List duplexApplyGain24k(Uint8List pcm, double gain) {
+  if (gain == 1.0 || pcm.length < 2) return pcm;
+  final out = Uint8List(pcm.length);
+  for (var i = 0; i + 1 < pcm.length; i += 2) {
+    final lo = pcm[i];
+    final hi = pcm[i + 1];
+    var v = lo | (hi << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    final g = v * gain;
+    final a = g.abs();
+    final limited = a <= 24576 ? a : 24576 + (a - 24576) / 20;
+    final iv = limited >= 32767 ? 32767 : limited.round();
+    v = g < 0 ? -iv : iv;
+    out[i] = v & 0xFF;
+    out[i + 1] = (v >> 8) & 0xFF;
+  }
+  return out;
+}
+
 /// 本地播放队列上限：约 10 秒音频。超过就丢帧，宁可断一下也不让内存涨。
 const int duplexMaxQueuedBytes = 512 * 1024;
 
@@ -188,12 +209,18 @@ Map<String, dynamic>? duplexTtsControl(String raw) {
 
 /// 一个本地播放器进程：启动 → 灌 PCM → 停止。
 class DuplexLocalPlayer implements DuplexAudioSink {
-  DuplexLocalPlayer({required this.tag, required this.spec, this.onExit});
+  DuplexLocalPlayer({
+    required this.tag,
+    required this.spec,
+    this.onExit,
+    this.gain = 1.0,
+  });
 
   @override
   final String tag;
   final DuplexPlayerSpec spec;
   final void Function(String reason)? onExit;
+  final double gain;
 
   Process? _proc;
   IOSink? _sink;
@@ -282,10 +309,11 @@ class DuplexLocalPlayer implements DuplexAudioSink {
       return false;
     }
     try {
-      s.add(pcm);
-      _bytes += pcm.length;
-      _queued += pcm.length;
-      final n = pcm.length;
+      final data = gain == 1.0 ? pcm : duplexApplyGain24k(pcm, gain);
+      s.add(data);
+      _bytes += data.length;
+      _queued += data.length;
+      final n = data.length;
       void done(Object? _) {
         _queued -= n;
         if (_queued < 0) _queued = 0;
@@ -357,7 +385,8 @@ class DuplexLocalAudio {
     // 后台存活比 sox 稳；有 ffplay 时不再让 AAudio 抢优先。
     final spec = await resolveDuplexPlayer();
     if (spec != null && (custom.isNotEmpty || spec.note == 'ffplay')) {
-      return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
+      return DuplexLocalPlayer(
+          tag: tag, spec: spec, onExit: onExit, gain: gain);
     }
     if (custom.isEmpty && AaudioPlayer.supported) {
       final native = AaudioPlayer(tag: tag, onExit: onExit, gain: gain);
@@ -367,7 +396,7 @@ class DuplexLocalAudio {
       await native.stop();
     }
     if (spec == null) return null;
-    return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
+    return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit, gain: gain);
   }
 
   static Future<DuplexPlaybackResult> enable(

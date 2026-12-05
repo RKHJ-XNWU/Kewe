@@ -174,6 +174,13 @@ Future<void> main() async {
       '24k→48k 每个采样重复一次');
   check(duplexUpsample24kTo48k(Uint8List(0)).isEmpty, '空帧重采样为空');
 
+  final gained = duplexApplyGain24k(
+      Uint8List.fromList(<int>[0x00, 0x40, 0x00, 0xC0]), 1.35);
+  check(gained.length == 4, '外部播放器增益不改变帧长');
+  check(gained[0] != 0x00 || gained[1] != 0x40, '外部播放器增益已生效');
+  check(duplexApplyGain24k(Uint8List.fromList(<int>[1, 2]), 1.0).length == 2,
+      '增益 1.0 原样返回');
+
   check(!AaudioPlayer.supported, '非 Android 环境不启用 AAudio');
   final aaudio = File('lib/src/android_aaudio.dart').readAsStringSync();
   check(
