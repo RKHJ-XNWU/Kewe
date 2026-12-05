@@ -290,7 +290,9 @@ class AaudioPlayer implements DuplexAudioSink {
 
       api.setDirection(builder, 0); // OUTPUT
       api.setFormat(builder, 1); // PCM_I16
-      api.setChannelCount(builder, 2);
+      // 视频通话用立体声，避免单声道在部分机型上只走一路/发闷；
+      // 语音通话保持原来的单声道，不改变其行为。
+      api.setChannelCount(builder, gain > 1.0 ? 2 : 1);
       api.setSampleRate(builder, _outRate);
       // NONE 给更大的硬件缓冲，后台/锁屏时更抗抖动；SHARED 不独占设备。
       api.setPerformanceMode(builder, 10);
@@ -331,7 +333,7 @@ class AaudioPlayer implements DuplexAudioSink {
       final after = want > 0
           ? (api.setBufferSizeInFrames?.call(_stream, want) ?? before)
           : before;
-      api.setVolume?.call(_stream, 1.0);
+      if (gain > 1.0) api.setVolume?.call(_stream, 1.0);
       final vol = api.getVolume?.call(_stream);
       logp('🔊 AAudio 输出：rate=$rate format=$fmt channels=$channels '
           'buffer=$before/$cap→$after volume=$vol');
@@ -340,7 +342,7 @@ class AaudioPlayer implements DuplexAudioSink {
         await _closeStream();
         return 'AAudio 启动失败（code=$started）';
       }
-      api.setVolume?.call(_stream, 1.0);
+      if (gain > 1.0) api.setVolume?.call(_stream, 1.0);
       // 少数机型只允许在 start 之后改 buffer，启动后再落一次并记录真实值。
       if (want > 0) {
         final startedBuf =
