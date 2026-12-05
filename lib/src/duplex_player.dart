@@ -346,11 +346,12 @@ class DuplexLocalAudio {
   /// 优先进程内 AAudio（不依赖 PulseAudio），失败/不可用时回退外部播放器。
   static Future<DuplexAudioSink?> _createSink(
     String tag,
-    void Function(String reason)? onExit,
-  ) async {
+    void Function(String reason)? onExit, {
+    double gain = 1.0,
+  }) async {
     final custom = (Platform.environment['KEWE_CALL_PLAYER'] ?? '').trim();
     if (custom.isEmpty && AaudioPlayer.supported) {
-      final native = AaudioPlayer(tag: tag, onExit: onExit);
+      final native = AaudioPlayer(tag: tag, onExit: onExit, gain: gain);
       final err = await native.start();
       if (err == null) return native;
       logp('⚠️ AAudio 启动失败，回退外部播放器：$err');
@@ -364,6 +365,7 @@ class DuplexLocalAudio {
   static Future<DuplexPlaybackResult> enable(
     String tag, {
     void Function(String reason)? onExit,
+    double gain = 1.0,
   }) async {
     if ((Platform.environment['KEWE_LOCAL_PLAYER'] ?? '').trim() == '0') {
       return const DuplexPlaybackResult(
@@ -398,7 +400,7 @@ class DuplexLocalAudio {
           _tag = '';
           await old.stop();
         }
-        final sink = await _createSink(tag, onExit);
+        final sink = await _createSink(tag, onExit, gain: gain);
         if (_wanted != tag) {
           if (sink != null) await sink.stop();
           return const DuplexPlaybackResult(
@@ -461,9 +463,16 @@ class DuplexLocalAudio {
 
 /// 每条通话连接持有一个会话：绑定自身 tag，避免两路通话互相抢播放器。
 class DuplexLocalAudioSession {
-  DuplexLocalAudioSession({required this.tag, required this.notify});
+  DuplexLocalAudioSession({
+    required this.tag,
+    required this.notify,
+    this.gain = 1.0,
+  });
 
   final String tag;
+
+  /// 仅 AAudio 使用的数字增益；默认 1.0，视频通话传 1.35 对齐前台。
+  final double gain;
 
   /// 播放器异常退出时通知上层（上层负责告知浏览器并交还播放权）
   final void Function(String reason) notify;
@@ -471,7 +480,7 @@ class DuplexLocalAudioSession {
   bool get active => DuplexLocalAudio.isActiveFor(tag);
 
   Future<DuplexPlaybackResult> enable() =>
-      DuplexLocalAudio.enable(tag, onExit: notify);
+      DuplexLocalAudio.enable(tag, onExit: notify, gain: gain);
 
   Future<void> disable() => DuplexLocalAudio.disable(tag);
 

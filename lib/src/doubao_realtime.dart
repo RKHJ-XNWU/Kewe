@@ -839,6 +839,8 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   late final DuplexLocalAudioSession localAudio;
   localAudio = DuplexLocalAudioSession(
     tag: 'video-${identityHashCode(client)}',
+    // 前台视频通话 KewePcm 用 baseGain=1.35，后台 AAudio 必须对齐，否则偏小。
+    gain: 1.35,
     notify: (reason) {
       sendClient(<String, dynamic>{
         'type': 'kewe.playback',

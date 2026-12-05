@@ -16,6 +16,7 @@
 //   · 任何一步失败都如实返回错误，由上层回退到外部播放器。
 // ============================================================
 
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -25,18 +26,40 @@ import 'globals.dart';
 
 /// 把 24k / 16bit / 单声道 PCM 线性翻倍到 48k（每个采样重复一次）。
 /// 纯函数，便于在无 Android 环境做回归。
-Uint8List duplexUpsample24kTo48k(Uint8List pcm) {
+Uint8List duplexUpsample24kTo48k(
+  Uint8List pcm, {
+  int channels = 1,
+  double gain = 1.0,
+}) {
   final samples = pcm.length ~/ 2;
-  if (samples == 0) return Uint8List(0);
-  final out = Uint8List(samples * 4);
+  if (samples == 0 || channels < 1) return Uint8List(0);
+  // 每个输入采样 → 2 个 48k 帧 → channels 个声道，每声道 2 字节。
+  final bytesPerSample = 4 * channels;
+  final out = Uint8List(samples * bytesPerSample);
   for (var i = 0; i < samples; i++) {
     final lo = pcm[i * 2];
     final hi = pcm[i * 2 + 1];
-    final o = i * 4;
-    out[o] = lo;
-    out[o + 1] = hi;
-    out[o + 2] = lo;
-    out[o + 3] = hi;
+    var v = lo | (hi << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    if (gain != 1.0) {
+      final g = v * gain;
+      final a = g.abs();
+      // 与前台 `KewePcm` 的 -2.5dB / ratio 20 限峰对齐：正常语音线性放大，
+      // 只有峰值被压住，避免 16bit 硬削波产生破音。
+      final limited = a <= 24576 ? a : 24576 + (a - 24576) / 20;
+      final iv = limited >= 32767 ? 32767 : limited.round();
+      v = g < 0 ? -iv : iv;
+    }
+    final outLo = v & 0xFF;
+    final outHi = (v >> 8) & 0xFF;
+    var o = i * bytesPerSample;
+    for (var f = 0; f < 2; f++) {
+      for (var c = 0; c < channels; c++) {
+        out[o] = outLo;
+        out[o + 1] = outHi;
+        o += 2;
+      }
+    }
   }
   return out;
 }
@@ -66,6 +89,13 @@ class _AaudioApi {
   late final int Function(Pointer<Void>) closeStream;
   late final int Function(Pointer<Void>, Pointer<Uint8>, int, int) write;
   late final int Function(Pointer<Void>) getSampleRate;
+  int Function(Pointer<Void>)? getChannelCount;
+  int Function(Pointer<Void>)? getFormat;
+  int Function(Pointer<Void>)? getBufferCapacityInFrames;
+  int Function(Pointer<Void>)? getBufferSizeInFrames;
+  int Function(Pointer<Void>, int)? setBufferSizeInFrames;
+  void Function(Pointer<Void>, double)? setVolume;
+  double Function(Pointer<Void>)? getVolume;
 
   late final Pointer<Void> Function(int) malloc;
   late final void Function(Pointer<Void>) free;
@@ -105,6 +135,30 @@ class _AaudioApi {
             Pointer<Void>, Pointer<Uint8>, int, int)>('AAudioStream_write');
     getSampleRate = _lib.lookupFunction<Int32 Function(Pointer<Void>),
         int Function(Pointer<Void>)>('AAudioStream_getSampleRate');
+    getChannelCount = _optionalInt('AAudioStream_getChannelCount');
+    getFormat = _optionalInt('AAudioStream_getFormat');
+    getBufferCapacityInFrames =
+        _optionalInt('AAudioStream_getBufferCapacityInFrames');
+    getBufferSizeInFrames = _optionalInt('AAudioStream_getBufferSizeInFrames');
+    try {
+      setBufferSizeInFrames = _lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Int32),
+          int Function(Pointer<Void>, int)>('AAudioStream_setBufferSizeInFrames');
+    } catch (_) {
+      setBufferSizeInFrames = null;
+    }
+    try {
+      setVolume = _lib.lookupFunction<Void Function(Pointer<Void>, Float),
+          void Function(Pointer<Void>, double)>('AAudioStream_setVolume');
+    } catch (_) {
+      setVolume = null;
+    }
+    try {
+      getVolume = _lib.lookupFunction<Float Function(Pointer<Void>),
+          double Function(Pointer<Void>)>('AAudioStream_getVolume');
+    } catch (_) {
+      getVolume = null;
+    }
 
     final mallocFn = _lookupMalloc();
     malloc = mallocFn.$1;
@@ -132,6 +186,15 @@ class _AaudioApi {
     throw UnsupportedError('libc malloc/free 不可用');
   }
 
+  int Function(Pointer<Void>)? _optionalInt(String name) {
+    try {
+      return _lib.lookupFunction<Int32 Function(Pointer<Void>),
+          int Function(Pointer<Void>)>(name);
+    } catch (_) {
+      return null;
+    }
+  }
+
   void Function(Pointer<Void>, int) _voidInt(String name) =>
       _lib.lookupFunction<Void Function(Pointer<Void>, Int32),
           void Function(Pointer<Void>, int)>(name);
@@ -139,11 +202,12 @@ class _AaudioApi {
 
 /// 进程内 AAudio 播放器；接口与 [DuplexLocalPlayer] 保持一致。
 class AaudioPlayer implements DuplexAudioSink {
-  AaudioPlayer({required this.tag, this.onExit});
+  AaudioPlayer({required this.tag, this.onExit, this.gain = 1.0});
 
   static const int _outRate = 48000;
   static const int _bytesPerFrame = 2;
-  static const int _maxQueuedBytes = _outRate * _bytesPerFrame ~/ 4; // 250ms
+  int get _maxQueuedBytes =>
+      _outRate * _bytesPerFrame * _channels ~/ 4; // 250ms
 
   static bool? _supported;
 
@@ -172,6 +236,9 @@ class AaudioPlayer implements DuplexAudioSink {
   final String tag;
   final void Function(String reason)? onExit;
 
+  /// 数字增益：视频通话前台 KewePcm 用 1.35，后台必须对齐。
+  final double gain;
+
   Pointer<Void> _stream = nullptr;
   Pointer<Uint8> _buf = nullptr;
   int _bufCap = 0;
@@ -180,6 +247,8 @@ class AaudioPlayer implements DuplexAudioSink {
   bool _notified = false;
   int _bytes = 0;
   int _stallWrites = 0;
+  int _channels = 1;
+  Timer? _pump;
 
   final List<Uint8List> _queue = <Uint8List>[];
   int _queuedBytes = 0;
@@ -221,7 +290,7 @@ class AaudioPlayer implements DuplexAudioSink {
 
       api.setDirection(builder, 0); // OUTPUT
       api.setFormat(builder, 1); // PCM_I16
-      api.setChannelCount(builder, 1);
+      api.setChannelCount(builder, 2);
       api.setSampleRate(builder, _outRate);
       // NONE 给更大的硬件缓冲，后台/锁屏时更抗抖动；SHARED 不独占设备。
       api.setPerformanceMode(builder, 10);
@@ -246,20 +315,40 @@ class AaudioPlayer implements DuplexAudioSink {
       if (_stream == nullptr) return 'AAudio 输出流为空';
 
       final rate = api.getSampleRate(_stream);
-      if (rate != _outRate) {
+      final fmt = api.getFormat?.call(_stream) ?? 1;
+      final channels = api.getChannelCount?.call(_stream) ?? 2;
+      if (rate != _outRate || fmt != 1 || channels < 1) {
         await _closeStream();
-        return 'AAudio 实际采样率 $rate，不支持 48000';
+        return 'AAudio 输出参数不支持（rate=$rate format=$fmt channels=$channels）';
       }
+      _channels = channels;
+      final cap = api.getBufferCapacityInFrames?.call(_stream) ?? 0;
+      final before = api.getBufferSizeInFrames?.call(_stream) ?? 0;
+      final want = cap > 0 ? (cap < 4800 ? cap : 4800) : 0;
+      final after = want > 0
+          ? (api.setBufferSizeInFrames?.call(_stream, want) ?? before)
+          : before;
+      api.setVolume?.call(_stream, 1.0);
+      final vol = api.getVolume?.call(_stream);
+      logp('🔊 AAudio 输出：rate=$rate format=$fmt channels=$channels '
+          'buffer=$before/$cap→$after volume=$vol');
       final started = api.requestStart(_stream);
       if (started != 0) {
         await _closeStream();
         return 'AAudio 启动失败（code=$started）';
       }
+      api.setVolume?.call(_stream, 1.0);
       _ready = true;
       _bytes = 0;
       _stallWrites = 0;
       _queue.clear();
       _queuedBytes = 0;
+      // 不能只在收到网络音频帧时才写：上游常按 100～200ms 突发下发，
+      // 只靠 feed 会把 AAudio 缓冲一次性灌满然后长时间没数据，听感就是断续。
+      _pump?.cancel();
+      _pump = Timer.periodic(const Duration(milliseconds: 5), (_) {
+        if (_ready) _drain();
+      });
       return null;
     } catch (e) {
       await _closeStream();
@@ -271,7 +360,8 @@ class AaudioPlayer implements DuplexAudioSink {
   @override
   bool feed(Uint8List pcm) {
     if (!_ready || _closed || pcm.isEmpty) return false;
-    final out = duplexUpsample24kTo48k(pcm);
+    // 前台视频通话 KewePcm 用 baseGain=1.35；后台必须对齐，否则明显偏小。
+    final out = duplexUpsample24kTo48k(pcm, channels: _channels, gain: gain);
     if (out.isEmpty) return false;
     _queue.add(out);
     _queuedBytes += out.length;
@@ -287,7 +377,8 @@ class AaudioPlayer implements DuplexAudioSink {
     final api = _AaudioApi.instance;
     while (_queue.isNotEmpty) {
       final chunk = _queue.first;
-      final frames = chunk.length ~/ _bytesPerFrame;
+      final frameBytes = _bytesPerFrame * _channels;
+      final frames = chunk.length ~/ frameBytes;
       if (frames <= 0) {
         _queue.removeAt(0);
         _queuedBytes -= chunk.length;
@@ -326,7 +417,7 @@ class AaudioPlayer implements DuplexAudioSink {
         _queue.removeAt(0);
         _queuedBytes -= chunk.length;
       } else {
-        final rest = Uint8List.fromList(chunk.sublist(done * _bytesPerFrame));
+        final rest = Uint8List.fromList(chunk.sublist(done * frameBytes));
         _queue[0] = rest;
         _queuedBytes -= chunk.length - rest.length;
         break;
@@ -346,6 +437,8 @@ class AaudioPlayer implements DuplexAudioSink {
     if (!_ready || _notified) return;
     _ready = false;
     _notified = true;
+    _pump?.cancel();
+    _pump = null;
     logp('🔇 $reason');
     try {
       onExit?.call(reason);
@@ -370,6 +463,8 @@ class AaudioPlayer implements DuplexAudioSink {
     if (_closed) return;
     _closed = true;
     _ready = false;
+    _pump?.cancel();
+    _pump = null;
     _queue.clear();
     _queuedBytes = 0;
     await _closeStream();
