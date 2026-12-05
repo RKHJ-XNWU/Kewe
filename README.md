@@ -56,7 +56,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
   - `KEWE_AAUDIO=0` 可关闭；`KEWE_CALL_PLAYER` 自定义播放器仍优先于 AAudio。
 - **修复（语音朗读）**：`backend_tts.dart` 的后端朗读改为**优先 `termux-media-player`**（Termux:API 的 Android MediaPlayer），`ffplay` 降为第二选择。这样即使 ffplay 存在，也不会再因为 PulseAudio 被回收而中断朗读。
 - **同声传译**：沿用页面隐藏 `<audio>` 媒体流 + WebRTC 回环 + 8 秒音频上下文心跳，不经过 PulseAudio 子进程，本轮不改协议；通话/同传的 Termux wake lock 保持不变。
-- **验证**：`tool/aaudio_player_test.dart` 用 Linux `libaaudio.so` 桩跑通建流/写入/停止 12 项（先 `gcc -shared -fPIC -O2 -o /tmp/aaudio-stub/libaaudio.so tool/aaudio_stub.c`，再 `LD_LIBRARY_PATH=/tmp/aaudio-stub KEWE_AAUDIO_TEST=1 dart run tool/aaudio_player_test.dart`）；`tool/duplex_player_test.dart` 扩到 57 项（含 AAudio 探测、24k→48k、回退顺序、朗读优先 MediaPlayer）；全量 9 个 Dart 回归与 `dart analyze` 全绿。
+- **验证**：`tool/duplex_player_test.dart` 扩到 57 项（含 AAudio 探测、24k→48k、回退顺序、朗读优先 MediaPlayer）；全量 Dart 回归与 `dart analyze` 全绿。仓库不保留任何 `.c` 测试桩。
 
 ## 本次修复（2026-12-05：外部提示词注入改为一条一文件）
 
