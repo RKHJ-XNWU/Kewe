@@ -47,7 +47,7 @@ class BackendTts {
   /// 删除临时音频。Android 上播放器/MediaPlayer 可能还持有文件：
   /// 先截断到 0 字节，保证即使 unlink 一时失败也不会继续占磁盘；
   /// 再尝试删除，失败后短延迟重试，仍失败就如实记日志，留给启动清理。
-  static Future<void> _removeFile(String path) async {
+  static Future<void> _removeFile(String path, {bool cleanDir = true}) async {
     if (path.isEmpty) return;
     final f = File(path);
     try {
@@ -69,7 +69,7 @@ class BackendTts {
     } catch (e) {
       logp('⚠️ 临时朗读文件清理异常：$path ($e)');
     }
-    await _removeEmptyTempDir();
+    if (cleanDir) await _removeEmptyTempDir();
   }
 
   static Future<void> _removeEmptyTempDirAt(Directory dir) async {
@@ -116,7 +116,7 @@ class BackendTts {
         await for (final ent in dir.list(followLinks: false)) {
           if (ent is! File) continue;
           if (!all && ent.path == _file) continue;
-          await _removeFile(ent.path);
+          await _removeFile(ent.path, cleanDir: false);
         }
         await _removeEmptyTempDirAt(dir);
       } catch (e) {
