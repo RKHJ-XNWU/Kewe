@@ -108,6 +108,7 @@ Future<DuplexPlayerSpec?> resolveDuplexPlayer({
           '-autoexit',
           '-fflags',
           'nobuffer',
+          '-infbuf',
           '-f',
           's16le',
           '-ar',
