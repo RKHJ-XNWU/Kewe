@@ -340,7 +340,8 @@ class AaudioPlayer implements DuplexAudioSink {
       final rate = api.getSampleRate(_stream);
       final fmt = api.getFormat?.call(_stream) ?? 1;
       final channels = api.getChannelCount?.call(_stream) ?? wantChannels;
-      if (rate != _outRate || fmt != 1 || channels < 1) {
+      // format=0（UNSPECIFIED）也接受：请求的就是 PCM_I16，部分旧实现不回填。
+      if (rate != _outRate || (fmt != 0 && fmt != 1) || channels < 1) {
         await _closeStream();
         return 'AAudio 输出参数不支持（rate=$rate format=$fmt channels=$channels）';
       }
