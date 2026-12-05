@@ -70,9 +70,9 @@
         playGain: null,
         // 译文播报底增益。浏览器无法读取/修改系统通话音量，但把输出挂到
         // <audio> 媒体流后，手机侧键/媒体音量会直接控制它。
-        // 2026-12-05：上游 AST 译文电平实测仍偏小，2.1 倍不够；底增益提到 5.0，
+        // 2026-12-05：上游 AST 译文电平实测仍偏小；底增益提到 8.0，
         // 再由句级自适应把弱句补到接近满刻度，峰值交给限峰器。
-        playBaseGain: 5.0,
+        playBaseGain: 8.0,
         // ★ 同传音量修复：上游译文电平本身偏小，旧的固定 2.1 倍
         //   遇到 -20dBFS 的弱句仍然听不清。这里在固定底增益之后再加一级
         //   自适应响度：按最近峰值把译文拉到接近满刻度，再把上限交给限峰器，
@@ -1083,16 +1083,16 @@
                 else V.peakEnv = V.peakEnv * 0.985 + pk * 0.015;
             }
             if (voiced && !V.sentActive && V.normGain && V.sentPeak > 0.01) {
-                // 一句只定一次增益：目标峰值 0.92；总增益允许到 10 倍，
+                // 一句只定一次增益：目标峰值 0.96；总增益允许到 16 倍，
                 // 弱句不再被旧的 1.6 倍总上限压回蚊子声。
                 // 句内冻结 → 不会把句中气声/停顿的底噪抬起来，也没有忽大忽小。
                 V.sentActive = true;
                 var baseG = Number(V.playBaseGain) || 1;
-                var want = (0.92 / V.sentPeak) / baseG;
+                var want = (0.96 / V.sentPeak) / baseG;
                 if (!(want > 0)) want = 1;
                 if (want > 2.0) want = 2.0;
                 if (want < 0.35) want = 0.35;
-                if (baseG * want > 10.0) want = 10.0 / baseG;
+                if (baseG * want > 16.0) want = 16.0 / baseG;
                 V.normCur = want;
                 try {
                     if (V.normGain.gain.setTargetAtTime) {
@@ -1665,7 +1665,7 @@
             if (V.playGain) {
                 V.playGain.gain.value = Number(V.playBaseGain) || 1;
                 try {
-                    // 译文外放是“对方能不能听见”的关键路径：固定 5.0 倍补偿
+                    // 译文外放是“对方能不能听见”的关键路径：固定 8.0 倍补偿
                     // 之后接自适应响度，再接限峰器只削过载峰值。
                     // ★ 旧实现是 -14dB / 10:1 的压缩器：它会把整段译文压到
                     //   -14dB 附近，正是“同传声音特别小”的根因，已移除。

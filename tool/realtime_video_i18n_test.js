@@ -95,7 +95,9 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
 });
 
 test('video audio avoids clipping and mic bleed', () => {
-    assert(/playBaseGain:\s*2\.0/.test(js), 'video gain must not overdrive TTS');
+    assert(/playBaseGain:\s*6\.0/.test(js), 'video gain must be loud enough on phone speaker');
+    assert(js.includes('KeweVoiceOut.create'), 'video call must use the voice-call audio stream');
+    assert(!/requestLocalPlayback\(true\)/.test(js), 'video call must never hand playback to Termux');
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');
     assert(/micSink\.gain\.value = 0/.test(js), 'mic sink must be zero gain');
     assert(!/V\.proc\.connect\(V\.ac\.destination\)/.test(js), 'mic must never monitor to speakers');
@@ -145,10 +147,10 @@ test('long errors cannot cover the video', () => {
     assert(/\.dsc-vc-toast\.show\s*\{[^}]*pointer-events:\s*auto/.test(css), 'only visible toast should accept taps');
 });
 
-test('video audio follows hardware media volume and survives background', () => {
-    assert(!/dscVcPlayOut/.test(js) && !/sink: V\.playDest/.test(js), 'video output no longer goes through an audio element');
-    assert(!/sink: V\.playDest/.test(js), 'video output must not route through MediaStreamDestination (two clocks drift)');
-assert(js.includes('sink: ctx.destination'), 'video output goes straight to the audio context');
+test('video audio follows the voice-call stream and survives background', () => {
+    assert(js.includes('createMediaStreamDestination'), 'video output must build a media stream for the call path');
+    assert(js.includes('KeweVoiceOut.create'), 'video output must use the voice-call stream');
+    assert(/sink:\s*sink \|\| undefined/.test(js), 'video output must select the voice sink with a speaker fallback');
     assert(js.includes('startBgPulse'), 'video call needs a background audio pulse');
     assert(js.includes("navigator.mediaSession.playbackState = 'playing'"), 'media session must stay playing');
 });

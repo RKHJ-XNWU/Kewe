@@ -44,38 +44,85 @@ class BackendTts {
     return null;
   }
 
+  /// 删除临时音频。Android 上播放器/MediaPlayer 可能还持有文件：
+  /// 先截断到 0 字节，保证即使 unlink 一时失败也不会继续占磁盘；
+  /// 再尝试删除，失败后短延迟重试，仍失败就如实记日志，留给启动清理。
   static Future<void> _removeFile(String path) async {
     if (path.isEmpty) return;
+    final f = File(path);
     try {
-      final f = File(path);
-      if (await f.exists()) await f.delete();
-    } catch (_) {}
+      if (await f.exists()) {
+        try {
+          final raf = await f.open(mode: FileMode.write);
+          await raf.truncate(0);
+          await raf.close();
+        } catch (_) {}
+        try {
+          await f.delete();
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          try { await f.delete(); } catch (e) {
+            logp('⚠️ 临时朗读文件删除失败（已截断为 0 字节）：$path ($e)');
+          }
+        }
+      }
+    } catch (e) {
+      logp('⚠️ 临时朗读文件清理异常：$path ($e)');
+    }
     await _removeEmptyTempDir();
   }
 
-  /// 删除空的 .tts_tmp；目录本身不能一直留着。
-  static Future<void> _removeEmptyTempDir() async {
+  static Future<void> _removeEmptyTempDirAt(Directory dir) async {
     try {
-      final dir = Directory('$DATA_DIR/.tts_tmp');
       if (!await dir.exists()) return;
-      if (await dir.list().isEmpty) await dir.delete();
+      if (await dir.list(followLinks: false).isEmpty) await dir.delete();
     } catch (_) {}
   }
 
-  /// 清理 .tts_tmp 里的孤儿临时文件。
-  /// [all] 为 true 时用于启动阶段（没有正在播放的文件），全部删除；
-  /// 否则保留当前正在播放的 _file，只删其它残留。
-  static Future<void> cleanupStale({bool all = false}) async {
-    final dir = Directory('$DATA_DIR/.tts_tmp');
-    if (!await dir.exists()) return;
+  /// 删除当前账号下空的 .tts_tmp；目录本身不能一直留着。
+  static Future<void> _removeEmptyTempDir() =>
+      _removeEmptyTempDirAt(Directory('$DATA_DIR/.tts_tmp'));
+
+  /// 所有可能落过朗读临时文件的目录：
+  /// 旧全局目录、当前账号目录、data/users 下每个账号目录。
+  /// 只在启动清理时使用；运行中的 _file 仍按当前账号路径处理。
+  static Future<List<Directory>> _allTtsTempDirs() async {
+    final paths = <String>{
+      '$BASE_DIR/.tts_tmp',
+      '$BASE_DIR/data/.tts_tmp',
+      '$DATA_DIR/.tts_tmp',
+    };
     try {
-      await for (final ent in dir.list(followLinks: false)) {
-        if (ent is! File) continue;
-        if (!all && ent.path == _file) continue;
-        try { await ent.delete(); } catch (_) {}
+      final users = Directory('$BASE_DIR/data/users');
+      if (await users.exists()) {
+        await for (final ent in users.list(followLinks: false)) {
+          if (ent is Directory) paths.add('${ent.path}/.tts_tmp');
+        }
       }
-      await _removeEmptyTempDir();
     } catch (_) {}
+    return paths.map((p) => Directory(p)).toList(growable: false);
+  }
+
+  /// 清理 .tts_tmp 里的孤儿临时文件。
+  /// [all] 为 true 时用于启动阶段（没有正在播放的文件），扫描所有账号并全部删除；
+  /// 否则保留当前正在播放的 _file，只删当前账号目录里的其它残留。
+  static Future<void> cleanupStale({bool all = false}) async {
+    final dirs = all
+        ? await _allTtsTempDirs()
+        : <Directory>[Directory('$DATA_DIR/.tts_tmp')];
+    for (final dir in dirs) {
+      if (!await dir.exists()) continue;
+      try {
+        await for (final ent in dir.list(followLinks: false)) {
+          if (ent is! File) continue;
+          if (!all && ent.path == _file) continue;
+          await _removeFile(ent.path);
+        }
+        await _removeEmptyTempDirAt(dir);
+      } catch (e) {
+        logp('⚠️ 清理朗读临时目录失败：${dir.path} ($e)');
+      }
+    }
   }
 
   /// termux-media-player 的 play 命令会立刻返回，没有播放结束回调；

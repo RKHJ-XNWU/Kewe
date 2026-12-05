@@ -76,8 +76,13 @@
         var el = doc.createElement('audio');
         el.autoplay = true;
         el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.setAttribute('aria-hidden', 'true');
         el.volume = 1;
-        el.style.display = 'none';
+        // 不能 display:none：部分 Android WebView 会把它当成“不可见媒体”
+        // 而不分配通话音频输出。用 1px 移出屏幕，媒体仍在正常播放。
+        el.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;' +
+            'pointer-events:none;left:-9999px;top:0';
         el.id = opts.id || 'keweVoiceOut';
         doc.body.appendChild(el);
 

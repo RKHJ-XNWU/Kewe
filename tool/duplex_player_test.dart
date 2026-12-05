@@ -152,11 +152,8 @@ Future<void> main() async {
       '后台播放时同一帧不再下发浏览器（避免双声道）');
 
   final js = File('dsc-duplex.js').readAsStringSync();
-  check(js.contains('requestLocalPlayback'), '语音前端有播放交接');
-  check(
-      js.contains("document.addEventListener('visibilitychange'") &&
-          js.contains('!!document.hidden'),
-      '切后台/回前台触发交接');
+  check(!js.contains('requestLocalPlayback(true)'), '语音通话不再切到后端播放');
+  check(js.contains('requestLocalPlayback(false)'), '切前后台都保持前端播放');
   check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
   check(js.contains("t === 'kewe.playback.audio'"), '前端消费「本机在出声」凭据');
 
@@ -176,8 +173,8 @@ Future<void> main() async {
       '后端朗读接口接到播放器');
 
   final vjs = File('dsc-realtime-video.js').readAsStringSync();
-  check(vjs.contains('requestLocalPlayback'), '视频前端有播放交接');
-  check(vjs.contains("t === 'kewe.playback'"), '视频前端处理交接回执');
+  check(!vjs.contains('requestLocalPlayback(true)'), '视频通话不再切到后端播放');
+  check(vjs.contains('KeweVoiceOut.create'), '视频通话走通话音量回环');
 
   // ---------- AAudio 进程内播放（不依赖 PulseAudio） ----------
   final up =

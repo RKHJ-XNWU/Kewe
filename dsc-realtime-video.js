@@ -91,7 +91,9 @@
         playComp: null,
         playDest: null,
         playEl: null,
-        playBaseGain: 2.0,
+        playBaseGain: 6.0,
+        voiceOut: null,
+        voiceDest: null,
         sources: [],
         nextTime: 0,
         gotAudio: false,
@@ -1103,17 +1105,42 @@
         var ctx = V.playCtx;
         if (!ctx || V.play) return;
         if (typeof window === 'undefined' || !window.KewePcm) return;
-        // ★ 输出改直连 AudioContext：以前走 MediaStreamDestination → <audio>，
-        //   AudioContext 与 audio 元素是两条独立时钟，安卓 WebView 下会缓慢漂移，
-        //   媒流体周期性补帧/丢帧，听感就是持续的滋滋声和偶发爆音。
-        //   语音通话本来就是直连 ctx.destination，这也是它没有杂音的原因。
-        //   媒体音量键对 AudioContext 输出同样生效，切后台也会被系统正常挂起。
+        // 视频通话也必须走「通话音量」，不能再用媒体音量。
+        // 和语音通话一致：PCM → 增益/限峰 → MediaStreamDestination
+        // → 本机 WebRTC 回环 → 隐藏 <audio> 播远端音轨。
+        // 回环建不起来时退回 ctx.destination，绝不静默变哑。
+        var sink = null;
+        if (window.KeweVoiceOut && window.KeweVoiceOut.enabled()) {
+            try {
+                V.voiceDest = ctx.createMediaStreamDestination();
+                V.voiceOut = window.KeweVoiceOut.create(V.voiceDest.stream, {
+                    id: 'dscVcVoiceOut',
+                    onFail: function () {
+                        if (V.play && window.KewePcm && window.KewePcm.setSink) {
+                            try { window.KewePcm.setSink(V.play, ctx.destination); } catch (e) {}
+                        }
+                    }
+                });
+                if (V.voiceOut) sink = V.voiceDest;
+            } catch (e) {
+                V.voiceOut = null;
+                V.voiceDest = null;
+                sink = null;
+            }
+        }
         V.play = window.KewePcm.create(ctx, {
             baseGain: Number(V.playBaseGain) || 1,
-            sink: ctx.destination
+            sink: sink || undefined
         });
         V.playGain = V.play.gain;
         V.playComp = V.play.comp;
+        if (V.voiceOut && V.voiceOut.ready) {
+            V.voiceOut.ready.then(function (ok) {
+                if (!ok && V.play && window.KewePcm && window.KewePcm.setSink) {
+                    try { window.KewePcm.setSink(V.play, ctx.destination); } catch (e) {}
+                }
+            });
+        }
     }
 
     function initAudio(stream) {
@@ -1404,6 +1431,9 @@
         V.play = null;
         V.playGain = null;
         V.playComp = null;
+        try { if (V.voiceOut) V.voiceOut.close(); } catch (e) {}
+        V.voiceOut = null;
+        V.voiceDest = null;
         try { if (V.proc) { V.proc.onaudioprocess = null; V.proc.disconnect(); } } catch (e) {}
         V.proc = null;
         try { if (V.micSink) V.micSink.disconnect(); } catch (e) {}
@@ -1969,6 +1999,9 @@
 
     // 后台播放交接：页面隐藏时把 PCM 交给服务端 Termux 播放器，回前台收回
     function requestLocalPlayback(on) {
+        // 通话固定前端播放：后端 Termux 播放器在后台会被系统杀死，
+        // 不再请求 local，只允许 remote（幂等）。
+        on = false;
         V.localAudioWant = !!on;
         if (!V.active || !V.ws || V.ws.readyState !== 1) return;
         if (V.localAudioPending) return;   // 等回执后按最新意图补发
@@ -2061,8 +2094,7 @@
             V.finished = false;
             V.startedAt = Date.now();
             startTimer();
-            // 页面本来就在后台时发起通话：直接交给本机播放器
-            if (document.hidden) requestLocalPlayback(true);
+            // 通话音频固定由前端播放；不再切到 Termux 后端播放器。
             setCenterStatus(tr('connected'));
             setCallStatusUi('listening');
             if (V.camOn && !V.camTimer) startFrameTimer();
@@ -3083,8 +3115,9 @@
                 requestWakeLock();
                 ensureMicAlive();
             }
-            // 播放交接：隐藏 → 交给服务端播放器；可见 → 收回页面内播放
-            requestLocalPlayback(!!document.hidden);
+            // 通话音频固定由前端播放；切前后台都让后端保持 remote，
+            // 避免 Termux 播放器被系统杀死后不断报错。
+            requestLocalPlayback(false);
             // 手机屏幕共享由服务端采集并注入上游，切后台不会中断；
             // 这里只关掉下行的预览帧，避免浏览器在后台堆积几十 MB 的 JPEG。
             if (V.adbSharing) {

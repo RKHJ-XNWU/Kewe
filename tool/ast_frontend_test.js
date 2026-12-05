@@ -572,7 +572,7 @@ test('AST defaults are 1.0x and server-side real-time voice clone', () => {
 
 test('seamless recovery and media-volume output are wired', () => {
     const src = fs.readFileSync(file, 'utf8');
-    assert(/playBaseGain:\s*5\.0/.test(src), 'AST output gain should not stay at the old 1.28');
+    assert(/playBaseGain:\s*8\.0/.test(src), 'AST output gain must be loud enough on phone speaker');
     // ★ 2026-12-03 同传音量修复：-14dB / 10:1 压缩器把整段译文压到很小，
     //   改为自适应响度 + 限峰器，峰值贴近满刻度但不过载。
     assert(/normGain/.test(src), 'AST output needs adaptive loudness');

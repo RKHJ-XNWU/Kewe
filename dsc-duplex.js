@@ -337,7 +337,7 @@
                 sink = null;
             }
         }
-        D.play = window.KewePcm.create(ctx, { baseGain: 4.0, sink: sink || undefined });
+        D.play = window.KewePcm.create(ctx, { baseGain: 8.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
                 if (!ok && D.play && window.KewePcm && window.KewePcm.setSink) {
@@ -596,18 +596,6 @@
             }
             // 回执期间用户又切了前后台：按最新意图补发，避免停在错误的一侧
             if (D.localAudioWant !== D.localAudio) requestLocalPlayback(D.localAudioWant);
-            // 播放器中途退出（页面仍在后台）时有限次自动重启：长通话不能因此哑掉。
-            // 只针对“启动成功后意外退出”，找不到播放器这类失败不重试。
-            if (m.ok === false && m.code === 'local_playback_stopped' && document.hidden) {
-                D.localAudioRetry = (D.localAudioRetry || 0) + 1;
-                if (D.localAudioRetry <= 3) {
-                    setTimeout(function () {
-                        if (document.hidden && D.active && !D.localAudio) {
-                            requestLocalPlayback(true);
-                        }
-                    }, 1500 * D.localAudioRetry);
-                }
-            }
             return;
         }
         if (t === 'conversation.item.input_audio_transcription.started') {
@@ -868,8 +856,7 @@
         ws.onopen = function () {
             D.active = true;
             D.connecting = false;
-            // 页面本来就在后台时发起通话：直接交给本机播放器，避免一开口就没声音
-            if (document.hidden) requestLocalPlayback(true);
+            // 通话音频固定由前端播放；不再切到 Termux 后端播放器。
             uiStatus(T('接続済み（全双工）'), 'listening');
             uiBubble('sys', T('全双工通話を開始しました。話しかけてください。'));
 
@@ -1257,6 +1244,9 @@
     //   回到前台 → 收回播放权，恢复页面内 AudioContext 播放。
     //   交接期间浏览器先停掉本地排程，避免两端同时出声。
     function requestLocalPlayback(on) {
+        // 通话固定前端播放：后端 Termux 播放器在后台会被系统杀死，
+        // 不再请求 local，只允许 remote（幂等）。
+        on = false;
         D.localAudioWant = !!on;
         if (!D.active || !D.ws || D.ws.readyState !== 1) return;
         if (D.localAudioPending) return;   // 等回执后按最新意图补发
@@ -1301,9 +1291,10 @@
             if (D.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(D.play);
         } catch (e0) {}
         resumeAudio();
-        // 每次真正回到前台都重新给足重试额度（后台一次崩溃不该永久扣次数）
+        // 通话音频固定由前端播放；切前后台都让后端保持 remote，
+        // 避免 Termux 播放器被系统杀死后不断报错。
         if (!document.hidden) D.localAudioRetry = 0;
-        requestLocalPlayback(!!document.hidden);
+        requestLocalPlayback(false);
     });
     window.addEventListener('pageshow', function () {
         if (D.active) resumeAudio();
