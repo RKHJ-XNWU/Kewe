@@ -388,6 +388,8 @@ Future<void> _serveMain(List<String> args) async {
   initDirs();
   // 启动时清掉上次进程遗留的朗读临时文件；.tts_tmp 不再永久残留。
   await BackendTts.cleanupStale(all: true);
+  // 备份/恢复的临时 tar 与 staging 目录也不能跨进程残留。
+  cleanupBackupTmpOnStartup();
 
   // 模块初始化（对齐 Go main() 的 init 顺序）
   initDsChatDir();

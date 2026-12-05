@@ -17,6 +17,32 @@ import 'sessions.dart';
 import 'search.dart';
 
 // ------------------------------------------------------------
+// 备份临时目录清理
+// ------------------------------------------------------------
+/// 启动时清掉上次进程遗留的备份/恢复临时目录。
+/// .backup_tmp 是专用目录，启动阶段不可能有正在传输的备份，可以整个删除；
+/// 需要时备份/恢复入口会重新创建。
+void cleanupBackupTmpOnStartup() {
+  final dir = Directory(BACKUP_TMP_DIR);
+  if (!dir.existsSync()) return;
+  try {
+    dir.deleteSync(recursive: true);
+    logp('🗑️ 已清理遗留备份临时目录: $BACKUP_TMP_DIR');
+  } catch (e) {
+    logp('⚠️ 清理遗留备份临时目录失败: $BACKUP_TMP_DIR ($e)');
+  }
+}
+
+/// 删除空的 .backup_tmp；非空时保留（仍有备份在传输中）。
+void _removeEmptyBackupTmpDir() {
+  try {
+    final dir = Directory(BACKUP_TMP_DIR);
+    if (!dir.existsSync()) return;
+    if (dir.listSync().isEmpty) dir.deleteSync(recursive: true);
+  } catch (_) {}
+}
+
+// ------------------------------------------------------------
 // tar 写入
 // ------------------------------------------------------------
 Uint8List _header({
@@ -212,9 +238,10 @@ Future<void> handleBackup(HttpRequest req) async {
   ensureDir(BACKUP_TMP_DIR);
   final tmpPath =
       '$BACKUP_TMP_DIR/backup_${DateTime.now().microsecondsSinceEpoch}.tar.gz';
+  final f = File(tmpPath);
 
   try {
-    final file = File(tmpPath).openSync(mode: FileMode.write);
+    final file = f.openSync(mode: FileMode.write);
     final gz = gzip.encoder.startChunkedConversion(_FileSink(file));
     final tar = TarWriter(gz);
 
@@ -247,25 +274,27 @@ Future<void> handleBackup(HttpRequest req) async {
       file.flushSync();
       file.closeSync();
     } catch (_) {}
-  } catch (e) {
+
+    if (!f.existsSync()) {
+      await errJson(res, 500, '无法打开临时文件');
+      return;
+    }
+    logp('✅ 备份完成: $filename (${f.lengthSync()} 字节)');
     try {
-      final f = File(tmpPath);
+      await serveFile(req, f, downloadName: filename, attachment: true);
+    } catch (e) {
+      // 客户端中断/连接异常时也必须走 finally 删除临时归档。
+      logp('⚠️ 备份文件发送失败: $e');
+    }
+  } catch (e) {
+    await errJson(res, 500, '归档创建失败: $e');
+  } finally {
+    // 无论发送成功、客户端中断还是归档失败，临时 tar 都不能留在 .backup_tmp。
+    try {
       if (f.existsSync()) f.deleteSync();
     } catch (_) {}
-    await errJson(res, 500, '归档创建失败: $e');
-    return;
+    _removeEmptyBackupTmpDir();
   }
-
-  final f = File(tmpPath);
-  if (!f.existsSync()) {
-    await errJson(res, 500, '无法打开临时文件');
-    return;
-  }
-  logp('✅ 备份完成: $filename (${f.lengthSync()} 字节)');
-  await serveFile(req, f, downloadName: filename, attachment: true);
-  try {
-    f.deleteSync();
-  } catch (_) {}
 }
 
 class _FileSink implements Sink<List<int>> {
@@ -563,5 +592,6 @@ Future<void> handleRestore(HttpRequest req) async {
     try {
       if (stagingRoot.existsSync()) stagingRoot.deleteSync(recursive: true);
     } catch (_) {}
+    _removeEmptyBackupTmpDir();
   }
 }
