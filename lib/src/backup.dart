@@ -44,6 +44,7 @@ void _removeEmptyBackupTmpDir() {
 }
 
 String _activeBackupPath = '';
+String _activeRestoreRoot = '';
 Timer? _backupJanitor;
 
 /// 运行期兜底：备份/恢复进程若异常退出、客户端长时间挂起，
@@ -62,6 +63,11 @@ void cleanupBackupTmpStale({Duration maxAge = const Duration(hours: 1)}) {
   try {
     for (final e in dir.listSync(recursive: true, followLinks: false)) {
       if (e.path == _activeBackupPath) continue;
+      if (_activeRestoreRoot.isNotEmpty &&
+          (e.path == _activeRestoreRoot ||
+              e.path.startsWith('$_activeRestoreRoot/'))) {
+        continue;
+      }
       if (e is Directory) {
         dirs.add(e);
         continue;
@@ -500,6 +506,7 @@ Future<void> handleRestore(HttpRequest req) async {
   final stamp = DateTime.now().microsecondsSinceEpoch;
   final stagingRoot = Directory('$BACKUP_TMP_DIR/restore_$stamp');
   final stagingData = Directory('${stagingRoot.path}/data');
+  _activeRestoreRoot = stagingRoot.path;
   var extracted = 0;
   var oldPath = '';
   try {
@@ -644,6 +651,7 @@ Future<void> handleRestore(HttpRequest req) async {
     try {
       if (stagingRoot.existsSync()) stagingRoot.deleteSync(recursive: true);
     } catch (_) {}
+    _activeRestoreRoot = '';
     _removeEmptyBackupTmpDir();
   }
 }
