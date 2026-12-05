@@ -247,6 +247,26 @@ Map<String, dynamic> _asMap(Object? v) => v is Map
 String _str(Object? v) => v == null ? '' : '$v'.trim();
 
 // ------------------------------------------------------------
+// 审核参数：降低安全审核误拦截
+//   · strict_audit=false：由「严格审核」切换为「普通审核」，
+//     明显减少画面里偶然出现敏感内容就整段回答「无法回答」的误判；
+//   · audit_response：命中审核时的兜底话术，替换默认生硬拒绝，
+//     避免一句话把整通对话卡死。
+//   ⚠ 只做补齐（putIfAbsent），不覆盖调用方/前端已显式给出的值。
+// ------------------------------------------------------------
+/// 命中安全审核时的默认兜底话术
+const String dbAuditSoftResponse = '这部分内容我不方便展开，我们先看别的吧。';
+
+/// 把审核参数补齐进 extension.dialog.extra，返回该 extra（已写回 dialog）
+Map<String, dynamic> _dbApplyAuditExtra(Map<String, dynamic> dialog) {
+  final extra = _asMap(dialog['extra']);
+  extra.putIfAbsent('strict_audit', () => false);
+  extra.putIfAbsent('audit_response', () => dbAuditSoftResponse);
+  dialog['extra'] = extra;
+  return extra;
+}
+
+// ------------------------------------------------------------
 // 上行帧处理：为 session.create 补齐协议默认参数
 //   其余事件（音频 / 判停 / 打断 / 上下文 …）原样透传。
 // ------------------------------------------------------------
@@ -331,10 +351,12 @@ String dbPrepareUpstream(
   //     · volc_websearch_type：web_custom_api（豆包搜索 Custom 版）/ web_global_api（Global 版）
   //     · volc_websearch_api_key：融合信息搜索 API Key（开启联网后需配置）
   //   语速不走 extension，已放到 session.audio.output.speed。
-  if (cfg.duplexMusic || cfg.duplexWebsearch) {
+  //   同一 extra 里再补齐审核参数（strict_audit / audit_response），
+  //   唱歌与联网仍严格按原开关决定是否写入，原有行为不变。
+  {
     final extension = _asMap(session['extension']);
     final dialog = _asMap(extension['dialog']);
-    final extra = _asMap(dialog['extra']);
+    final extra = _dbApplyAuditExtra(dialog);
     if (cfg.duplexMusic) {
       extra['enable_music'] = true;
     }
@@ -436,6 +458,10 @@ String dbPrepareVideoUpstream(
       extra['volc_websearch_api_key'] = cfg.duplexWebsearchApiKey.trim();
     }
   }
+  // 审核参数同样补齐：视频通话看到画面里偶然出现的敏感内容时，
+  // 由严格审核降为普通审核，并用兜底话术代替「无法回答」。
+  extra.putIfAbsent('strict_audit', () => false);
+  extra.putIfAbsent('audit_response', () => dbAuditSoftResponse);
   if (extra.isNotEmpty) dialog['extra'] = extra;
   if (dialog.isNotEmpty) extension['dialog'] = dialog;
   extension['video'] = <String, dynamic>{
