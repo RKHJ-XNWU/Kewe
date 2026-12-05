@@ -52,8 +52,8 @@ has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 
 const html = read('index.html');
 has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
-has(html, 'kewe-voice-out.js?v=20261205-loud3', '通话回环缓存已刷新');
-has(html, 'dsc-doubao.js?v=20261205-audiogen2', '翻译/音频生成脚本缓存已刷新');
+has(html, 'kewe-voice-out.js?v=20261205-loud4', '通话回环缓存已刷新');
+has(html, 'dsc-doubao.js?v=20261205-audiogen3', '翻译/音频生成脚本缓存已刷新');
 has(read('dsc-duplex.js'), 'forceSpeaker: true', '语音通话优先锁定外放');
 has(read('dsc-realtime-video.js'), 'forceSpeaker: true', '视频通话优先锁定外放');
 has(read('dsc-interpret.js'), 'forceSpeaker: true', '同传优先锁定外放');
