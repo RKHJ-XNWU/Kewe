@@ -176,8 +176,11 @@ Future<void> main() async {
 
   check(!AaudioPlayer.supported, '非 Android 环境不启用 AAudio');
   final aaudio = File('lib/src/android_aaudio.dart').readAsStringSync();
-  check(aaudio.contains("DynamicLibrary.open('libaaudio.so')"),
-      'AAudio 直接加载 NDK 库');
+  check(
+      aaudio.contains('_openAaudio') &&
+          aaudio.contains("'libaaudio.so'") &&
+          aaudio.contains('/system/lib64/libaaudio.so'),
+      'AAudio 直接加载 NDK 库并按系统路径回退');
   check(
       aaudio.contains('AAudioStream_write') && aaudio.contains('requestStart'),
       'AAudio 建流并写入 PCM');
