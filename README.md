@@ -208,7 +208,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 
 - **现象**：通话和同传的声音按媒体音量走，媒体音量已经拉满，人声还是偏小；把媒体音量调大会连音乐一起炸耳朵。
 - **做法**：新增 `kewe-voice-out.js`，把页内播放流接进一条本机 WebRTC 回环——`MediaStreamDestination → RTCPeerConnection（本机 offer/answer 互换）→ 隐藏 <audio> 播远端音轨`。系统会把这条远端音轨按 **USAGE_VOICE_COMMUNICATION / STREAM_VOICE_CALL** 处理，音量键调的就是通话音量，和打电话同一条链路。
-- **接入点**：语音通话 `ensurePlayGraph()`、视频通话 `setupPlaybackGraph()` 都把 `KewePcm` 的 sink 指向回环；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。三处统一 `forceSpeaker: true`，通过 `enumerateDevices()` + `setSinkId()` 优先锁到外放设备；找不到外放的设备名时会排除 earpiece/听筒类设备再选，仍失败才回退 `ctx.destination`（媒体音量扬声器），绝不留在听筒。
+- **接入点**：语音通话 `ensurePlayGraph()`、视频通话 `setupPlaybackGraph()` 都把 `KewePcm` 的 sink 指向回环；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。三处默认 `forceSpeaker: false`，先保证回环的默认通话音频输出一定有声；`forceSpeaker: true` 只作为确认机型 `setSinkId` 可用时的外放增强开关，不再把 `setSinkId` 失败当成整条回环失败。三处同时保留极低音量隐藏 `<audio>` 锚点，避免部分 Android WebView 把纯 Web Audio 判成无媒体而整通静音。
 - **失败必回退**：SDP 失败、`play()` 被自动播放策略拒绝、连接 `failed` 任一发生，立刻 `setSink(D.play, ctx.destination)` 接回扬声器，不会变哑；`onFail` 在运行中也能触发回退。
 - **开关**：`localStorage['kewe_voice_stream'] = '0'`，或地址栏加 `?voice=0`（会自动持久化），整体退回媒体音量直连。
 - **防杂音**：回环 SDP 把 opus 调成 `maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1`（默认码率偏低，经通话链路重采样后高频先被砍，听感是持续沙沙声）；`close()` 会停掉源音轨，避免重建后两条通路同时出声形成梳状滤波。

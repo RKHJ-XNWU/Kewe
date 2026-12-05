@@ -133,6 +133,8 @@
         var pc2 = new global.RTCPeerConnection({ iceServers: [] });
         var closed = false;
         var failed = false;
+        var gotTrack = false;
+        var trackTimer = null;
 
         function fail() {
             if (failed || closed) return;
@@ -153,6 +155,8 @@
         };
         pc2.ontrack = function (e) {
             if (closed) return;
+            gotTrack = true;
+            if (trackTimer) { try { global.clearTimeout(trackTimer); } catch (x0) {} trackTimer = null; }
             var s = (e.streams && e.streams[0]) || new global.MediaStream([e.track]);
             try {
                 el.srcObject = s;
@@ -187,6 +191,15 @@
             }
         }
 
+        // 没有远端音轨（SDP 没走通 / WebView 不派发 track）时不能把声音
+        // 留在一个没人消费的 MediaStreamDestination 上；3 秒内没有 track
+        // 就触发调用方回退 ctx.destination，宁可媒体音量也不能哑。
+        try {
+            trackTimer = global.setTimeout(function () {
+                if (!gotTrack && !closed) fail();
+            }, 3000);
+        } catch (x) {}
+
         var ready = pc1.createOffer()
             .then(function (offer) { return pc1.setLocalDescription(offer); })
             .then(function () { return pc2.setRemoteDescription(pc1.localDescription); })
@@ -199,11 +212,13 @@
             .then(function () { return pc1.setRemoteDescription(pc2.localDescription); })
             .then(function () { return forceSpeaker(el, opts.forceSpeaker === true); })
             .then(function (speakerOk) {
+                // ★ 外放锁定是“加分项”，不是出声的前提。
+                //   Android WebView 上 setSinkId 可能返回成功但实际没有
+                //   可用 sink，之前把失败直接当成整体失败，会把已经建立
+                //   好的通话回环一起关掉，表现就是“打电话完全没声音”。
+                //   这里失败只记日志，保留默认音频输出，确保先有声音。
                 if (!speakerOk) {
-                    // 无法锁定外放：不要留在听筒的“通话音量”上硬撑，
-                    // 立刻触发回退，调用方切到 ctx.destination（扬声器）。
-                    fail();
-                    return false;
+                    try { console.warn('[VOICE-OUT] 外放锁定失败，保留默认通话音频输出'); } catch (x) {}
                 }
                 return true;
             })

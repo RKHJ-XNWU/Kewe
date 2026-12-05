@@ -55,11 +55,15 @@ has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 
 const html = read('index.html');
 has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
-has(html, 'kewe-voice-out.js?v=20261205-loud4', '通话回环缓存已刷新');
+has(html, 'kewe-voice-out.js?v=20261205-loud6', '通话回环缓存已刷新');
 has(html, 'dsc-doubao.js?v=20261205-audiogen6', '翻译/音频生成脚本缓存已刷新');
-has(read('dsc-duplex.js'), 'forceSpeaker: true', '语音通话优先锁定外放');
-has(read('dsc-realtime-video.js'), 'forceSpeaker: true', '视频通话优先锁定外放');
-has(read('dsc-interpret.js'), 'forceSpeaker: true', '同传优先锁定外放');
+has(read('dsc-duplex.js'), 'forceSpeaker: false', '语音通话先保证默认出声，不强制切外放');
+has(read('dsc-realtime-video.js'), 'forceSpeaker: false', '视频通话先保证默认出声，不强制切外放');
+has(read('dsc-interpret.js'), 'forceSpeaker: false', '同传先保证默认出声，不强制切外放');
+has(read('dsc-duplex.js'), 'dscDuplexBgAnchor', '语音通话保留隐藏媒体锚点');
+has(read('dsc-realtime-video.js'), 'dscVcBgAnchor', '视频通话保留隐藏媒体锚点');
+has(read('dsc-interpret.js'), 'dscAstBgAnchor', '同传保留隐藏媒体锚点');
+has(read('kewe-voice-out.js'), '外放锁定失败，保留默认通话音频输出', '外放失败不再关闭整条回环');
 
 if (bad.length) {
   console.error('FAIL ' + bad.length + '/' + n);

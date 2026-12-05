@@ -1539,18 +1539,28 @@
     function startBgAnchor() {
         if (!V.playCtx || V.bgAnchor) return;
         try {
-            // 只用零增益振荡器保持 AudioContext 存活，不再额外插一个
-            // 隐藏 <audio>：多个媒体元素会争抢 Android 音频焦点，
-            // 可能把译文路由到听筒，导致“通话音量拉满仍然很小”。
+            // 同传同样保留隐藏媒体元素；纯 AudioContext 输出在部分
+            // Android WebView 上会被系统当成“无媒体”而静音。
+            var dest = V.playCtx.createMediaStreamDestination();
             var osc = V.playCtx.createOscillator();
             var gain = V.playCtx.createGain();
             osc.type = 'sine';
             osc.frequency.value = 40;
-            gain.gain.value = 0;
+            gain.gain.value = 0.0000001;
             osc.connect(gain);
-            gain.connect(V.playCtx.destination);
+            gain.connect(dest);
             osc.start(0);
-            V.bgAnchor = { osc: osc, gain: gain, audio: null };
+            var a = document.createElement('audio');
+            a.id = 'dscAstBgAnchor';
+            a.srcObject = dest.stream;
+            a.autoplay = true;
+            a.setAttribute('playsinline', '');
+            a.setAttribute('webkit-playsinline', '');
+            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+            document.body.appendChild(a);
+            var play = function () { try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} };
+            play();
+            V.bgAnchor = { dest: dest, osc: osc, audio: a, play: play };
         } catch (e) {
             V.bgAnchor = null;
         }
@@ -1700,7 +1710,7 @@
                                 try {
                                     voiceOut = window.KeweVoiceOut.create(V.playDest.stream, {
                                         id: 'dscAstVoiceOut',
-                                        forceSpeaker: true,
+                                        forceSpeaker: false,
                                         onFail: directPlay
                                     });
                                 } catch (e3) { voiceOut = null; }

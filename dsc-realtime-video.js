@@ -1115,7 +1115,7 @@
                 V.voiceDest = ctx.createMediaStreamDestination();
                 V.voiceOut = window.KeweVoiceOut.create(V.voiceDest.stream, {
                     id: 'dscVcVoiceOut',
-                    forceSpeaker: true,
+                    forceSpeaker: false,
                     onFail: function () {
                         if (V.play && window.KewePcm && window.KewePcm.setSink) {
                             try { window.KewePcm.setSink(V.play, ctx.destination); } catch (e) {}
@@ -1228,30 +1228,45 @@
     function startBgAnchor() {
         if (V.bgAnchor || !V.playCtx) return;
         try {
+            // 同语音通话：隐藏 <audio> 负责让 Android WebView 保持真实
+            // 媒体输出；只留零增益振荡器会在部分机型上整段静音。
             var ctx = V.playCtx;
+            var dest = ctx.createMediaStreamDestination();
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
             osc.type = 'sine';
             osc.frequency.value = 40;
-            gain.gain.value = 0;
+            gain.gain.value = 0.0000001;
             osc.connect(gain);
-            gain.connect(ctx.destination);
+            gain.connect(dest);
             osc.start();
-            V.bgAnchor = { ctx: ctx, osc: osc, gain: gain, audio: null };
+            var a = document.createElement('audio');
+            a.id = 'dscVcBgAnchor';
+            a.autoplay = true;
+            a.loop = true;
+            a.setAttribute('playsinline', '');
+            a.setAttribute('webkit-playsinline', '');
+            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
+            a.srcObject = dest.stream;
+            document.body.appendChild(a);
+            var pr = a.play();
+            if (pr && pr.catch) pr.catch(function () {});
+            V.bgAnchor = { ctx: ctx, dest: dest, osc: osc, gain: gain, audio: a };
         } catch (e) {}
     }
 
     function resumeBgAnchor() {
         if (!V.bgAnchor) return;
         try { if (V.bgAnchor.ctx && V.bgAnchor.ctx.state === 'suspended' && V.bgAnchor.ctx.resume) V.bgAnchor.ctx.resume(); } catch (e) {}
+        try { var p = V.bgAnchor.audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
     }
 
     function stopBgAnchor() {
         if (!V.bgAnchor) return;
-        try { if (V.bgAnchor.osc) V.bgAnchor.osc.stop(); } catch (e) {}
-        try { if (V.bgAnchor.audio) V.bgAnchor.audio.pause(); } catch (e) {}
-        try { if (V.bgAnchor.audio) V.bgAnchor.audio.srcObject = null; } catch (e) {}
-        try { if (V.bgAnchor.audio && V.bgAnchor.audio.parentNode) V.bgAnchor.audio.parentNode.removeChild(V.bgAnchor.audio); } catch (e) {}
+        try { V.bgAnchor.osc.stop(); } catch (e) {}
+        try { V.bgAnchor.audio.pause(); } catch (e) {}
+        try { V.bgAnchor.audio.srcObject = null; } catch (e) {}
+        try { if (V.bgAnchor.audio.parentNode) V.bgAnchor.audio.parentNode.removeChild(V.bgAnchor.audio); } catch (e) {}
         V.bgAnchor = null;
     }
 
