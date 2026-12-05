@@ -17,6 +17,7 @@ import 'package:kewe/src/android_aaudio.dart';
 import 'package:kewe/src/announcements.dart';
 import 'package:kewe/src/displaymodels.dart';
 import 'package:kewe/src/backup.dart';
+import 'package:kewe/src/backend_tts.dart';
 import 'package:kewe/src/chat_handlers.dart';
 import 'package:kewe/src/chat_send.dart';
 import 'package:kewe/src/cosplay.dart';
@@ -385,6 +386,8 @@ void main(List<String> args) {
 Future<void> _serveMain(List<String> args) async {
   loadDotEnv();
   initDirs();
+  // 启动时清掉上次进程遗留的朗读临时文件；.tts_tmp 不再永久残留。
+  await BackendTts.cleanupStale(all: true);
 
   // 模块初始化（对齐 Go main() 的 init 顺序）
   initDsChatDir();

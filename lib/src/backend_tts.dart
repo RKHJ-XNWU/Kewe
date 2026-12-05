@@ -33,6 +33,7 @@ class BackendTts {
   static String _file = '';
   static int _seq = 0;
   static bool _mediaPlayer = false;
+  static Timer? _cleanupTimer;
 
   static Future<String?> _which(String bin) async {
     try {
@@ -49,11 +50,53 @@ class BackendTts {
       final f = File(path);
       if (await f.exists()) await f.delete();
     } catch (_) {}
+    await _removeEmptyTempDir();
+  }
+
+  /// 删除空的 .tts_tmp；目录本身不能一直留着。
+  static Future<void> _removeEmptyTempDir() async {
+    try {
+      final dir = Directory('$DATA_DIR/.tts_tmp');
+      if (!await dir.exists()) return;
+      if (await dir.list().isEmpty) await dir.delete();
+    } catch (_) {}
+  }
+
+  /// 清理 .tts_tmp 里的孤儿临时文件。
+  /// [all] 为 true 时用于启动阶段（没有正在播放的文件），全部删除；
+  /// 否则保留当前正在播放的 _file，只删其它残留。
+  static Future<void> cleanupStale({bool all = false}) async {
+    final dir = Directory('$DATA_DIR/.tts_tmp');
+    if (!await dir.exists()) return;
+    try {
+      await for (final ent in dir.list(followLinks: false)) {
+        if (ent is! File) continue;
+        if (!all && ent.path == _file) continue;
+        try { await ent.delete(); } catch (_) {}
+      }
+      await _removeEmptyTempDir();
+    } catch (_) {}
+  }
+
+  /// termux-media-player 的 play 命令会立刻返回，没有播放结束回调；
+  /// 按码率保守估算时长后定时删除，避免 .tts_tmp 里留下最后一条朗读。
+  static void _scheduleCleanup(String path, int bytes) {
+    _cleanupTimer?.cancel();
+    // 按 16kbps 保守估算（Edge 常见 48kbps），再加 20 秒余量。
+    // 宁可晚删，也不能在 MediaPlayer 还在读文件时提前删掉。
+    final secs = (bytes / 2000).ceil() + 20;
+    _cleanupTimer = Timer(Duration(seconds: secs.clamp(15, 7200)), () async {
+      if (_file != path) return;
+      _file = '';
+      await _removeFile(path);
+    });
   }
 
   /// 停止当前朗读（用户打断、切回前台、通话结束都要调）。
   static Future<void> stop() async {
     _seq++;
+    _cleanupTimer?.cancel();
+    _cleanupTimer = null;
     final p = _proc;
     _proc = null;
     if (p != null) {
@@ -181,6 +224,7 @@ class BackendTts {
         if (r.exitCode == 0) {
           logp('🔊 后端朗读开始（termux-media-player，${bytes.length} 字节，'
               '$okCount 段）');
+          _scheduleCleanup(file.path, bytes.length);
           return const BackendTtsResult(true, '', 'termux-media-player');
         }
         _mediaPlayer = false;
