@@ -34,6 +34,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **不假装成功**：找不到播放器返回 `local_playback_unavailable` 并提示 `pkg install ffmpeg`（或 `pkg install sox`）；播放器中途退出返回 `local_playback_stopped` 并把播放权交还浏览器，前端照旧弹「音频播放失败」。页面仍在后台时对「启动成功后意外退出」最多自动重启 3 次（回到前台重置额度），不会无限重试，也不会用假音频顶替。
 - **不会叠音**：后台本地播放期间，语音通话记录 `localAudioStarted`，`sayNow()` 跳过 Edge TTS 兜底，避免服务端播放器与浏览器 Edge 同时读同一句。
 - **开关**：`KEWE_CALL_PLAYER` 自定义播放器命令（`@RATE@` 占位采样率），`KEWE_LOCAL_PLAYER=0` 关闭后台本地播放。
+- **一个设备相关的前提**：后台外放时，声音由 ffplay 进程输出，Chrome 的软件回声消除只参考它自己的播放流，可能把这部分声音当成「用户说话」。多数手机的硬件 AEC（VOICE_COMMUNICATION 采集）能连系统混音一起消掉，个别机型/外放音量很大时可能出现自问自答。**戴耳机或回到前台即恢复页面内播放与原有回声消除**；这是方案 A 的固有取舍，不是新增 bug。
 - **验证**：`dart run tool/duplex_player_test.dart` 34 项（探测顺序 / 环境变量覆盖 / 音频帧解析 / `cat` 代播放器的真实启停与灌数据 / 前端接线）；`node tool/audio_pcm_test.js` 61 项、`node tool/duplex_audio_test.js` 25 项、其余 14 个前端回归全绿；`dart analyze` 全仓 No issues found。
 
 ## 多语言能力边界（2026-12-03 核对）
