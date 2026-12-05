@@ -292,7 +292,8 @@ class AaudioPlayer implements DuplexAudioSink {
       api.setFormat(builder, 1); // PCM_I16
       // 视频通话用立体声，避免单声道在部分机型上只走一路/发闷；
       // 语音通话保持原来的单声道，不改变其行为。
-      api.setChannelCount(builder, gain > 1.0 ? 2 : 1);
+      final wantChannels = gain > 1.0 ? 2 : 1;
+      api.setChannelCount(builder, wantChannels);
       api.setSampleRate(builder, _outRate);
       // NONE 给更大的硬件缓冲，后台/锁屏时更抗抖动；SHARED 不独占设备。
       api.setPerformanceMode(builder, 10);
@@ -321,7 +322,7 @@ class AaudioPlayer implements DuplexAudioSink {
 
       final rate = api.getSampleRate(_stream);
       final fmt = api.getFormat?.call(_stream) ?? 1;
-      final channels = api.getChannelCount?.call(_stream) ?? 2;
+      final channels = api.getChannelCount?.call(_stream) ?? wantChannels;
       if (rate != _outRate || fmt != 1 || channels < 1) {
         await _closeStream();
         return 'AAudio 输出参数不支持（rate=$rate format=$fmt channels=$channels）';
