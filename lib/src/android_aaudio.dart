@@ -100,7 +100,24 @@ class _AaudioApi {
   late final Pointer<Void> Function(int) malloc;
   late final void Function(Pointer<Void>) free;
 
-  _AaudioApi._() : _lib = DynamicLibrary.open('libaaudio.so') {
+  static DynamicLibrary _openAaudio() {
+    final paths = <String>[
+      'libaaudio.so',
+      '/system/lib64/libaaudio.so',
+      '/system/lib/libaaudio.so',
+    ];
+    Object? last;
+    for (final path in paths) {
+      try {
+        return DynamicLibrary.open(path);
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw StateError('libaaudio 加载失败：$last');
+  }
+
+  _AaudioApi._() : _lib = _openAaudio() {
     createBuilder = _lib.lookupFunction<Int32 Function(Pointer<Pointer<Void>>),
         int Function(Pointer<Pointer<Void>>)>('AAudio_createStreamBuilder');
     setDirection = _voidInt('AAudioStreamBuilder_setDirection');

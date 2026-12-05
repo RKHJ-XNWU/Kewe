@@ -350,6 +350,9 @@ class DuplexLocalAudio {
     double gain = 1.0,
   }) async {
     final custom = (Platform.environment['KEWE_CALL_PLAYER'] ?? '').trim();
+    if (custom.isNotEmpty) {
+      logp('⚠️ 已设置 KEWE_CALL_PLAYER，后台播放跳过 AAudio：$custom');
+    }
     if (custom.isEmpty && AaudioPlayer.supported) {
       final native = AaudioPlayer(tag: tag, onExit: onExit, gain: gain);
       final err = await native.start();
