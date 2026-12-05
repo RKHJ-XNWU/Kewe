@@ -126,15 +126,34 @@ class BackendTts {
     final mp = await _which('termux-media-player');
     if (mp != null) {
       try {
+        // 先置位再启动：如果另一条朗读在这几毫秒内进来，stop() 才能
+        // 及时给 MediaPlayer 发 stop，避免旧朗读和新朗读叠在一起。
+        _mediaPlayer = true;
         final r = await Process.run(mp, <String>['play', file.path])
             .timeout(const Duration(seconds: 6));
+        if (id != _seq) {
+          // 启动期间已经被更新的请求取代：立刻停掉，绝不把旧文本读完。
+          _mediaPlayer = false;
+          try {
+            await Process.run(mp, const <String>['stop'])
+                .timeout(const Duration(seconds: 2));
+          } catch (_) {}
+          await _removeFile(file.path);
+          if (_file == file.path) _file = '';
+          return const BackendTtsResult(false, 'cancelled', '朗读已被新的请求取消');
+        }
         if (r.exitCode == 0) {
-          _mediaPlayer = true;
           logp('🔊 后端朗读开始（termux-media-player，${bytes.length} 字节）');
           return const BackendTtsResult(true, '', 'termux-media-player');
         }
+        _mediaPlayer = false;
         logp('⚠️ termux-media-player 退出码 ${r.exitCode}：${r.stderr}');
       } catch (e) {
+        _mediaPlayer = false;
+        try {
+          await Process.run(mp, const <String>['stop'])
+              .timeout(const Duration(seconds: 2));
+        } catch (_) {}
         logp('⚠️ 后端朗读 termux-media-player 失败：$e');
       }
     }
@@ -154,6 +173,16 @@ class BackendTts {
           file.path,
         ]);
         _proc = p;
+        if (id != _seq) {
+          // 启动期间已被新请求取代：杀掉旧播放器，避免两段声音叠加。
+          try {
+            p.kill(ProcessSignal.sigterm);
+          } catch (_) {}
+          if (identical(_proc, p)) _proc = null;
+          if (_file == file.path) _file = '';
+          await _removeFile(file.path);
+          return const BackendTtsResult(false, 'cancelled', '朗读已被新的请求取消');
+        }
         p.stdout.drain<void>().catchError((_) {});
         p.stderr.drain<void>().catchError((_) {});
         unawaited(p.exitCode.then((_) async {

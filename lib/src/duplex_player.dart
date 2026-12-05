@@ -25,6 +25,37 @@ import 'globals.dart';
 /// 与上游输出格式一致：24kHz / 16bit / 单声道
 const int duplexPcmRate = 24000;
 
+/// 给 ffplay 的流式 WAV 头：24kHz / 16bit / 单声道。
+///
+/// Termux 的 ffplay 不支持 `-ac`（部分版本连 `-ar` 也没有），
+/// 直接把裸 PCM 用 `-f s16le -ar 24000 -ac 1` 喂进去会在启动时
+/// 报 `Option not found` 并退出。WAV 头把采样率/声道/位深写进流里，
+/// ffplay 只需要 `-f wav -`，不再依赖这些命令行选项。
+/// 数据长度写成 0xFFFFFFFF 表示未知，播放到 stdin EOF 自然结束。
+Uint8List duplexWavHeader24kMono() {
+  final h = ByteData(44);
+  void ascii(int off, String s) {
+    for (var i = 0; i < s.length; i++) {
+      h.setUint8(off + i, s.codeUnitAt(i));
+    }
+  }
+
+  ascii(0, 'RIFF');
+  h.setUint32(4, 0xFFFFFFFF, Endian.little);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  h.setUint32(16, 16, Endian.little); // fmt chunk size
+  h.setUint16(20, 1, Endian.little); // PCM
+  h.setUint16(22, 1, Endian.little); // mono
+  h.setUint32(24, duplexPcmRate, Endian.little);
+  h.setUint32(28, duplexPcmRate * 2, Endian.little); // byte rate
+  h.setUint16(32, 2, Endian.little); // block align
+  h.setUint16(34, 16, Endian.little); // bits per sample
+  ascii(36, 'data');
+  h.setUint32(40, 0xFFFFFFFF, Endian.little); // unknown/streaming
+  return h.buffer.asUint8List();
+}
+
 /// 对 24k/16bit/单声道 PCM 做数字增益 + 与前台一致的限峰。
 /// 外部播放器（ffplay/sox）本身没有 KewePcm 的 1.35 增益，这里补齐。
 Uint8List duplexApplyGain24k(Uint8List pcm, double gain) {
@@ -109,12 +140,10 @@ Future<DuplexPlayerSpec?> resolveDuplexPlayer({
           '-fflags',
           'nobuffer',
           '-infbuf',
+          // Termux 的 ffplay 不认 -ac/-ar；采样率与声道写进 WAV 头，
+          // 这里只告诉它按 WAV 解，避免启动即报 Option not found。
           '-f',
-          's16le',
-          '-ar',
-          '$duplexPcmRate',
-          '-ac',
-          '1',
+          'wav',
           '-',
         ],
         'ffplay');
@@ -264,6 +293,14 @@ class DuplexLocalPlayer implements DuplexAudioSink {
     }
     _proc = p;
     _sink = p.stdin;
+    // ffplay 按 WAV 解码：先把 44 字节头写进去，后面的裸 PCM 才能被正确
+    // 识别为 24k/16bit/单声道。头不计入 bytes，统计仍只算真实音频。
+    if (spec.note == 'ffplay') {
+      try {
+        _sink!.add(duplexWavHeader24kMono());
+        unawaited(_sink!.flush().catchError((_) {}));
+      } catch (_) {}
+    }
     _ready = true;
     _bytes = 0;
     _dropped = 0;

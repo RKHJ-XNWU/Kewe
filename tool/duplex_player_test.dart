@@ -28,13 +28,26 @@ Future<void> main() async {
     override: '',
   );
   check(ff != null && ff.note == 'ffplay', '优先选 ffplay');
-  check(
-      ff!.args.contains('-ar') &&
-          ff.args[ff.args.indexOf('-ar') + 1] == '24000',
-      'ffplay 固定 24k 输入');
+  check(ff!.args.contains('-f') && ff.args[ff.args.indexOf('-f') + 1] == 'wav',
+      'ffplay 按 WAV 解，采样率/声道写进头里');
+  check(!ff.args.contains('-ac') && !ff.args.contains('-ar'),
+      'ffplay 不再传 Termux 不支持的 -ac/-ar');
   check(ff.args.contains('-nodisp') && ff.args.contains('-autoexit'),
       'ffplay 无窗口、EOF 自动退出');
   check(ff.args.last == '-', 'ffplay 从 stdin 读 PCM');
+  final wav = duplexWavHeader24kMono();
+  check(wav.length == 44, 'WAV 头固定 44 字节');
+  check(
+      utf8.decode(wav.sublist(0, 4)) == 'RIFF' &&
+          utf8.decode(wav.sublist(8, 12)) == 'WAVE' &&
+          utf8.decode(wav.sublist(36, 40)) == 'data',
+      'WAV 头含 RIFF/WAVE/data 标记');
+  final wavData = ByteData.sublistView(wav);
+  check(
+      wavData.getUint16(22, Endian.little) == 1 &&
+          wavData.getUint32(24, Endian.little) == 24000 &&
+          wavData.getUint16(34, Endian.little) == 16,
+      'WAV 头声明 24k/16bit/单声道');
 
   final sox = await resolveDuplexPlayer(
     which: fakeWhich(<String, String>{'play': '/usr/bin/play'}),

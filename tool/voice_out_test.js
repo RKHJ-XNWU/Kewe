@@ -224,6 +224,9 @@ function load(env) {
     const chat = fs.readFileSync(path.join(__dirname, '..', 'deepseek-chat.js'), 'utf8');
     ok(chat.indexOf('_bgTtsSpeak') >= 0 && chat.indexOf("'/api/doubao/tts/speak'") >= 0,
         '主聊天朗读切后台后交给后端');
+    ok(chat.indexOf('function _bgTtsClear(gen)') >= 0 &&
+        chat.indexOf('_bgTtsClear(gen)') >= 0,
+        '朗读播完后清掉后台交接，避免切后台重读整段');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);

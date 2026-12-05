@@ -8403,11 +8403,24 @@
     }
     function _bgTtsStop() {
         _bgTts.active = false;
+        _bgTts.text = '';
+        _bgTts.lang = '';
+        _bgTts.gen = -1;
         try {
             fetch('/api/doubao/tts/stop', {
                 method: 'POST', credentials: 'same-origin'
             }).catch(function () {});
         } catch (e) {}
+    }
+    // 当前这轮朗读已经真正播完（或已失败/被取消）时，必须清掉后台交接状态。
+    // 否则「前台读完 → 切后台」会命中旧的 _bgTts，把刚读完的整段再交给
+    // 后端重读一遍，表现就是喇叭念完一段又从头念。
+    function _bgTtsClear(gen) {
+        if (typeof gen === 'number' && gen !== state.ttsGen) return;
+        _bgTts.active = false;
+        _bgTts.text = '';
+        _bgTts.lang = '';
+        _bgTts.gen = -1;
     }
     try {
         document.addEventListener('visibilitychange', function () {
@@ -8416,6 +8429,9 @@
             if (_bgTts.gen !== state.ttsGen) return;   // 已经停了 / 换了一轮
             _bgTts.active = false;
             var t = _bgTts.text, lg = _bgTts.lang;
+            _bgTts.text = '';
+            _bgTts.lang = '';
+            _bgTts.gen = -1;
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             _bgTtsSpeak(t, lg);
         });
@@ -8652,6 +8668,8 @@
                     }
                 }
             }
+            // WebAudio 正常播完会走到这里；必须先把后台交接状态清掉再 return。
+            _bgTtsClear(gen);
             return;
         }
         for (var qi2 = 0; qi2 < playList.length; qi2++) {
@@ -8683,7 +8701,7 @@
                 URL.revokeObjectURL(url2);
             }
         }
-        _bgTts.active = false;
+        _bgTtsClear(gen);
     }
 
     // 把多个 mp3 blob 二进制拼成一个连续 mp3。
@@ -8912,6 +8930,7 @@
             // ★ bug2：只有「本轮仍然是最新一代」时才恢复按钮，
             //   否则会把用户刚点开的新一轮朗读的按钮状态覆盖掉。
             if (gen === state.ttsGen) {
+                _bgTtsClear(gen);
                 if (btnElement) {
                     btnElement.textContent = originalText;
                     btnElement.classList.remove('speaking');
