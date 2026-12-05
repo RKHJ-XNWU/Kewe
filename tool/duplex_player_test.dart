@@ -34,7 +34,7 @@ Future<void> main() async {
       'ffplay 不再传 Termux 不支持的 -ac/-ar');
   check(ff.args.contains('-nodisp') && ff.args.contains('-autoexit'),
       'ffplay 无窗口、EOF 自动退出');
-  check(ff.args.last == '-', 'ffplay 从 stdin 读 PCM');
+  check(ff.args.last == 'pipe:0', 'ffplay 用显式 pipe:0 读 stdin，避免 fd: 错误');
   final wav = duplexWavHeader24kMono();
   check(wav.length == 44, 'WAV 头固定 44 字节');
   check(
@@ -191,6 +191,13 @@ Future<void> main() async {
       Uint8List.fromList(<int>[0x00, 0x40, 0x00, 0xC0]), 1.35);
   check(gained.length == 4, '外部播放器增益不改变帧长');
   check(gained[0] != 0x00 || gained[1] != 0x40, '外部播放器增益已生效');
+  // 小音量人声：自适应增益必须把它明显拉大
+  final quiet = Uint8List.fromList(<int>[0xE8, 0x03, 0xE8, 0x03]); // 1000
+  final boosted = duplexBoost24k(quiet, 4.0);
+  final bv = boosted[0] | (boosted[1] << 8);
+  check(bv > 5000, '小音量通话人声自动提升到可听响度');
+  check(duplexBoost24k(Uint8List.fromList(<int>[0, 0]), 3.2).length == 2,
+      '静音帧不放大');
   check(duplexApplyGain24k(Uint8List.fromList(<int>[1, 2]), 1.0).length == 2,
       '增益 1.0 原样返回');
 

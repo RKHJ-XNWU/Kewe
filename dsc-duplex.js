@@ -337,7 +337,7 @@
                 sink = null;
             }
         }
-        D.play = window.KewePcm.create(ctx, { baseGain: 1.12, sink: sink || undefined });
+        D.play = window.KewePcm.create(ctx, { baseGain: 4.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
                 if (!ok && D.play && window.KewePcm && window.KewePcm.setSink) {

@@ -77,6 +77,29 @@ Uint8List duplexApplyGain24k(Uint8List pcm, double gain) {
   return out;
 }
 
+/// 通话 PCM 的响度补偿：先按当前块峰值自适应，再叠加调用方增益。
+/// 上游模型人声经常只有 -20dBFS 左右，固定 1.0/1.35 听起来非常小；
+/// 这里把峰值拉到约 -1dBFS（最高 4 倍），并用后面的软限峰防止削波。
+Uint8List duplexBoost24k(Uint8List pcm, double gain) {
+  if (pcm.length < 2) return pcm;
+  var peak = 0;
+  for (var i = 0; i + 1 < pcm.length; i += 2) {
+    var v = pcm[i] | (pcm[i + 1] << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    final a = v.abs();
+    if (a > peak) peak = a;
+  }
+  if (peak < 32) return pcm;   // 纯静音/底噪，不放大
+  const targetPeak = 30146;    // 约 0.92 FS
+  // 只有语音通话（gain>=2）才启用自适应；视频链路保持 1.35 的既有响度，
+  // 避免把视频 TTS/环境声也一起推爆。
+  final auto = gain >= 2.0 ? targetPeak / peak : 1.0;
+  var g = gain > auto ? gain : auto;
+  if (g > 6.0) g = 6.0;
+  if (g <= 1.01) return pcm;
+  return duplexApplyGain24k(pcm, g);
+}
+
 /// 本地播放队列上限：约 10 秒音频。超过就丢帧，宁可断一下也不让内存涨。
 const int duplexMaxQueuedBytes = 512 * 1024;
 
@@ -144,7 +167,9 @@ Future<DuplexPlayerSpec?> resolveDuplexPlayer({
           // 这里只告诉它按 WAV 解，避免启动即报 Option not found。
           '-f',
           'wav',
-          '-',
+          // 不要用裸 '-'：Termux 的 ffplay 会把它解析成 fd: 并报
+          // Failed to open file 'fd:'。pipe:0 明确指向标准输入。
+          'pipe:0',
         ],
         'ffplay');
   }
@@ -347,7 +372,7 @@ class DuplexLocalPlayer implements DuplexAudioSink {
       return false;
     }
     try {
-      final data = gain == 1.0 ? pcm : duplexApplyGain24k(pcm, gain);
+      final data = duplexBoost24k(pcm, gain);
       s.add(data);
       _bytes += data.length;
       _queued += data.length;
@@ -413,7 +438,7 @@ class DuplexLocalAudio {
   static Future<DuplexAudioSink?> _createSink(
     String tag,
     void Function(String reason)? onExit, {
-    double gain = 1.0,
+    double gain = 4.0,
   }) async {
     final custom = (Platform.environment['KEWE_CALL_PLAYER'] ?? '').trim();
     if (custom.isNotEmpty) {
@@ -440,7 +465,7 @@ class DuplexLocalAudio {
   static Future<DuplexPlaybackResult> enable(
     String tag, {
     void Function(String reason)? onExit,
-    double gain = 1.0,
+    double gain = 4.0,
   }) async {
     if ((Platform.environment['KEWE_LOCAL_PLAYER'] ?? '').trim() == '0') {
       return const DuplexPlaybackResult(
@@ -541,7 +566,7 @@ class DuplexLocalAudioSession {
   DuplexLocalAudioSession({
     required this.tag,
     required this.notify,
-    this.gain = 1.0,
+    this.gain = 4.0,
   });
 
   final String tag;
