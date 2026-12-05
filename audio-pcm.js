@@ -30,11 +30,11 @@
     var FADE_OUT_MS = 3;
     var STOP_FADE_MS = 30;
     var JUMP_DELTA = 0.012;       // 块首与上一块末样本差超过此值即视为跳变
-    var LIMITER = { threshold: -2.5, knee: 0, ratio: 20, attack: 0.002, release: 0.12 };
+    var LIMITER = { threshold: -1.2, knee: 0, ratio: 12, attack: 0.002, release: 0.12 };
     // 实时人声自适应增益：固定底增益仍不足以覆盖小声说话/远场输入。
     // 只在“本块峰值 × 底增益”明显低于满刻度时补，最多补 2.5 倍；
     // 同一句话内保持峰值包络，句间静音超过 450ms 才重新起算，避免抽气式忽大忽小。
-    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.90, maxBoost: 2.5,
+    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.95, maxBoost: 3.0,
                 holdMs: 450 };
 
     function bytesFromB64(b64) {

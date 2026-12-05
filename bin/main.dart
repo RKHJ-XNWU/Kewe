@@ -142,6 +142,7 @@ void registerRoutes() {
   _register('/api/doubao/video/status', handleDbVideoStatus);
   _register('/api/doubao/video/tasks', handleDbVideoTasks);
   _register('/api/doubao/tts', handleDbTts);
+  _register('/api/doubao/tts/raw', handleDbTtsRaw);
   _register('/api/doubao/tts/speak', handleDbTtsSpeak);
   _register('/api/doubao/tts/stop', handleDbTtsStop);
   _register('/api/doubao/seed-audio', handleDbSeedAudio);
@@ -388,8 +389,10 @@ Future<void> _serveMain(List<String> args) async {
   initDirs();
   // 启动时清掉上次进程遗留的朗读临时文件；.tts_tmp 不再永久残留。
   await BackendTts.cleanupStale(all: true);
+  BackendTts.startJanitor();
   // 备份/恢复的临时 tar 与 staging 目录也不能跨进程残留。
   cleanupBackupTmpOnStartup();
+  startBackupTmpJanitor();
 
   // 模块初始化（对齐 Go main() 的 init 顺序）
   initDsChatDir();

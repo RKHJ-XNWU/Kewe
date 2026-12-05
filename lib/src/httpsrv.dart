@@ -356,7 +356,10 @@ String contentDispositionValue(String name, bool attachment) {
 // 静态文件 + Range（等价 Go http.ServeFile/ServeContent）
 // ------------------------------------------------------------
 Future<void> serveFile(HttpRequest req, File file,
-    {String? downloadName, bool attachment = false, bool cache = false}) async {
+    {String? downloadName,
+    bool attachment = false,
+    bool cache = false,
+    String? mimeOverride}) async {
   final res = req.response;
   if (!file.existsSync()) {
     await errJson(res, 404, '文件不存在');
@@ -364,7 +367,9 @@ Future<void> serveFile(HttpRequest req, File file,
   }
   final stat = file.statSync();
   final total = stat.size;
-  final mime = mimeByExt(file.path);
+  final mime = (mimeOverride == null || mimeOverride.trim().isEmpty)
+      ? mimeByExt(file.path)
+      : mimeOverride.trim();
 
   // 附件下载强制使用 octet-stream，避免内嵌浏览器/Android WebView
   // 把 Content-Disposition: attachment 的图片当成内联图片一直转圈。

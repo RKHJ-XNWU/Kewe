@@ -72,7 +72,7 @@
         // <audio> 媒体流后，手机侧键/媒体音量会直接控制它。
         // 2026-12-05：上游 AST 译文电平实测仍偏小；底增益提到 8.0，
         // 再由句级自适应把弱句补到接近满刻度，峰值交给限峰器。
-        playBaseGain: 8.0,
+        playBaseGain: 12.0,
         // ★ 同传音量修复：上游译文电平本身偏小，旧的固定 2.1 倍
         //   遇到 -20dBFS 的弱句仍然听不清。这里在固定底增益之后再加一级
         //   自适应响度：按最近峰值把译文拉到接近满刻度，再把上限交给限峰器，
@@ -1088,11 +1088,11 @@
                 // 句内冻结 → 不会把句中气声/停顿的底噪抬起来，也没有忽大忽小。
                 V.sentActive = true;
                 var baseG = Number(V.playBaseGain) || 1;
-                var want = (0.96 / V.sentPeak) / baseG;
+                var want = (0.99 / V.sentPeak) / baseG;
                 if (!(want > 0)) want = 1;
-                if (want > 2.0) want = 2.0;
+                if (want > 3.0) want = 3.0;
                 if (want < 0.35) want = 0.35;
-                if (baseG * want > 16.0) want = 16.0 / baseG;
+                if (baseG * want > 20.0) want = 20.0 / baseG;
                 V.normCur = want;
                 try {
                     if (V.normGain.gain.setTargetAtTime) {
@@ -1539,33 +1539,25 @@
     function startBgAnchor() {
         if (!V.playCtx || V.bgAnchor) return;
         try {
-            var dest = V.playCtx.createMediaStreamDestination();
+            // 只用零增益振荡器保持 AudioContext 存活，不再额外插一个
+            // 隐藏 <audio>：多个媒体元素会争抢 Android 音频焦点，
+            // 可能把译文路由到听筒，导致“通话音量拉满仍然很小”。
             var osc = V.playCtx.createOscillator();
             var gain = V.playCtx.createGain();
             osc.type = 'sine';
             osc.frequency.value = 40;
-            gain.gain.value = 0.00001;
+            gain.gain.value = 0;
             osc.connect(gain);
-            gain.connect(dest);
+            gain.connect(V.playCtx.destination);
             osc.start(0);
-            var a = document.createElement('audio');
-            a.id = 'dscAstBgAnchor';
-            a.srcObject = dest.stream;
-            a.autoplay = true;
-            a.setAttribute('playsinline', '');
-            a.volume = 0.001;
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            var play = function () { try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} };
-            play();
-            V.bgAnchor = { osc: osc, audio: a, play: play };
+            V.bgAnchor = { osc: osc, gain: gain, audio: null };
         } catch (e) {
             V.bgAnchor = null;
         }
     }
 
     function resumeBgAnchor() {
-        if (V.bgAnchor && V.bgAnchor.play) V.bgAnchor.play();
+        // 零增益锚点不需要恢复播放；AudioContext 的 resume 由 resumeAudio 负责。
     }
 
     function stopBgAnchor() {
@@ -1671,9 +1663,9 @@
                     //   -14dB 附近，正是“同传声音特别小”的根因，已移除。
                     if (V.playCtx.createDynamicsCompressor) {
                         V.playComp = V.playCtx.createDynamicsCompressor();
-                        V.playComp.threshold.value = -1.5;
+                        V.playComp.threshold.value = -1.2;
                         V.playComp.knee.value = 6;
-                        V.playComp.ratio.value = 20;
+                        V.playComp.ratio.value = 12;
                         V.playComp.attack.value = 0.002;
                         V.playComp.release.value = 0.1;
                         if (V.normGain) {
@@ -1693,18 +1685,23 @@
                             a.setAttribute('webkit-playsinline', '');
                             a.setAttribute('aria-hidden', 'true');
                             a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
-                            // ★ 译文走「通话音量」：把 MediaStream 送进 WebRTC 回环，
-                            //   系统按通话音频流播放，音量键调的是通话音量而不是媒体音量。
-                            //   回环建不起来就退回原来的 <audio srcObject>，不会没声音。
+                            // 回环建不起来/外放锁定失败时，直接用媒体流 <audio>
+                            // 播放（媒体音量→扬声器），并显式 play()，不能只赋值。
+                            var directPlay = function () {
+                                if (!V.playDest) return;
+                                try {
+                                    a.srcObject = V.playDest.stream;
+                                    var dp = a.play();
+                                    if (dp && dp.catch) dp.catch(function () {});
+                                } catch (e5) {}
+                            };
                             var voiceOut = null;
                             if (window.KeweVoiceOut && window.KeweVoiceOut.enabled()) {
                                 try {
                                     voiceOut = window.KeweVoiceOut.create(V.playDest.stream, {
                                         id: 'dscAstVoiceOut',
-                                        onFail: function () {
-                                            // 回环失效：退回媒体流直连，保证还有声音
-                                            if (V.playDest) { try { a.srcObject = V.playDest.stream; } catch (e5) {} }
-                                        }
+                                        forceSpeaker: true,
+                                        onFail: directPlay
                                     });
                                 } catch (e3) { voiceOut = null; }
                             }
@@ -1712,11 +1709,11 @@
                             if (voiceOut) {
                                 if (voiceOut.ready) {
                                     voiceOut.ready.then(function (ok) {
-                                        if (!ok && V.playDest) { try { a.srcObject = V.playDest.stream; } catch (e4) {} }
+                                        if (!ok) directPlay();
                                     });
                                 }
                             } else {
-                                a.srcObject = V.playDest.stream;
+                                directPlay();
                             }
                             document.body.appendChild(a);
                             V.playEl = a;

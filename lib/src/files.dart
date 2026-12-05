@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'globals.dart';
 import 'httpsrv.dart';
 import 'kewe_secrets.dart';
+import 'audio_format.dart';
 
 String get DSFilesDir => '$DATA_DIR/ds_files';
 String get DSFilesMetaDir => '$DSFilesDir/meta';
@@ -886,9 +887,26 @@ Future<void> serveDsFile(HttpRequest req, DsFileMeta meta) async {
     return;
   }
   if (!dsIsEncryptedFile(absPath)) {
+    // 旧版音频生成曾把 WAV 内容命名成 .mp3 并写 audio/mpeg。
+    // 这里以真实文件头为准修正响应 MIME 与下载名，历史文件也能正确播放，
+    // 不修改用户已有文件、不重编码。
+    var downloadName = meta.name;
+    String? mimeOverride;
+    if (meta.category == 'audio') {
+      final actual = audioFormatOfFileSync(
+          absPath, fallback: audioExtForMime(meta.mimeType));
+      if (actual.isNotEmpty) {
+        mimeOverride = audioMimeForFormat(actual);
+        final lower = downloadName.toLowerCase();
+        if (!lower.endsWith('.$actual')) {
+          downloadName = '${audioBaseName(downloadName, 'audio')}.$actual';
+        }
+      }
+    }
     await serveFile(req, File(absPath),
-        downloadName: meta.name,
-        attachment: req.uri.queryParameters['download'] == '1');
+        downloadName: downloadName,
+        attachment: req.uri.queryParameters['download'] == '1',
+        mimeOverride: mimeOverride);
     return;
   }
   // 加密文件直接流式解密到 HTTP 响应，不再先落临时文件。

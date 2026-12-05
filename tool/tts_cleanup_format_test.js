@@ -1,0 +1,65 @@
+/* TTS 临时文件 / 音频格式回归（静态接线检查）
+ * 覆盖：
+ *   · 翻译朗读不再落盘（/tts/raw + Blob URL revoke）
+ *   · 后端朗读临时文件有清单、启动/运行期巡检、真实删除
+ *   · 音频生成输出 WAV，且扩展名以文件头为准
+ *   · .backup_tmp 运行期兜底清理
+ */
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+let n = 0;
+const bad = [];
+function ok(cond, name) { n++; if (!cond) bad.push(name); }
+function has(src, needle, name) { ok(src.includes(needle), name + ' ← ' + needle); }
+
+const backend = read('lib/src/backend_tts.dart');
+has(backend, 'static final Set<String> _files', '后端朗读持有临时文件清单');
+has(backend, 'static void startJanitor()', '后端朗读运行期巡检');
+has(backend, 'bytes / 6000', '按 Edge 48kbps 估算清理时长，避免多留 3 倍');
+has(backend, "Process.run('rm'", 'unlink 失败时用 rm 兜底');
+has(backend, 'cleanupStale(all: true)', '启动/巡检可跨账号清理');
+
+const main = read('bin/main.dart');
+has(main, 'BackendTts.startJanitor()', '启动朗读巡检');
+has(main, 'startBackupTmpJanitor()', '启动备份临时目录巡检');
+has(main, "'/api/doubao/tts/raw'", '注册翻译朗读直传接口');
+
+const dsc = read('dsc-doubao.js');
+has(dsc, 'async function apiAudio', '翻译朗读使用音频直传');
+has(dsc, "apiAudio('/tts/raw'", '翻译/通话朗读不再调用落盘 /tts');
+has(dsc, 'typeof src.size ===', '通话朗读可直接播放内存 Blob');
+has(dsc, 'function playCallAudio(src)', '通话播放支持 Blob/URL 两种来源');
+has(dsc, 'URL.revokeObjectURL', 'Blob URL 播放结束/停止时释放');
+has(dsc, "outputFormat: 'wav'", 'Seed Audio 请求 WAV');
+has(dsc, 'stopTransAudio();\n            closeModal', '退出翻译页停止朗读');
+
+const dart = read('lib/src/doubao.dart');
+has(dart, 'audioFormatFromBytes', '音频落盘前识别真实文件头');
+has(dart, 'audioBaseName', '文件名去掉旧扩展名');
+has(dart, 'audioMimeForFormat', 'MIME 跟随真实格式');
+has(dart, 'String outputFormat = \'wav\'', 'Seed Audio 默认 WAV');
+
+const files = read('lib/src/files.dart');
+has(files, 'audioFormatOfFileSync', '历史音频下载时按文件头识别');
+has(files, 'mimeOverride', '下载响应允许修正 MIME');
+
+const backup = read('lib/src/backup.dart');
+has(backup, 'startBackupTmpJanitor', '备份临时目录运行期巡检');
+has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
+
+const html = read('index.html');
+has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
+has(html, 'kewe-voice-out.js?v=20261205-loud3', '通话回环缓存已刷新');
+has(html, 'dsc-doubao.js?v=20261205-audiogen2', '翻译/音频生成脚本缓存已刷新');
+has(read('dsc-duplex.js'), 'forceSpeaker: true', '语音通话优先锁定外放');
+has(read('dsc-realtime-video.js'), 'forceSpeaker: true', '视频通话优先锁定外放');
+has(read('dsc-interpret.js'), 'forceSpeaker: true', '同传优先锁定外放');
+
+if (bad.length) {
+  console.error('FAIL ' + bad.length + '/' + n);
+  bad.forEach((b) => console.error(' - ' + b));
+  process.exit(1);
+}
+console.log('TTS_CLEANUP_FORMAT_TEST_PASS=' + n);

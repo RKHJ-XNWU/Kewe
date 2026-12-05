@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'db_limits.dart';
+import 'audio_format.dart';
 import 'backend_tts.dart';
 import 'call_languages.dart';
 import 'doubao_wiki.dart';
@@ -1041,9 +1042,20 @@ DsFileMeta? saveDbBlob(
 }) {
   if (bytes.isEmpty) return null;
   try {
-    final ext = _pickExt(name, _extByMime(mime));
+    var ext = _pickExt(name, _extByMime(mime));
     var fileName = sanitizeFileName(name.trim());
     if (fileName.isEmpty) fileName = 'doubao_${DateTime.now().millisecondsSinceEpoch}';
+    // 音频类生成物：扩展名必须服从真实 MIME/文件头，不能因为调用方
+    // 还带着旧 .mp3 名字就把 WAV 写成 mp3。
+    if (category == 'audio' && mime.toLowerCase().startsWith('audio/')) {
+      final want = _extByMime(mime);
+      if (want.isNotEmpty && !fileName.toLowerCase().endsWith('.$want')) {
+        final dot = fileName.lastIndexOf('.');
+        final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        fileName = '$stem.$want';
+        ext = want;
+      }
+    }
     if (!fileName.toLowerCase().endsWith('.$ext')) fileName = '$fileName.$ext';
     final fileID = 'f_${fmtStamp14(DateTime.now())}_${randomHex(6)}';
     final relDir = '${fileID.substring(0, 2)}/$fileID';
@@ -2817,18 +2829,72 @@ Future<void> handleDbTts(HttpRequest req) async {
       lang: mStr(body, 'lang'),
     );
     final name = trimOr(mStr(body, 'name'), 'doubao_tts_${fmtStamp14(DateTime.now())}');
-    final meta = saveDbBlob(bytes, name, 'audio/mpeg', 'audio',
+    // TTS 上游可能返回 mp3，也可能返回 wav；落盘名必须跟真实文件头一致，
+    // 不能再用固定的 audio/mpeg 掩盖真实格式。
+    final actualFmt = audioFormatFromBytes(bytes, fallback: 'mp3');
+    final baseName = audioBaseName(name, 'doubao_tts_${fmtStamp14(DateTime.now())}');
+    final meta = saveDbBlob(bytes, '$baseName.$actualFmt',
+        audioMimeForFormat(actualFmt), 'audio',
         source: 'doubao-tts', prompt: truncateRunes(text, 120));
     await dsJSONOk(res, 200, {
       'success': true,
       'file': _fileJson(meta),
       'audioUrl': meta == null ? '' : '/api/ds-files/download?id=${meta.id}',
+      'format': actualFmt,
     });
   } catch (e) {
     logp('❌ 豆包语音合成错误: $e');
     await dsJSONErr(res, 500, dbErrText(e));
   }
 }
+
+/// 翻译页朗读专用：直接返回音频字节，不落盘、不进 ds_files。
+///
+/// 旧链路走 `/tts` 会把每次朗读都 saveDbBlob 成永久文件，翻译页读 100 次
+/// 就留 100 个文件，而且没有任何删除入口。这里改成内存直传：
+/// 前端拿到 Blob → objectURL → 播完/停止/退出页面时 revoke，
+/// 服务端和用户磁盘上都不会产生临时音频。
+Future<void> handleDbTtsRaw(HttpRequest req) async {
+  final res = req.response;
+  if (req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  Map<String, dynamic> body;
+  try {
+    body = await readJsonBody(req);
+  } catch (_) {
+    await dsJSONErr(res, 400, '无效的请求体');
+    return;
+  }
+  try {
+    final fmt = trimOr(mStr(body, 'format'), 'mp3');
+    final bytes = await dbSpeech(
+      mStr(body, 'text'),
+      voice: mStr(body, 'voice'),
+      model: mStr(body, 'model'),
+      format: fmt,
+      speed: double.tryParse(mStr(body, 'speed')) ?? 1.0,
+      lang: mStr(body, 'lang'),
+    );
+    if (bytes.isEmpty) {
+      await dsJSONErr(res, 500, '语音合成返回空音频');
+      return;
+    }
+    final actualFmt = audioFormatFromBytes(bytes, fallback: fmt);
+    res.headers.set(HttpHeaders.contentTypeHeader, audioMimeForFormat(actualFmt));
+    res.headers.set(HttpHeaders.cacheControlHeader, 'no-store, no-cache, must-revalidate');
+    res.headers.set(HttpHeaders.contentLengthHeader, '${bytes.length}');
+    res.add(bytes);
+    await res.close();
+  } catch (e) {
+    logp('❌ 直传语音合成错误: $e');
+    try {
+      await dsJSONErr(res, 500, dbErrText(e));
+    } catch (_) {}
+  }
+}
+
 
 /// 后台朗读：页面切到后台时前端不再用 <audio>，改由这里在 Termux 侧
 /// 合成并播放，播放器进程不受浏览器后台限制。返回统一结构，前端按
@@ -2910,7 +2976,7 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   required String prompt,
   String imageDataUrl = '',
   List<String> referenceAudios = const <String>[],
-  String outputFormat = 'mp3',
+  String outputFormat = 'wav',
   int sampleRate = 44100,
   int speechRate = 0,
   int loudnessRate = 0,
@@ -3000,7 +3066,7 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
 
   final fmt = <String>{'wav', 'mp3', 'pcm', 'ogg_opus'}.contains(outputFormat)
       ? outputFormat
-      : 'mp3';
+      : 'wav';
   final rate = <int>[8000, 16000, 24000, 32000, 44100, 48000].contains(sampleRate)
       ? sampleRate
       : 44100;
@@ -3051,15 +3117,13 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   if (dl.code != 200 || dl.bytes.length < 200) {
     throw Exception('生成音频下载失败（HTTP ${dl.code}）');
   }
-  final mime = switch (fmt) {
-    'wav' => 'audio/wav',
-    'ogg_opus' => 'audio/ogg',
-    'pcm' => 'audio/pcm',
-    _ => 'audio/mpeg',
-  };
-  final blobName = name.trim().isEmpty
-      ? 'seed_audio_${fmtStamp14(DateTime.now())}.$fmt'
-      : '${name.trim()}.$fmt';
+  // 以真实文件头为准：上游即使忽略 output_format 返回了 WAV，
+  // 也绝不能把 RIFF/WAVE 数据命名成 .mp3（Android 会按 mp3 解码失败）。
+  final actualFmt = audioFormatFromBytes(dl.bytes, fallback: fmt);
+  final mime = audioMimeForFormat(actualFmt);
+  final baseName = audioBaseName(
+      name, 'seed_audio_${fmtStamp14(DateTime.now())}');
+  final blobName = '$baseName.$actualFmt';
   final meta = saveDbBlob(
     dl.bytes,
     blobName,
@@ -3096,7 +3160,7 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     'success': true,
     'file': _fileJson(meta),
     'audioUrl': meta == null ? '' : '/api/ds-files/download?id=${meta.id}',
-    'format': fmt,
+    'format': actualFmt,
     'durationMs': intArgDefault(usage, 'duration_ms', 0),
     'srt': srt,
     'version': '1.5',
@@ -3138,7 +3202,7 @@ Future<Map<String, dynamic>> _seedAudioV10({
   }
   final fmt = <String>{'wav', 'mp3', 'pcm', 'ogg_opus'}.contains(fmtInput)
       ? fmtInput
-      : 'mp3';
+      : 'wav';
   final rate = <int>[8000, 16000, 24000, 32000, 40000, 44100, 48000]
           .contains(sampleRate)
       ? sampleRate
@@ -3193,15 +3257,12 @@ Future<Map<String, dynamic>> _seedAudioV10({
       throw Exception('Seed Audio 1.0 返回的音频无法解码');
     }
   }
-  final mime = switch (fmt) {
-    'wav' => 'audio/wav',
-    'ogg_opus' => 'audio/ogg',
-    'pcm' => 'audio/pcm',
-    _ => 'audio/mpeg',
-  };
-  final blobName = name.trim().isEmpty
-      ? 'seed_audio_v10_${fmtStamp14(DateTime.now())}.$fmt'
-      : '${name.trim()}.$fmt';
+  // 与 1.5 一致：真实文件头优先，扩展名/MIME/返回格式三者必须一致。
+  final actualFmt = audioFormatFromBytes(bytes, fallback: fmt);
+  final mime = audioMimeForFormat(actualFmt);
+  final baseName = audioBaseName(
+      name, 'seed_audio_v10_${fmtStamp14(DateTime.now())}');
+  final blobName = '$baseName.$actualFmt';
   final meta = saveDbBlob(
     bytes,
     blobName,
@@ -3215,7 +3276,7 @@ Future<Map<String, dynamic>> _seedAudioV10({
     'success': true,
     'file': _fileJson(meta),
     'audioUrl': meta == null ? '' : '/api/ds-files/download?id=${meta.id}',
-    'format': fmt,
+    'format': actualFmt,
     'durationMs': (durSec * 1000).round(),
     'srt': '',
     'version': '1.0',
@@ -3255,7 +3316,7 @@ Future<void> handleDbSeedAudio(HttpRequest req) async {
       prompt: mStr(body, 'prompt'),
       imageDataUrl: mStr(body, 'image'),
       referenceAudios: audios,
-      outputFormat: trimOr(mStr(body, 'outputFormat'), 'mp3'),
+      outputFormat: trimOr(mStr(body, 'outputFormat'), 'wav'),
       sampleRate: intArgDefault(body, 'sampleRate', 44100),
       speechRate: intArgDefault(body, 'speechRate', 0),
       loudnessRate: intArgDefault(body, 'loudnessRate', 0),
@@ -3603,19 +3664,22 @@ Future<void> handleDbAudioGenerate(HttpRequest req) async {
   try {
     final prompt = mStr(body, "text_prompt");
     final duration = intArgDefault(body, 'duration', 0);
-    final bytes = await dbGenerateAudio(
+    final out = await dbGenerateAudio(
       prompt,
       model: mStr(body, "model"),
       duration: duration,
       audioConfig: body["audio_config"] is Map ? asMap(body["audio_config"]) : null,
     );
     final name = trimOr(mStr(body, "name"), "seed_audio_${fmtStamp14(DateTime.now())}");
-    final meta = saveDbBlob(bytes, name, "audio/mpeg", "audio",
+    final baseName = audioBaseName(name, 'seed_audio_${fmtStamp14(DateTime.now())}');
+    final meta = saveDbBlob(out.bytes, '$baseName.${out.format}',
+        audioMimeForFormat(out.format), "audio",
         source: "seed-audio", prompt: prompt);
     await dsJSONOk(res, 200, {
       "success": true,
       "file": _fileJson(meta),
       "audioUrl": meta == null ? "" : "/api/ds-files/download?id=${meta.id}",
+      "format": out.format,
     });
   } catch (e) {
     logp("❌ Seed-Audio 生成错误: $e");
@@ -3623,7 +3687,7 @@ Future<void> handleDbAudioGenerate(HttpRequest req) async {
   }
 }
 
-Future<List<int>> dbGenerateAudio(
+Future<({List<int> bytes, String format})> dbGenerateAudio(
   String textPrompt, {
   String? model,
   int duration = 0,
@@ -3644,7 +3708,7 @@ Future<List<int>> dbGenerateAudio(
       'model': (model != null && model.trim().isNotEmpty) ? model.trim() : 'doubao-tts',
       'input': prompt,
       'voice': 'zh_female_xiaohe_uranus_bigtts',
-      'response_format': 'mp3',
+      'response_format': 'wav',
     };
     final r = await _httpRaw(
       "POST", "${dbBaseUrl(cfg)}/audio/speech",
@@ -3653,7 +3717,7 @@ Future<List<int>> dbGenerateAudio(
       timeout: const Duration(seconds: 120),
     );
     if (r.code != 200) throw Exception("方舟音频生成失败（HTTP ${r.code}）：${_errFromBytes(r.bytes)}");
-    return r.bytes;
+    return (bytes: r.bytes, format: audioFormatFromBytes(r.bytes, fallback: 'wav'));
   }
 
   // 通道 2：OpenSpeech 专用通道 (Seed-Audio)
@@ -3671,6 +3735,8 @@ Future<List<int>> dbGenerateAudio(
   if (audioConfig != null && audioConfig.isNotEmpty) {
     finalAudioConfig.addAll(audioConfig);
   }
+  // 音频生成成品统一请求真实 WAV；下方仍按文件头复核，绝不盲信参数。
+  finalAudioConfig["format"] = 'wav';
   if (duration > 0) {
     finalAudioConfig["duration"] = duration; 
   }
@@ -3700,7 +3766,8 @@ Future<List<int>> dbGenerateAudio(
       final j = asMap(jsonDecode(jsonStr));
       final b64Audio = mStr(j, 'audio');
       if (b64Audio.isNotEmpty) {
-        return base64.decode(b64Audio);
+        final bytes = base64.decode(b64Audio);
+        return (bytes: bytes, format: audioFormatFromBytes(bytes, fallback: 'wav'));
       }
       throw Exception("接口返回了未知的 JSON：$jsonStr");
     } catch (e) {
@@ -3709,7 +3776,7 @@ Future<List<int>> dbGenerateAudio(
   }
   
   if (r.bytes.length < 128) throw Exception("返回的音频数据过短");
-  return r.bytes;
+  return (bytes: r.bytes, format: audioFormatFromBytes(r.bytes, fallback: 'wav'));
 }
 
 

@@ -325,6 +325,25 @@ var EDGE_VOICE_POOL = {
         return data;
     }
 
+    // 直传音频：服务端不落盘，响应体就是音频字节。
+    // 翻译朗读专用；失败时尽量解析 JSON 错误，拿不到再报 HTTP 状态。
+    async function apiAudio(path, body) {
+        var res = await fetch(API + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {}),
+            cache: 'no-store'
+        });
+        if (!res.ok) {
+            var data = {};
+            try { data = await res.json(); } catch (e) {}
+            throw new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
+        }
+        var blob = await res.blob();
+        if (!blob || !blob.size) throw new Error('TTS 返回空音频');
+        return blob;
+    }
+
     function fileUrl(file) {
         if (!file) return '';
         return '/api/ds-files/download?id=' + encodeURIComponent(file.id);
@@ -1472,7 +1491,7 @@ var EDGE_VOICE_POOL = {
                         version: ver,
                         image: imageData,
                         audios: audios.map(function (a) { return a.data; }),
-                        outputFormat: 'mp3',
+                        outputFormat: 'wav',
                         sampleRate: 44100,
                         subtitles: false,
                         watermark: false
@@ -3373,12 +3392,12 @@ var EDGE_VOICE_POOL = {
         }
     }
 
-    /// 播放通话回复音频（落盘后的 audioUrl）
+    /// 播放通话回复音频（支持落盘 audioUrl 或内存 Blob）
     //   复用同一个 <audio> 元素：它已在通话开始时被用户手势解锁过。
     //   每段语音都新建元素，更容易被浏览器自动播放策略拦截（表现就是完全没声音）。
-    function playCallAudio(url) {
+    function playCallAudio(src) {
         var c = S.call;
-        if (!c || !url) return;
+        if (!c || !src) return;
 
         if (!c.audioEl) {
             c.audioEl = new Audio();
@@ -3408,10 +3427,16 @@ var EDGE_VOICE_POOL = {
         //   支持 Range 分段请求，一旦服务端不支持就会立刻触发 onerror，
         //   界面只会显示「音频加载失败」，看不出真正原因。
         //   改成完整下载再播放后：不依赖 Range、不产生两段竞态，稳定可预期。
-        fetch(url, { cache: 'no-store' }).then(function (res) {
-            if (!res.ok) throw new Error(T('音声のダウンロードに失敗しました（HTTP {0}）', res.status));
-            return res.blob();
-        }).then(function (blob) {
+        var srcPromise = (src && typeof src === 'object' &&
+            typeof src.size === 'number')
+            ? Promise.resolve(src)
+            : fetch(src, { cache: 'no-store' }).then(function (res) {
+                if (!res.ok) {
+                    throw new Error(T('音声のダウンロードに失敗しました（HTTP {0}）', res.status));
+                }
+                return res.blob();
+            });
+        srcPromise.then(function (blob) {
             if (!c.active) return;
             var size = blob ? blob.size : 0;
             if (!size || size < 200) {
@@ -3427,6 +3452,10 @@ var EDGE_VOICE_POOL = {
 
             audio.onended = function () {
                 c.playing = false;
+                if (c.lastObjUrl) {
+                    try { URL.revokeObjectURL(c.lastObjUrl); } catch (e) {}
+                    c.lastObjUrl = '';
+                }
                 if (c.active) setCallStatus(T('聞き取り中…'), 'listening');
             };
             audio.onerror = function () {
@@ -4789,7 +4818,11 @@ var EDGE_VOICE_POOL = {
         var go = el('button', 'dsc-db-btn primary', T('翻訳'));
         foot.appendChild(close); foot.appendChild(go); md.appendChild(foot);
 
-        close.onclick = function () { closeModal('dscDbTranslateOverlay'); };
+        close.onclick = function () {
+            // 退出翻译页必须停止朗读并 revoke Blob URL，不能把音频留在内存里。
+            stopTransAudio();
+            closeModal('dscDbTranslateOverlay');
+        };
         go.onclick = function () {
             var raw = $('dscDbTransText').value;
             var lines = raw.split('\n').filter(function(s){return s.trim().length>0;});
@@ -4849,14 +4882,14 @@ var EDGE_VOICE_POOL = {
 
 
     // ------------------------------------------------------------
-    // 语音朗读（下载落盘播放版）
-    //   流程：POST /api/tts → 后端用 Edge TTS 合成完整音频并落成文件
-    //        → 返回 audioUrl → 前端 <audio> 下载后播放。
+    // 语音朗读（内存直传播放版）
+    //   流程：POST /api/tts/raw → 后端用 Edge TTS 合成完整音频并直接返回字节
+    //        → 前端 Blob URL 播放，播完/停止/退出时 revoke，不落盘。
     //   说明：之前试过「边合成边播」的流式方案，在部分 WebView 里不稳定
     //        （音频被自动播放策略静默拦截、mp3 分片追加失败导致无声），
     //        现按要求回退到最稳妥的落盘播放，行为可预期、出错能看见。
     // ------------------------------------------------------------
-    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0 };
+    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0, objectUrl: '' };
 
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
@@ -4888,17 +4921,26 @@ var EDGE_VOICE_POOL = {
         try {
             if (TRANS_AUDIO.audio) {
                 TRANS_AUDIO.audio.pause();
+                TRANS_AUDIO.audio.onended = null;
+                TRANS_AUDIO.audio.onerror = null;
                 TRANS_AUDIO.audio.src = '';
+                try { TRANS_AUDIO.audio.removeAttribute('src'); } catch (e0) {}
+                try { TRANS_AUDIO.audio.load(); } catch (e1) {}
             }
         } catch (e) {}
+        // Blob URL 必须显式 revoke，否则音频字节会一直留在 WebView 内存里。
+        if (TRANS_AUDIO.objectUrl) {
+            try { URL.revokeObjectURL(TRANS_AUDIO.objectUrl); } catch (e2) {}
+        }
         if (TRANS_AUDIO.backend) {
             // 后台朗读在 Termux 侧播放，只有后端能停
-            try { api('/tts/stop', { method: 'POST' }).catch(function () {}); } catch (e2) {}
+            try { api('/tts/stop', { method: 'POST' }).catch(function () {}); } catch (e3) {}
         }
         TRANS_AUDIO.audio = null;
         TRANS_AUDIO.backend = false;
         TRANS_AUDIO.restore = null;
         TRANS_AUDIO.startedAt = 0;
+        TRANS_AUDIO.objectUrl = '';
     }
 
     /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
@@ -4976,7 +5018,7 @@ var EDGE_VOICE_POOL = {
         });
     } catch (e4) {}
 
-    /// 朗读翻译结果：合成落盘 → 下载播放（回退到稳定方案）
+    /// 朗读翻译结果：内存直传 → Blob URL 播放（服务端不落盘）
     window.dscSpeakTrans = function (btn, text, lang) {
         var orig = btn.innerHTML;
         btn.innerHTML = T('⏳ 読み込み中...');
@@ -4991,7 +5033,9 @@ var EDGE_VOICE_POOL = {
         var useVoice = getTTSVoiceForLang(lang);
         // ★ 页面已在后台：不要再走 <audio>（会被系统立刻掐掉），
         //   直接让 Termux 侧合成并播放，切回前台也能听到尾音。
+        //   Termux 侧仍写 .tts_tmp，但播放结束/停止/启动时都会清理。
         if (typeof document !== 'undefined' && document.hidden) {
+            stopTransAudio();
             TRANS_AUDIO.backend = true;
             TRANS_AUDIO.text = text;
             TRANS_AUDIO.voice = useVoice;
@@ -5007,26 +5051,30 @@ var EDGE_VOICE_POOL = {
             });
             return;
         }
-        api('/tts', {
-            method: 'POST',
-            body: { text: text, voice: useVoice, lang: lang }
-        }).then(function (d) {
-            if (!d.audioUrl) {
-                toast(T('合成に失敗：バックエンドから音声 URL が返されませんでした'), 'error');
-                restore();
-                return;
-            }
+        apiAudio('/tts/raw', {
+            text: text, voice: useVoice, lang: lang
+        }).then(function (blob) {
             stopTransAudio();
-            var audio = new Audio(d.audioUrl);
+            var url = URL.createObjectURL(blob);
+            var audio = new Audio(url);
             TRANS_AUDIO.audio = audio;
+            TRANS_AUDIO.objectUrl = url;
             TRANS_AUDIO.text = text;
             TRANS_AUDIO.voice = useVoice;
             TRANS_AUDIO.backend = false;
             TRANS_AUDIO.restore = restore;
             TRANS_AUDIO.startedAt = Date.now();
-            audio.onended = function () { TRANS_AUDIO.audio = null; TRANS_AUDIO.startedAt = 0; restore(); };
-            audio.onerror = function () { toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error'); restore(); };
+            audio.onended = function () {
+                stopTransAudio();
+                restore();
+            };
+            audio.onerror = function () {
+                stopTransAudio();
+                toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error');
+                restore();
+            };
             audio.play().catch(function () {
+                stopTransAudio();
                 toast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
                 restore();
             });
@@ -5037,9 +5085,9 @@ var EDGE_VOICE_POOL = {
     };
 
     // ------------------------------------------------------------
-    // 全双工通话的人声朗读（下载落盘播放版）
+    // 全双工通话的人声朗读（内存直传播放版）
     //   豆包账号没有可用的对话音色，声音统一交给 Edge TTS 渲染：
-    //   先请求 /api/tts 合成落盘拿到 audioUrl，再用 <audio> 播放。
+    //   请求 /api/tts/raw 拿到 Blob，再用 <audio> 播放，不落盘。
     //   音色必须经过 dscEdgeVoiceOf() 转换：直接把豆包音色 ID 丢给
     //   Edge 合成会失败，表现就是「完全没有声音」，这正是之前的病根。
     //   每段新语音开始前先停掉上一段，杜绝两段声音重叠、同一句读两遍。
@@ -5131,22 +5179,15 @@ var EDGE_VOICE_POOL = {
                 if (window.dscDuplex.speakRemote(t, sayVoice)) return;
             } catch (e0) {}
         }
-        api('/tts', {
-            method: 'POST',
-            body: {
-                text: t,
-                voice: sayVoice,
-                lang: sayLang
-            }
-        }).then(function (d) {
+        // 通话回复也走内存直传：/tts/raw 不落盘、不进 ds_files，
+        // 前端拿到 Blob 直接播放，换句/结束/退出时 revoke 掉。
+        apiAudio('/tts/raw', {
+            text: t,
+            voice: sayVoice,
+            lang: sayLang
+        }).then(function (blob) {
             if (!S.call || !S.call.active) return;
-            if (!d.audioUrl) {
-                addBubble('sys', T('音声合成に失敗：バックエンドが音声アドレスを返しませんでした'));
-                S.call.playing = false;
-                setCallStatus(T('聞き取り中…'), 'listening');
-                return;
-            }
-            playCallAudio(d.audioUrl);
+            playCallAudio(blob);
         }).catch(function (e) {
             addBubble('sys', T('音声合成エラー：') + e.message);
             if (S.call) S.call.playing = false;

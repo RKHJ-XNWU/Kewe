@@ -95,7 +95,7 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
 });
 
 test('video audio avoids clipping and mic bleed', () => {
-    assert(/playBaseGain:\s*6\.0/.test(js), 'video gain must be loud enough on phone speaker');
+    assert(/playBaseGain:\s*10\.0/.test(js), 'video gain must be loud enough on phone speaker');
     assert(js.includes('KeweVoiceOut.create'), 'video call must use the voice-call audio stream');
     assert(!/requestLocalPlayback\(true\)/.test(js), 'video call must never hand playback to Termux');
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');
@@ -105,8 +105,8 @@ test('video audio avoids clipping and mic bleed', () => {
     //   改为只削峰值的限峰器（-2.5dB / 20:1），动态保留、峰值不溢出。
     // ★ 2026-12-04：限峰与淡出搬到 audio-pcm.js 公共管线，两条通话共用。
     const pcmSrc = fs.readFileSync(path.join(__dirname, '..', 'audio-pcm.js'), 'utf8');
-    assert(/threshold: -2\.5/.test(pcmSrc), 'limiter threshold must only catch peaks');
-    assert(/ratio: 20/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
+    assert(/threshold: -1\.2/.test(pcmSrc), 'limiter threshold must only catch peaks');
+    assert(/ratio: 12/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
     assert(js.includes('KewePcm.push'), 'video playback must go through the shared PCM pipeline');
     assert(!/start = now \+ V\.playHead/.test(js), 'video must not jump the playhead on underrun');
     assert(/linearRampToValueAtTime\(0\.0001/.test(pcmSrc), 'stopping playback must fade out to avoid pops');

@@ -17,8 +17,8 @@ assert(src.includes('ensurePlayGraph'), 'duplex playback graph must exist');
 // ★ 2026-12-04：播放链路已收敛到 audio-pcm.js 单一实现，限峰参数搬到公共模块，
 //   两条通话链路共用一份，避免各自调数字。
 const pcmSrc = fs.readFileSync(path.join(__dirname, '..', 'audio-pcm.js'), 'utf8');
-assert(/threshold: -2\.5/.test(pcmSrc), 'limiter threshold must only catch peaks');
-assert(/ratio: 20/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
+assert(/threshold: -1\.2/.test(pcmSrc), 'limiter threshold must only catch peaks');
+assert(/ratio: 12/.test(pcmSrc), 'limiter ratio must be high enough to stop clipping');
 assert(src.includes('KewePcm.push'), 'duplex playback must go through the shared PCM pipeline');
 assert(!/t = now \+ D\.playHead/.test(src), 'duplex must not jump the playhead on underrun');
 assert(!/createBuffer\(1, n, OUT_RATE\)/.test(src), 'duplex must not hardcode 24k/int16 decoding');

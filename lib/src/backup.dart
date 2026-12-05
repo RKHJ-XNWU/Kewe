@@ -4,6 +4,7 @@
 //   tar 写入/解析与 Go archive/tar 兼容（ustar 格式）
 // ============================================================
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -40,6 +41,49 @@ void _removeEmptyBackupTmpDir() {
     if (!dir.existsSync()) return;
     if (dir.listSync().isEmpty) dir.deleteSync(recursive: true);
   } catch (_) {}
+}
+
+String _activeBackupPath = '';
+Timer? _backupJanitor;
+
+/// 运行期兜底：备份/恢复进程若异常退出、客户端长时间挂起，
+/// 只会留下超过 1 小时的旧临时文件；每 10 分钟清一次，不影响正在传输的当前备份。
+void startBackupTmpJanitor() {
+  _backupJanitor ??= Timer.periodic(const Duration(minutes: 10), (_) {
+    cleanupBackupTmpStale();
+  });
+}
+
+void cleanupBackupTmpStale({Duration maxAge = const Duration(hours: 1)}) {
+  final dir = Directory(BACKUP_TMP_DIR);
+  if (!dir.existsSync()) return;
+  final now = DateTime.now();
+  final dirs = <Directory>[];
+  try {
+    for (final e in dir.listSync(recursive: true, followLinks: false)) {
+      if (e.path == _activeBackupPath) continue;
+      if (e is Directory) {
+        dirs.add(e);
+        continue;
+      }
+      if (e is! File) continue;
+      try {
+        if (now.difference(e.statSync().modified) < maxAge) continue;
+        e.deleteSync();
+        logp('🗑️ 已清理过期备份临时文件: ${e.path}');
+      } catch (e2) {
+        logp('⚠️ 清理过期备份临时文件失败: ${e.path} ($e2)');
+      }
+    }
+  } catch (_) {}
+  // 先删文件再自底向上删空目录，否则 restore_xxx/data 这类空壳
+  // 会让 .backup_tmp 看起来“永远删不掉”。
+  for (final d in dirs.reversed) {
+    try {
+      if (d.existsSync() && d.listSync().isEmpty) d.deleteSync();
+    } catch (_) {}
+  }
+  _removeEmptyBackupTmpDir();
 }
 
 // ------------------------------------------------------------
@@ -239,9 +283,12 @@ Future<void> handleBackup(HttpRequest req) async {
   final tmpPath =
       '$BACKUP_TMP_DIR/backup_${DateTime.now().microsecondsSinceEpoch}.tar.gz';
   final f = File(tmpPath);
+  _activeBackupPath = tmpPath;
+  RandomAccessFile? opened;
 
   try {
-    final file = f.openSync(mode: FileMode.write);
+    opened = f.openSync(mode: FileMode.write);
+    final file = opened;
     final gz = gzip.encoder.startChunkedConversion(_FileSink(file));
     final tar = TarWriter(gz);
 
@@ -289,10 +336,15 @@ Future<void> handleBackup(HttpRequest req) async {
   } catch (e) {
     await errJson(res, 500, '归档创建失败: $e');
   } finally {
+    // 先关文件句柄再删；否则部分文件系统/客户端会因 fd 未释放而删不掉。
+    try {
+      opened?.closeSync();
+    } catch (_) {}
     // 无论发送成功、客户端中断还是归档失败，临时 tar 都不能留在 .backup_tmp。
     try {
       if (f.existsSync()) f.deleteSync();
     } catch (_) {}
+    _activeBackupPath = '';
     _removeEmptyBackupTmpDir();
   }
 }

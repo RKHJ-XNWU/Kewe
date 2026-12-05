@@ -31,9 +31,14 @@ class BackendTtsResult {
 class BackendTts {
   static Process? _proc;
   static String _file = '';
+  // 本次进程内所有曾写下、尚未确认删除的临时文件。
+  // 只靠一个 _file 会漏掉「上一段已取消/写入失败/播放器退出」留下的文件，
+  // 这里用清单兜底，stop()/启动清理按清单逐个删。
+  static final Set<String> _files = <String>{};
   static int _seq = 0;
   static bool _mediaPlayer = false;
   static Timer? _cleanupTimer;
+  static Timer? _janitor;
 
   static Future<String?> _which(String bin) async {
     try {
@@ -45,31 +50,67 @@ class BackendTts {
   }
 
   /// 删除临时音频。Android 上播放器/MediaPlayer 可能还持有文件：
-  /// 先截断到 0 字节，保证即使 unlink 一时失败也不会继续占磁盘；
-  /// 再尝试删除，失败后短延迟重试，仍失败就如实记日志，留给启动清理。
+  /// 先停播放器（调用方负责），再按 0/120/300/700ms 退避重试 unlink；
+  /// 仍失败才截断到 0 字节，并再尝试一次删除。任何情况下都不留非零文件。
+  static Future<bool> _tryDelete(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists()) return true;
+      await f.delete();
+      return !await File(path).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> _removeFile(String path, {bool cleanDir = true}) async {
     if (path.isEmpty) return;
-    final f = File(path);
-    try {
-      if (await f.exists()) {
-        try {
-          final raf = await f.open(mode: FileMode.write);
-          await raf.truncate(0);
-          await raf.close();
-        } catch (_) {}
-        try {
-          await f.delete();
-        } catch (_) {
-          await Future<void>.delayed(const Duration(milliseconds: 120));
-          try { await f.delete(); } catch (e) {
-            logp('⚠️ 临时朗读文件删除失败（已截断为 0 字节）：$path ($e)');
-          }
+    _files.remove(path);
+    var gone = await _tryDelete(path);
+    if (!gone) {
+      for (final ms in const <int>[120, 300, 700]) {
+        await Future<void>.delayed(Duration(milliseconds: ms));
+        if (await _tryDelete(path)) {
+          gone = true;
+          break;
         }
       }
-    } catch (e) {
-      logp('⚠️ 临时朗读文件清理异常：$path ($e)');
     }
-    if (cleanDir) await _removeEmptyTempDir();
+    // Android 某些 MediaPlayer 实现会在 unlink 上返回 EACCES；
+    // 用系统 rm 再试一次（仍是同一文件系统上的 unlink，不绕过权限）。
+    if (!gone) {
+      try {
+        await Process.run('rm', <String>['-f', path])
+            .timeout(const Duration(seconds: 2));
+        gone = !await File(path).exists();
+      } catch (_) {}
+    }
+    if (!gone) {
+      // 最后兜底：截断为 0 字节，至少不再占用户存储空间。
+      try {
+        final raf = await File(path).open(mode: FileMode.write);
+        await raf.truncate(0);
+        await raf.close();
+      } catch (_) {}
+      if (await _tryDelete(path)) {
+        gone = true;
+      }
+    }
+    if (!gone) {
+      logp('⚠️ 临时朗读文件删除失败（已截断为 0 字节）：$path');
+    } else if (cleanDir) {
+      await _removeEmptyTempDir();
+    }
+    if (cleanDir && !gone) await _removeEmptyTempDir();
+  }
+
+  /// 进程内兜底巡检：每 5 分钟清一次孤儿文件。
+  /// 正在播放（_proc/_mediaPlayer/_file 非空）时跳过，绝不打断当前朗读。
+  static void startJanitor() {
+    _janitor ??= Timer.periodic(const Duration(minutes: 5), (_) async {
+      if (_file.isNotEmpty || _proc != null || _mediaPlayer) return;
+      await cleanupStale(all: true);
+    });
   }
 
   static Future<void> _removeEmptyTempDirAt(Directory dir) async {
@@ -115,7 +156,7 @@ class BackendTts {
       try {
         await for (final ent in dir.list(followLinks: false)) {
           if (ent is! File) continue;
-          if (!all && ent.path == _file) continue;
+          if (!all && (ent.path == _file || _files.contains(ent.path))) continue;
           await _removeFile(ent.path, cleanDir: false);
         }
         await _removeEmptyTempDirAt(dir);
@@ -126,24 +167,23 @@ class BackendTts {
   }
 
   /// termux-media-player 的 play 命令会立刻返回，没有播放结束回调；
-  /// 按码率保守估算时长后定时删除，避免 .tts_tmp 里留下最后一条朗读。
+  /// Edge TTS 固定 24kHz/48kbps，按 6000 B/s 估算实际时长，
+  /// 再加 3 秒释放余量。旧实现按 16kbps（/2000）估算，会把文件多留 3 倍时长，
+  /// 用户看到的就是「读完很久 .tts_tmp 还在」。
   static void _scheduleCleanup(String path, int bytes) {
     _cleanupTimer?.cancel();
-    // 按 16kbps 保守估算（Edge 常见 48kbps），再加 20 秒余量。
-    // 宁可晚删，也不能在 MediaPlayer 还在读文件时提前删掉。
-    final secs = (bytes / 2000).ceil() + 20;
-    _cleanupTimer = Timer(Duration(seconds: secs.clamp(15, 7200)), () async {
+    final secs = (bytes / 6000).ceil() + 3;
+    _cleanupTimer = Timer(Duration(seconds: secs.clamp(5, 7200)), () async {
       if (_file != path) return;
+      await _stopPlaybackOnly();
       _file = '';
+      _files.remove(path);
       await _removeFile(path);
     });
   }
 
-  /// 停止当前朗读（用户打断、切回前台、通话结束都要调）。
-  static Future<void> stop() async {
-    _seq++;
-    _cleanupTimer?.cancel();
-    _cleanupTimer = null;
+  /// 只停播放器，不动文件清单；stop() 与定时清理共用。
+  static Future<void> _stopPlaybackOnly() async {
     final p = _proc;
     _proc = null;
     if (p != null) {
@@ -151,7 +191,7 @@ class BackendTts {
         p.kill(ProcessSignal.sigterm);
       } catch (_) {}
       try {
-        await p.exitCode.timeout(const Duration(milliseconds: 400));
+        await p.exitCode.timeout(const Duration(milliseconds: 600));
       } catch (_) {
         try {
           p.kill(ProcessSignal.sigkill);
@@ -160,14 +200,33 @@ class BackendTts {
     }
     if (_mediaPlayer) {
       _mediaPlayer = false;
-      try {
-        await Process.run('termux-media-player', const <String>['stop'])
-            .timeout(const Duration(seconds: 3));
-      } catch (_) {}
+      for (var i = 0; i < 3; i++) {
+        try {
+          await Process.run('termux-media-player', const <String>['stop'])
+              .timeout(const Duration(seconds: 2));
+          break;
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
+      }
+      // 给 MediaPlayer 一点释放 fd 的时间，避免紧接着 unlink 失败。
+      await Future<void>.delayed(const Duration(milliseconds: 120));
     }
-    final f = _file;
+  }
+
+  /// 停止当前朗读（用户打断、切回前台、通话结束都要调）。
+  static Future<void> stop() async {
+    _seq++;
+    _cleanupTimer?.cancel();
+    _cleanupTimer = null;
+    await _stopPlaybackOnly();
+    final paths = <String>{..._files, if (_file.isNotEmpty) _file};
     _file = '';
-    await _removeFile(f);
+    _files.clear();
+    for (final p in paths) {
+      await _removeFile(p, cleanDir: false);
+    }
+    await _removeEmptyTempDir();
   }
 
   /// 合成并播放一段文本。返回的错误码会原样送到前端显示。
@@ -246,6 +305,7 @@ class BackendTts {
       return BackendTtsResult(false, 'tmp_write_failed', '临时音频写入失败：$e');
     }
     _file = file.path;
+    _files.add(file.path);
 
     // 1) termux-media-player：走 Android 原生 MediaPlayer，不依赖
     //    PulseAudio，切后台/锁屏不会被 sox/ffplay 的音频连接错误打断。

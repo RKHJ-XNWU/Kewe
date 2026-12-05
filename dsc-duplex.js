@@ -323,6 +323,7 @@
                 D.voiceDest = ctx.createMediaStreamDestination();
                 D.voiceOut = window.KeweVoiceOut.create(D.voiceDest.stream, {
                     id: 'dscVoiceOut',
+                    forceSpeaker: true,
                     onFail: function () {
                         // 回环在运行中失效：立刻把声音接回扬声器直连，不能变哑
                         if (D.play && window.KewePcm && window.KewePcm.setSink) {
@@ -337,7 +338,7 @@
                 sink = null;
             }
         }
-        D.play = window.KewePcm.create(ctx, { baseGain: 8.0, sink: sink || undefined });
+        D.play = window.KewePcm.create(ctx, { baseGain: 12.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
                 if (!ok && D.play && window.KewePcm && window.KewePcm.setSink) {
@@ -929,43 +930,25 @@
     function startBgAnchor() {
         if (D.bgAnchor || !D.playCtx) return;
         try {
+            // 不再创建额外 <audio>：隐藏媒体元素会和通话回环抢音频焦点，
+            // Android 可能把声音锁在听筒。这里只保留零增益振荡器，
+            // 让 AudioContext 保持 running 即可。
             var ctx = D.playCtx;
-            var dest = ctx.createMediaStreamDestination();
-            var osc = ctx.createOscillator();
-            var gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.value = 40;
-            gain.gain.value = 0.0000001;
-            osc.connect(gain);
-            gain.connect(dest);
-            osc.start();
-            var a = document.createElement('audio');
-            a.id = 'dscDuplexBgAnchor';
-            a.autoplay = true;
-            a.loop = true;
-            a.setAttribute('playsinline', '');
-            a.setAttribute('webkit-playsinline', '');
-            a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
-            a.srcObject = dest.stream;
-            document.body.appendChild(a);
-            var pr = a.play();
-            if (pr && pr.catch) pr.catch(function () {});
-            D.bgAnchor = { ctx: ctx, dest: dest, osc: osc, gain: gain, audio: a };
+            keepAlive(ctx);
+            D.bgAnchor = { ctx: ctx, audio: null };
         } catch (e) {}
     }
 
     function resumeBgAnchor() {
         if (!D.bgAnchor) return;
         try { if (D.bgAnchor.ctx && D.bgAnchor.ctx.state === 'suspended' && D.bgAnchor.ctx.resume) D.bgAnchor.ctx.resume(); } catch (e) {}
-        try { var p = D.bgAnchor.audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
     }
 
     function stopBgAnchor() {
         if (!D.bgAnchor) return;
-        try { D.bgAnchor.osc.stop(); } catch (e) {}
-        try { D.bgAnchor.audio.pause(); } catch (e) {}
-        try { D.bgAnchor.audio.srcObject = null; } catch (e) {}
-        try { if (D.bgAnchor.audio.parentNode) D.bgAnchor.audio.parentNode.removeChild(D.bgAnchor.audio); } catch (e) {}
+        try { if (D.bgAnchor.audio) D.bgAnchor.audio.pause(); } catch (e) {}
+        try { if (D.bgAnchor.audio) D.bgAnchor.audio.srcObject = null; } catch (e) {}
+        try { if (D.bgAnchor.audio && D.bgAnchor.audio.parentNode) D.bgAnchor.audio.parentNode.removeChild(D.bgAnchor.audio); } catch (e) {}
         D.bgAnchor = null;
     }
 

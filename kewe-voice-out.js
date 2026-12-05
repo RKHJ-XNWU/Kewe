@@ -64,6 +64,42 @@
             ' maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1');
     }
 
+    // 通话音频流默认可能被 Android 路由到听筒：通话音量开到最大，
+    // 听筒的物理响度仍然很小。这里显式把远端 <audio> 的 sink 指到
+    // 扬声器/外放设备；找不到或 setSinkId 不支持时返回 false，
+    // 调用方会立刻退回 ctx.destination（媒体音量→扬声器），保证“大声”。
+    function forceSpeaker(el, enabled) {
+        return new Promise(function (resolve) {
+            if (!enabled) { resolve(true); return; }
+            if (!el || typeof el.setSinkId !== 'function') { resolve(false); return; }
+            var md = global.navigator && global.navigator.mediaDevices;
+            if (!md || typeof md.enumerateDevices !== 'function') { resolve(false); return; }
+            var p;
+            try { p = md.enumerateDevices(); } catch (e) { resolve(false); return; }
+            if (!p || !p.then) { resolve(false); return; }
+            p.then(function (devs) {
+                var outs = (devs || []).filter(function (d) {
+                    return d && d.kind === 'audiooutput';
+                });
+                var hit = null;
+                for (var i = 0; i < outs.length; i++) {
+                    var s = String((outs[i].label || '') + ' ' + (outs[i].deviceId || ''));
+                    if (/speaker|loud|外放|スピーカー|扬声器/i.test(s)) { hit = outs[i]; break; }
+                }
+                if (!hit) {
+                    for (var j = 0; j < outs.length; j++) {
+                        if (String(outs[j].deviceId || '') === 'speaker') { hit = outs[j]; break; }
+                    }
+                }
+                if (!hit) { resolve(false); return; }
+                var q;
+                try { q = el.setSinkId(hit.deviceId); } catch (e2) { resolve(false); return; }
+                if (q && q.then) q.then(function () { resolve(true); }, function () { resolve(false); });
+                else resolve(true);
+            }, function () { resolve(false); });
+        });
+    }
+
     function create(stream, opts) {
         opts = opts || {};
         if (!enabled() || !stream || !stream.getAudioTracks) return null;
@@ -95,7 +131,9 @@
             if (failed || closed) return;
             failed = true;
             try { if (opts.onFail) opts.onFail(); } catch (x) {}
-            close();
+            // 失败回退时不能停源轨：调用方还要把同一路 MediaStream
+            // 接回 ctx.destination / 原 <audio>，停轨会直接变哑。
+            close(false);
         }
 
         pc1.onicecandidate = function (e) {
@@ -122,19 +160,24 @@
 
         tracks.forEach(function (t) { try { pc1.addTrack(t, stream); } catch (x) {} });
 
-        function close() {
-            if (closed) return;
-            closed = true;
-            try { el.pause(); } catch (x) {}
-            try { el.srcObject = null; } catch (x) {}
-            try { if (el.parentNode) el.parentNode.removeChild(el); } catch (x) {}
-            try { pc1.close(); } catch (x) {}
-            try { pc2.close(); } catch (x) {}
+        function close(stopTracks) {
+            if (!closed) {
+                closed = true;
+                try { el.pause(); } catch (x) {}
+                try { el.srcObject = null; } catch (x) {}
+                try { if (el.parentNode) el.parentNode.removeChild(el); } catch (x) {}
+                try { pc1.close(); } catch (x) {}
+                try { pc2.close(); } catch (x) {}
+            }
             // 源轨也要停掉：否则旧的 MediaStreamDestination 还挂在 AudioContext 上，
-            // 下一次重建会出现两条同时出声的路径（叠加 = 梳状滤波，听着像滋滋）
-            try {
-                tracks.forEach(function (t) { try { t.stop(); } catch (y) {} });
-            } catch (x) {}
+            // 下一次重建会出现两条同时出声的路径（叠加 = 梳状滤波，听着像滋滋）。
+            // 但 fail() 回退时必须保留，否则调用方接回去的是一组已 stop 的死轨；
+            // 后续显式 close() 仍然要补停这些轨，避免回退路径泄漏。
+            if (stopTracks !== false) {
+                try {
+                    tracks.forEach(function (t) { try { t.stop(); } catch (y) {} });
+                } catch (x) {}
+            }
         }
 
         var ready = pc1.createOffer()
@@ -147,10 +190,19 @@
                 return pc2.setLocalDescription(ans);
             })
             .then(function () { return pc1.setRemoteDescription(pc2.localDescription); })
-            .then(function () { return true; })
+            .then(function () { return forceSpeaker(el, opts.forceSpeaker === true); })
+            .then(function (speakerOk) {
+                if (!speakerOk) {
+                    // 无法锁定外放：不要留在听筒的“通话音量”上硬撑，
+                    // 立刻触发回退，调用方切到 ctx.destination（扬声器）。
+                    fail();
+                    return false;
+                }
+                return true;
+            })
             .catch(function (e) {
                 try { console.warn('[VOICE-OUT] 通话音频回环失败，回退媒体音量：' + e); } catch (x) {}
-                close();
+                close(false);
                 return false;
             });
 
