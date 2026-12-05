@@ -1089,11 +1089,7 @@
         getHistory: function () { return D.history; },
         setVoice: function (v) { D.voice = String(v == null ? '' : v).trim(); },
         isActive: function () { return !!D.active; },
-        isConnecting: function () { return !!D.connecting; },
-        // 页面在后台、音频已交给本机播放器时，朗读也要走后端
-        isLocalPlayback: function () { return !!(D.active && D.localAudio); },
-        speakRemote: speakRemote,
-        stopRemoteTts: stopRemoteTts
+        isConnecting: function () { return !!D.connecting; }
     };
 
     // ============================================================
@@ -1246,26 +1242,9 @@
         }
     }
 
-    // 后台朗读：页面隐藏时把文本交给后端合成播放，避免 <audio> 被系统掐掉。
-    // 返回 false 表示当前无法走后端（调用方应回退到页内 Edge TTS）。
-    function speakRemote(text, voice) {
-        var t = String(text == null ? '' : text).trim();
-        if (!t || !D.active || !D.ws || D.ws.readyState !== 1) return false;
-        D.ttsSeq = (D.ttsSeq || 0) + 1;
-        return send({
-            type: 'kewe.tts',
-            id: 'tts' + D.ttsSeq,
-            text: t,
-            voice: String(voice || '')
-        });
-    }
-
-    function stopRemoteTts() {
-        if (!D.active || !D.ws || D.ws.readyState !== 1) return;
-        D.ttsSeq = (D.ttsSeq || 0) + 1;
-        try { send({ type: 'kewe.tts', id: 'tts' + D.ttsSeq, stop: true }); } catch (e) {}
-    }
-
+    // 通话人声固定由浏览器前端播放：不再向服务端请求 kewe.tts。
+    // 后端 Termux 播放器在后台会被系统杀死，留着这条路径只会制造
+    // “一边报错一边继续读”的假象；页面切后台也保持前端音频链路。
     document.addEventListener('visibilitychange', function () {
         if (!D.active) return;
         // 切后台/回前台都清一次下行积压：后台期间解码照常推进，

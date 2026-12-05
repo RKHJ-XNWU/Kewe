@@ -156,14 +156,17 @@ Future<void> main() async {
   check(js.contains('requestLocalPlayback(false)'), '切前后台都保持前端播放');
   check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
   check(js.contains("t === 'kewe.playback.audio'"), '前端消费「本机在出声」凭据');
+  check(!js.contains("type: 'kewe.tts'"), '语音通话不再向服务端请求 kewe.tts');
 
   final dart2 = File('lib/src/doubao_realtime.dart').readAsStringSync();
   check(dart2.contains('_handleBackendTts'), '语音代理接了后台朗读');
   check(dart2.contains('BackendTts.stop'), '切回前台/结束时停后端朗读');
   final chat = File('dsc-doubao.js').readAsStringSync();
-  check(chat.contains('isLocalPlayback') && chat.contains('speakRemote'),
-      '通话兜底朗读在后台交给后端');
-  check(chat.contains('stopRemoteTts'), '打断时停掉后端朗读');
+  check(!chat.contains('dscDuplex.speakRemote'),
+      '通话人声固定前端播放，不再请求后端朗读');
+  check(!chat.contains('dscDuplex.stopRemoteTts'), '不再维护后端朗读停止链路');
+  check(chat.contains("'/tts/raw'") && chat.contains('playCallAudio'),
+      '通话人声走内存直传并在前端播放');
   check(chat.contains("'/tts/speak'") && chat.contains('handTransToBackend'),
       '消息朗读在后台/被中断时交给后端');
   final main = File('bin/main.dart').readAsStringSync();

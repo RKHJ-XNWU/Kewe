@@ -20,6 +20,7 @@ has(backend, 'static void startJanitor()', '后端朗读运行期巡检');
 has(backend, 'bytes / 6000', '按 Edge 48kbps 估算清理时长，避免多留 3 倍');
 has(backend, "Process.run('rm'", 'unlink 失败时用 rm 兜底');
 has(backend, 'cleanupStale(all: true)', '启动/巡检可跨账号清理');
+has(backend, "await _removeFile(file.path);\n      return BackendTtsResult(false, 'tmp_write_failed'", '写入失败也清掉半截文件');
 
 const main = read('bin/main.dart');
 has(main, 'BackendTts.startJanitor()', '启动朗读巡检');

@@ -302,6 +302,9 @@ class BackendTts {
     try {
       await file.writeAsBytes(bytes, flush: true);
     } catch (e) {
+      // 半截文件同样不能留：写入失败也可能是磁盘满/权限不足，
+      // 这里清掉再返回，避免 .tts_tmp 里出现 0 字节或半截 mp3。
+      await _removeFile(file.path);
       return BackendTtsResult(false, 'tmp_write_failed', '临时音频写入失败：$e');
     }
     _file = file.path;

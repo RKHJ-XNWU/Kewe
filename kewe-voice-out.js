@@ -84,11 +84,18 @@
                 var hit = null;
                 for (var i = 0; i < outs.length; i++) {
                     var s = String((outs[i].label || '') + ' ' + (outs[i].deviceId || ''));
-                    if (/speaker|loud|外放|スピーカー|扬声器/i.test(s)) { hit = outs[i]; break; }
+                    if (/speaker|loud|外放|スピーカー|스피커|扬声器/i.test(s)) { hit = outs[i]; break; }
                 }
                 if (!hit) {
                     for (var j = 0; j < outs.length; j++) {
                         if (String(outs[j].deviceId || '') === 'speaker') { hit = outs[j]; break; }
+                    }
+                }
+                if (!hit) {
+                    for (var k = 0; k < outs.length; k++) {
+                        var t = String((outs[k].label || '') + ' ' + (outs[k].deviceId || ''));
+                        if (!/earpiece|receiver|听筒|受話器|이어피스|auricular/i.test(t) &&
+                            outs[k].deviceId) { hit = outs[k]; break; }
                     }
                 }
                 if (!hit) { resolve(false); return; }

@@ -4894,10 +4894,6 @@ var EDGE_VOICE_POOL = {
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
         var c = S.call;
-        // 打断时也要停掉后端朗读，否则它会继续把上一句读完
-        try {
-            if (window.dscDuplex && window.dscDuplex.stopRemoteTts) window.dscDuplex.stopRemoteTts();
-        } catch (e0) {}
         try {
             if (c && c.audio) {
                 c.audio.pause();
@@ -5171,16 +5167,9 @@ var EDGE_VOICE_POOL = {
         //   只用该语言对应的默认 Edge 女声，既有声音也不会合成失败。
         var sayLang = sayLangOf(t);
         var sayVoice = getTTSVoiceForLang(sayLang) || callVoice();
-        // ★ 页面在后台时，<audio> 会被系统立刻掐掉（Edge TTS 听起来像被后端杀死）。
-        //   这时把文本交给后端合成播放：进程级播放不受浏览器后台策略影响。
-        if (window.dscDuplex && window.dscDuplex.isLocalPlayback &&
-            window.dscDuplex.isLocalPlayback()) {
-            try {
-                if (window.dscDuplex.speakRemote(t, sayVoice)) return;
-            } catch (e0) {}
-        }
-        // 通话回复也走内存直传：/tts/raw 不落盘、不进 ds_files，
-        // 前端拿到 Blob 直接播放，换句/结束/退出时 revoke 掉。
+        // 通话回复固定前端播放：即使页面切后台，也不再交给 Termux 后端
+        // 播放器（后台进程会被系统杀死，残留的 kewe.tts 只会不断报错）。
+        // /tts/raw 内存直传，前端拿到 Blob 直接播放，换句/结束/退出时 revoke。
         apiAudio('/tts/raw', {
             text: t,
             voice: sayVoice,

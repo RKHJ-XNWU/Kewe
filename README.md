@@ -208,7 +208,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 
 - **现象**：通话和同传的声音按媒体音量走，媒体音量已经拉满，人声还是偏小；把媒体音量调大会连音乐一起炸耳朵。
 - **做法**：新增 `kewe-voice-out.js`，把页内播放流接进一条本机 WebRTC 回环——`MediaStreamDestination → RTCPeerConnection（本机 offer/answer 互换）→ 隐藏 <audio> 播远端音轨`。系统会把这条远端音轨按 **USAGE_VOICE_COMMUNICATION / STREAM_VOICE_CALL** 处理，音量键调的就是通话音量，和打电话同一条链路。
-- **接入点**：语音通话 `ensurePlayGraph()` 把 `D.voiceDest` 作为 `KewePcm` 的 `sink`（`audio-pcm.js` 新增 `setSink()`）；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。**视频通话未接入**，仍是直连扬声器。
+- **接入点**：语音通话 `ensurePlayGraph()`、视频通话 `setupPlaybackGraph()` 都把 `KewePcm` 的 sink 指向回环；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。三处统一 `forceSpeaker: true`，通过 `enumerateDevices()` + `setSinkId()` 优先锁到外放设备；找不到外放的设备名时会排除 earpiece/听筒类设备再选，仍失败才回退 `ctx.destination`（媒体音量扬声器），绝不留在听筒。
 - **失败必回退**：SDP 失败、`play()` 被自动播放策略拒绝、连接 `failed` 任一发生，立刻 `setSink(D.play, ctx.destination)` 接回扬声器，不会变哑；`onFail` 在运行中也能触发回退。
 - **开关**：`localStorage['kewe_voice_stream'] = '0'`，或地址栏加 `?voice=0`（会自动持久化），整体退回媒体音量直连。
 - **防杂音**：回环 SDP 把 opus 调成 `maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1`（默认码率偏低，经通话链路重采样后高频先被砍，听感是持续沙沙声）；`close()` 会停掉源音轨，避免重建后两条通路同时出声形成梳状滤波。
@@ -219,7 +219,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **根因**：`<audio>` 播 blob/URL 属于页面媒体元素，页面一隐藏就被系统掐断，之后重新合成本地也不响，必须切回前台。
 - **修复**：新增 `lib/src/backend_tts.dart`——Edge 合成 MP3 落 `$DATA_DIR/.tts_tmp/`，`ffplay -nodisp -autoexit` 播放（缺失时退回 `termux-media-player play`），进程级播放不受浏览器后台策略约束；`stop()` 杀进程并删临时文件，用 `_seq` 做取消语义。
 - **三条链路接上**：
-  - 通话兜底朗读：`dscSpeakCallText()` 在 `isLocalPlayback()` 为真时改发 `{type:'kewe.tts',id,text,voice}` 控制帧，服务端合成播放并回 `{type:'kewe.tts',id,ok,code}`；切回前台、通话结束都会 `BackendTts.stop()`。
+  - 通话兜底朗读：`dscSpeakCallText()` 固定走 `POST /api/doubao/tts/raw`，前端拿 Blob 播放；不再发 `{type:'kewe.tts'}`，Termux 后端不参与通话人声。切句/挂断/退出都会 revoke Blob URL，服务端不生成文件。
   - 消息朗读（朗读按钮）：`dscSpeakTrans()` 在页面已隐藏时直接 `POST /api/doubao/tts/speak`；**播放中被切到后台**时由 `visibilitychange` 把这一句交给后端从本句开头重读（`handTransToBackend()`），不再需要回前台才能再播。停止走 `/api/doubao/tts/stop`。
   - 错误码：`edge_synthesis_failed` / `backend_tts_unavailable` / `tmp_write_failed` / `cancelled`，失败照旧弹「音声の再生に失敗しました」（六语词条复用）。
 - **部署前提**：`pkg install ffmpeg`（或 `pkg install termux-api` 用 `termux-media-player`）；都没有时如实返回 `backend_tts_unavailable`。
@@ -231,7 +231,6 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **附带**：`keweTopbarIn` 去掉 `translateY(-12px)` 改纯淡入 0.22s、移动端禁动画（这一段是第二个、更小的抖动来源），顶栏 `nowrap + overflow:hidden` 防止按钮换行撑高。
 
 ### 4. 多语言
-
 顶栏、面板、新增提示全部复用既有词条：`セッション一覧` / `新規セッション` / `その他の機能` / `言語を切り替え` / `音声の再生に失敗しました` / `音声生成に失敗：{0}` 等在 ja/zh/en/ko/ru/fr 六份 locale 中均已存在，`i18n/locales/fixes.js` 也已覆盖 `全モデルの最大出力を選択`、`リアルタイムコンテキストを表示`。**本轮没有新增词条**，`node tool/i18n_dict_test.js`（2321 项）、`node tool/i18n_locales_test.js`（1597 项）、`node tool/i18n_inline_tables_test.js`（78 项）与各面板专项回归全绿。
 
 ### 回归
@@ -239,6 +238,13 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - `node tool/voice_out_test.js` 35 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
 - `dart run tool/duplex_player_test.dart` 46 项：新增 `duplexTtsControl` 解析、后台朗读接线、朗读按钮交接与接口注册。
 - 全量：15 个 JS 脚本（`audio_pcm` 61、`duplex_audio` 25、`ast_frontend` 45、`i18n_dict` 2321 等）与 8 个 Dart 脚本全绿；`dart analyze` 全仓 No issues found。
+
+### 5. 朗读临时文件与音频扩展名（同轮补充）
+
+- **翻译朗读不再落盘**：`window.dscSpeakTrans` 的页内路径从 `/api/doubao/tts` 改为 `/api/doubao/tts/raw`，后端直接返回音频字节，不 `saveDbBlob`、不进 `ds_files`；前端 Blob URL 在播完/停止/切换文本/退出翻译页/播放失败时全部 `revokeObjectURL`。页面已隐藏时才走 `/api/doubao/tts/speak`，由 `BackendTts` 的临时文件生命周期兜底。
+- **消息朗读临时文件零残留**：`BackendTts` 增加 `_files` 清单、每 5 分钟 `startJanitor()` 巡检、`stop()` 批量删除；`_removeFile()` 在 unlink 失败时按 0/120/300/700ms 退避重试并 `rm -f` 兜底，最后才截断 0 字节；清理定时从 16kbps 的 `bytes/2000` 修正为 48kbps 的 `bytes/6000 + 3s`，读完不会再多留约 3 倍时长。写入失败产生半截文件也会立即删除。
+- **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
+- **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
 
 ## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）
 
