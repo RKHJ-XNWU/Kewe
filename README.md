@@ -77,6 +77,12 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - `dart run tool/duplex_player_test.dart` 46 项：新增 `duplexTtsControl` 解析、后台朗读接线、朗读按钮交接与接口注册。
 - 全量：15 个 JS 脚本（`audio_pcm` 61、`duplex_audio` 25、`ast_frontend` 45、`i18n_dict` 2321 等）与 8 个 Dart 脚本全绿；`dart analyze` 全仓 No issues found。
 
+## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）
+
+- **「点不开」的真正原因**：上一轮给 `.dsc-topbar` 加 `overflow: hidden` 想防换行撑高，结果把顶栏里的 `.dsc-more-menu`（⋯ 菜单，`position:absolute; top:46px`）整块裁掉了——它从 topbar 底边往下展开，超出 60px 的部分全被裁，用户只能看到 4px 白边，表现就是「点了没反应 / 面板不出来」。已删除该 `overflow: hidden`，保留 `flex-wrap: nowrap`。CDP 实测：修复前菜单 rect `245×303` 但 `overflow:hidden`，截图只剩一条白边；修复后同样 rect，菜单 7 项完整可见。☰ 侧边栏本身实测正常（x=0 / 宽 310 / overlay open），未被此改动影响。
+- **主聊天朗读切后台仍被掐**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext 缓冲直出，页面一隐藏就被挂起，和 Edge TTS 的 `<audio>` 是两套链路。现在 `playTTSChunks` 记录本轮原文与语种，`visibilitychange` 一进后台就把整段文本 POST 到 `/api/doubao/tts/speak`，由 Termux 侧合成播放；停止/切换消息/关闭应用同步 `/api/doubao/tts/stop`，并用 `ttsGen` 代际号防止把上一轮已停的内容重读。
+- **音色映射**：后台朗读按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
+
 ## 多语言能力边界（2026-12-03 核对）
 
 - **界面 / 交互语言：六语 100% 覆盖**：简体中文、日本語、English、한국어、Русский、Français。登录页、主界面、设置、模型选择、附件、公告、论坛、单词本、豆包通话/同传面板全部走同一套词条；当前完整词典 2308 条，六语键集合一致、无汉字/假名残留（en/ko/ru/fr；登录页品牌「KEWE / 聚维」除外）。登录页已支持 `?lang=` 首屏直达，不会先闪中文/日文。回归：`node tool/i18n_dict_test.js`（2308 条）+ `node tool/i18n_ui_regression_test.js` 均通过。

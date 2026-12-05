@@ -8371,6 +8371,54 @@
         return typeof gen === 'number' && gen !== state.ttsGen;
     }
 
+    // ============================================================
+    // ★ 后台朗读交接（2026-12-05）
+    //   页面里的 AudioContext / <audio> 一进后台就被系统挂起或掐断，
+    //   再回前台也不一定能自己恢复。这里在页面隐藏的一瞬间把「整段文本」
+    //   交给 Termux 侧合成播放，播放器进程不受浏览器后台策略限制。
+    // ============================================================
+    var _bgTts = { text: '', lang: '', gen: -1, active: false };
+    function _bgVoiceOf(lang) {
+        var l = String(lang || '').toLowerCase();
+        if (l.indexOf('ja') === 0) return 'ja-JP-NanamiNeural';
+        if (l.indexOf('en') === 0) return 'en-US-AriaNeural';
+        if (l.indexOf('ko') === 0) return 'ko-KR-SunHiNeural';
+        if (l.indexOf('ru') === 0) return 'ru-RU-SvetlanaNeural';
+        if (l.indexOf('fr') === 0) return 'fr-FR-DeniseNeural';
+        return 'zh-CN-XiaoxiaoNeural';
+    }
+    function _bgTtsSpeak(text, lang) {
+        var t = String(text || '').trim();
+        if (!t) return;
+        try {
+            fetch('/api/doubao/tts/speak', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ text: t, voice: _bgVoiceOf(lang), lang: lang || '' })
+            }).catch(function () {});
+        } catch (e) {}
+    }
+    function _bgTtsStop() {
+        _bgTts.active = false;
+        try {
+            fetch('/api/doubao/tts/stop', {
+                method: 'POST', credentials: 'same-origin'
+            }).catch(function () {});
+        } catch (e) {}
+    }
+    try {
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) return;
+            if (!_bgTts.active || !_bgTts.text) return;
+            if (_bgTts.gen !== state.ttsGen) return;   // 已经停了 / 换了一轮
+            _bgTts.active = false;
+            var t = _bgTts.text, lg = _bgTts.lang;
+            if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
+            _bgTtsSpeak(t, lg);
+        });
+    } catch (e0) {}
+
     async function playTTSChunks(input, btnElement, originalText, lang, gen) {
         var list;
         if (typeof input === 'string') {
@@ -8383,6 +8431,19 @@
         var queue = planTTSPieces(list);
         var total = queue.length;
         if (total === 0) { toast('読み上げる内容がありません', 'info'); return; }
+
+        // 记录本轮文本：页面一隐藏就交给 Termux 侧继续读
+        _bgTts.text = String(originalText || '').trim() ||
+            list.map(function (x) { return x && x.text ? x.text : ''; }).join('\n').trim();
+        _bgTts.lang = lang || (list[0] && list[0].lang) || 'zh';
+        _bgTts.gen = gen;
+        _bgTts.active = !!_bgTts.text;
+        if (document.hidden && _bgTts.text) {
+            // 已经在后台：本地播放必被掐，直接走后端
+            _bgTts.active = false;
+            _bgTtsSpeak(_bgTts.text, _bgTts.lang);
+            return;
+        }
 
         var ac = (typeof AbortController === 'function') ? new AbortController() : null;
         var blobs = new Array(total);
@@ -8620,6 +8681,7 @@
                 URL.revokeObjectURL(url2);
             }
         }
+        _bgTts.active = false;
     }
 
     // 把多个 mp3 blob 二进制拼成一个连续 mp3。
@@ -8806,6 +8868,7 @@
             //   把 state.ttsCancelled 重置为 false 之后「复活」继续播放。
             state.ttsGen++;
             state.ttsCancelled = true;
+            _bgTtsStop();
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             if (btnElement) { btnElement.textContent = dscT('🔊 読み上げ'); btnElement.classList.remove('speaking'); }
             state.currentSpeakBtn = null;
@@ -8814,6 +8877,7 @@
         if (state.currentSpeakBtn) {
             state.ttsGen++;
             state.ttsCancelled = true;
+            _bgTtsStop();
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             state.currentSpeakBtn.textContent = dscT('🔊 読み上げ');
             state.currentSpeakBtn.classList.remove('speaking');
@@ -8889,6 +8953,7 @@
         if (app) app.classList.remove('open');
         document.body.style.overflow = '';
         state.ttsCancelled = true;
+        _bgTtsStop();
         if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
         if (state.currentSpeakBtn) {
             state.currentSpeakBtn.textContent = dscT('🔊 読み上げ');

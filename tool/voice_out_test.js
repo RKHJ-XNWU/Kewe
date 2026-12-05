@@ -219,6 +219,11 @@ function load(env) {
     const base = /#deepseekChatApp \.dsc-topbar \{[^}]*\}/.exec(css);
     ok(!!base && !/safe-area-inset-top/.test(base[0]), '顶栏基础规则不再叠视口安全区');
     ok(/display-mode: standalone/.test(css), '仅全屏模式才让出状态栏');
+    ok(!!base && !/overflow:\s*hidden/.test(base[0]), '顶栏不得 overflow:hidden（会裁掉子菜单）');
+    ok(!!base && /flex-wrap:\s*nowrap/.test(base[0]), '顶栏保持单行不换行');
+    const chat = fs.readFileSync(path.join(__dirname, '..', 'deepseek-chat.js'), 'utf8');
+    ok(chat.indexOf('_bgTtsSpeak') >= 0 && chat.indexOf("'/api/doubao/tts/speak'") >= 0,
+        '主聊天朗读切后台后交给后端');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);

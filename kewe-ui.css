@@ -98,7 +98,6 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
        观感就是「打开页面时功能栏往下滑，上面一大条留白」。只做淡入。 */
     animation: keweTopbarIn .22s ease both;
     flex-wrap: nowrap;
-    overflow: hidden;
 }
 /* 只有真正全屏（安装成 PWA / 独立窗口）才让出状态栏。
    普通浏览器标签、App 内置 WebView 已经把页面下移过一次，
