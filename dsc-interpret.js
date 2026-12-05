@@ -69,10 +69,11 @@
         silenceSamples: 0,
         playGain: null,
         // 译文播报底增益。浏览器无法读取/修改系统通话音量，但把输出挂到
-        // <audio> 媒体流后，手机侧键/媒体音量会直接控制它；2.1 倍补偿
-        // AST 译文偏小的电平，再用压缩器压住峰值。
-        playBaseGain: 2.1,
-        // ★ 同传音量修复（2026-12-03）：上游译文电平本身偏小，固定 2.1 倍
+        // <audio> 媒体流后，手机侧键/媒体音量会直接控制它。
+        // 2026-12-05：上游 AST 译文电平实测仍偏小，2.1 倍不够；底增益提到 5.0，
+        // 再由句级自适应把弱句补到接近满刻度，峰值交给限峰器。
+        playBaseGain: 5.0,
+        // ★ 同传音量修复：上游译文电平本身偏小，旧的固定 2.1 倍
         //   遇到 -20dBFS 的弱句仍然听不清。这里在固定底增益之后再加一级
         //   自适应响度：按最近峰值把译文拉到接近满刻度，再把上限交给限峰器，
         //   既不靠“硬推”也不牺牲清晰度。
@@ -416,7 +417,7 @@
         if (!g || !V.playCtx) return;
         try {
             var t = V.playCtx.currentTime;
-            // level 是相对底增益的比例：底增益已经包含 2.1 的外放补偿，
+            // level 是相对底增益的比例：底增益已经包含 5.0 的外放补偿，
             // 绝不能再用绝对值 0.12 直接把译文压成蚊子声。
             var target = (Number(V.playBaseGain) || 1) * Math.max(0, Number(level) || 0);
             if (g.gain.setTargetAtTime) {
@@ -1082,17 +1083,16 @@
                 else V.peakEnv = V.peakEnv * 0.985 + pk * 0.015;
             }
             if (voiced && !V.sentActive && V.normGain && V.sentPeak > 0.01) {
-                // 一句只定一次增益：目标峰值 0.90，且总增益不超过 4 倍。
+                // 一句只定一次增益：目标峰值 0.92；总增益允许到 10 倍，
+                // 弱句不再被旧的 1.6 倍总上限压回蚊子声。
                 // 句内冻结 → 不会把句中气声/停顿的底噪抬起来，也没有忽大忽小。
                 V.sentActive = true;
                 var baseG = Number(V.playBaseGain) || 1;
-                var want = (0.80 / V.sentPeak) / baseG;
+                var want = (0.92 / V.sentPeak) / baseG;
                 if (!(want > 0)) want = 1;
-                // ★ 上限收到 1.25：以前 1.6 叠在 2.1 倍底增益上是 3.36 倍，
-                //   波形被削平后再进限幅器，听感就是爆音和滋滋谐波。
-                if (want > 1.25) want = 1.25;
-                if (want < 0.5) want = 0.5;
-                if (baseG * want > 1.6) want = 1.6 / baseG;
+                if (want > 2.0) want = 2.0;
+                if (want < 0.35) want = 0.35;
+                if (baseG * want > 10.0) want = 10.0 / baseG;
                 V.normCur = want;
                 try {
                     if (V.normGain.gain.setTargetAtTime) {
@@ -1665,7 +1665,7 @@
             if (V.playGain) {
                 V.playGain.gain.value = Number(V.playBaseGain) || 1;
                 try {
-                    // 译文外放是“对方能不能听见”的关键路径：固定 2.1 倍补偿
+                    // 译文外放是“对方能不能听见”的关键路径：固定 5.0 倍补偿
                     // 之后接自适应响度，再接限峰器只削过载峰值。
                     // ★ 旧实现是 -14dB / 10:1 的压缩器：它会把整段译文压到
                     //   -14dB 附近，正是“同传声音特别小”的根因，已移除。
