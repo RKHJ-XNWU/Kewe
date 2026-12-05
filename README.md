@@ -1,12 +1,45 @@
 # Kewe（聚维）
 
+<p align="center">
+  <img alt="Dart 3.x" src="https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white">
+  <img alt="Termux" src="https://img.shields.io/badge/Termux-Android-000000?style=for-the-badge&logo=android&logoColor=white">
+  <img alt="0 Pub deps" src="https://img.shields.io/badge/Pub-0%20deps-success?style=for-the-badge">
+</p>
+
 Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作台。后端使用 Dart，前端使用原生 HTML、CSS 与 JavaScript；会话、配置和文件默认保存在本机，无需单独部署数据库或前端构建工具。
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已在前后端停用，本文不再提供其使用方法。
 
-> **首次部署先看下面的「环境要求与安装」。** 只装 Dart 能打开聊天页，但后台通话、朗读、屏幕共享和 ADB 自动化还会分别缺 ffmpeg/ffplay、Termux:API、ADB 与 ADBKeyboard。
+## ⚡ 先装这些（30 秒）
 
-## 环境要求与安装
+> **只装 Dart 不够。** 后台通话/朗读要 `ffplay`，屏幕共享要 `ffmpeg + adb`，自动化要 `Python + ADBKeyboard`。
+
+```bash
+pkg update && pkg upgrade -y
+pkg install -y git dart python ffmpeg android-tools termux-api
+```
+
+装完先自检，**每一项都要有输出**：
+
+```bash
+for c in dart python3 ffmpeg ffplay adb; do
+  command -v "$c" >/dev/null 2>&1 && echo "✅ $c" || echo "❌ 缺 $c"
+done
+```
+
+> [!WARNING]
+> 如果 `ffplay` 显示 ❌：**先执行 `pkg install -y ffmpeg`**；仍然没有就执行 `pkg install -y ffplay`。没有 ffplay 时后台通话会回退 AAudio/sox，而 sox 在后台会被 PulseAudio 掐断，日志就是 `Connection terminated: Operation not permitted`。
+>
+> 装完依赖后**重启 Kewe**；后台通话日志应出现 `🔊 本地播放器已启动（ffplay，owner=video-...）`，不再出现 `sox-play`。
+
+Android 还必须装两个 App：
+
+- **Termux:API**（F-Droid）→ 再执行 `pkg install termux-api`
+- **ADBKeyboard**（中文/emoji 自动化）→ 下载 APK 并启用 `com.android.adbkeyboard/.AdbIME`
+
+详细步骤见下方「环境要求与安装（详细）」。
+
+## 环境要求与安装（详细）
 
 ### 依赖清单
 
@@ -454,7 +487,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 
 ## 快速开始
 
-> 先按上面的「环境要求与安装」把 Dart、Python、ffmpeg/ffplay、ADB（以及 Android 上的 Termux:API / ADBKeyboard）装好；只执行下面的 `dart pub get` 不够。
+> 先按上面的「⚡ 先装这些」和「环境要求与安装（详细）」把 Dart、Python、ffmpeg/ffplay、ADB（以及 Android 上的 Termux:API / ADBKeyboard）装好；只执行下面的 `dart pub get` 不够。
 
 ### 1. 检查依赖
 
