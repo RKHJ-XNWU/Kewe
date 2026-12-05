@@ -307,9 +307,9 @@ class AaudioPlayer implements DuplexAudioSink {
 
       api.setDirection(builder, 0); // OUTPUT
       api.setFormat(builder, 1); // PCM_I16
-      // 视频通话用立体声，避免单声道在部分机型上只走一路/发闷；
-      // 语音通话保持原来的单声道，不改变其行为。
-      final wantChannels = gain > 1.0 ? 2 : 1;
+      // 请求单声道兼容性最好；若系统实际开成立体声，下面按 getChannelCount
+      // 的真实值喂对应声道数，避免「单声道数据写进立体声流」造成发闷/偏小。
+      final wantChannels = 1;
       api.setChannelCount(builder, wantChannels);
       api.setSampleRate(builder, _outRate);
       // NONE 给更大的硬件缓冲，后台/锁屏时更抗抖动；SHARED 不独占设备。
