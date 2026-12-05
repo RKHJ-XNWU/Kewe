@@ -95,7 +95,7 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
 });
 
 test('video audio avoids clipping and mic bleed', () => {
-    assert(/playBaseGain:\s*10\.0/.test(js), 'video gain must be loud enough on phone speaker');
+    assert(/playBaseGain:\s*12\.0/.test(js), 'video gain must be loud enough on phone speaker');
     assert(js.includes('KeweVoiceOut.create'), 'video call must use the voice-call audio stream');
     assert(!/requestLocalPlayback\(true\)/.test(js), 'video call must never hand playback to Termux');
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');

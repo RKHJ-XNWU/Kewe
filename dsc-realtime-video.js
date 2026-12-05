@@ -91,7 +91,7 @@
         playComp: null,
         playDest: null,
         playEl: null,
-        playBaseGain: 10.0,
+        playBaseGain: 12.0,
         voiceOut: null,
         voiceDest: null,
         sources: [],
