@@ -353,6 +353,12 @@ class DuplexLocalAudio {
     if (custom.isNotEmpty) {
       logp('⚠️ 已设置 KEWE_CALL_PLAYER，后台播放跳过 AAudio：$custom');
     }
+    // 先探测外部播放器：ffplay 走 SDL/OpenSL ES，不依赖 PulseAudio，
+    // 后台存活比 sox 稳；有 ffplay 时不再让 AAudio 抢优先。
+    final spec = await resolveDuplexPlayer();
+    if (spec != null && (custom.isNotEmpty || spec.note == 'ffplay')) {
+      return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
+    }
     if (custom.isEmpty && AaudioPlayer.supported) {
       final native = AaudioPlayer(tag: tag, onExit: onExit, gain: gain);
       final err = await native.start();
@@ -360,7 +366,6 @@ class DuplexLocalAudio {
       logp('⚠️ AAudio 启动失败，回退外部播放器：$err');
       await native.stop();
     }
-    final spec = await resolveDuplexPlayer();
     if (spec == null) return null;
     return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
   }

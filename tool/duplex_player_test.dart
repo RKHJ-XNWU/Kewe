@@ -187,8 +187,11 @@ Future<void> main() async {
   check(aaudio.contains('_outRate = 48000'), 'AAudio 固定 48k 输出');
   check(aaudio.contains('duplexUpsample24kTo48k'), '24k 上行在进程内重采样');
   final sink = File('lib/src/duplex_player.dart').readAsStringSync();
-  check(sink.contains('AaudioPlayer.supported') && sink.contains('_createSink'),
-      '通话播放优先 AAudio，失败回退外部播放器');
+  check(
+      sink.contains("spec.note == 'ffplay'") &&
+          sink.indexOf('resolveDuplexPlayer()') <
+              sink.indexOf('AaudioPlayer.supported'),
+      '有 ffplay 时优先 ffplay，AAudio 降为后备');
   check(sink.contains("KEWE_CALL_PLAYER"), '自定义播放器仍优先于 AAudio');
 
   final ttsSrc = File('lib/src/backend_tts.dart').readAsStringSync();
