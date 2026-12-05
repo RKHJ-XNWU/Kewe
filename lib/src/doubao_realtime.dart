@@ -547,6 +547,8 @@ Future<void> handleDbRealtime(HttpRequest req) async {
   var closed = false;
   var framesUp = 0;
   var framesDown = 0;
+  // 后台本地播放：本轮是否已给浏览器发过「本机在出声」凭据
+  var localRoundAudio = false;
 
   void sendClient(Map<String, dynamic> m) {
     if (closed) return;
@@ -606,8 +608,22 @@ Future<void> handleDbRealtime(HttpRequest req) async {
           final b64 = duplexAudioDeltaB64(data);
           if (b64 != null) {
             localAudio.feedBase64(b64);
+            // 每轮第一块音频给浏览器一个「本机确实在出声」的凭据：
+            // 前端据此跳过 Edge 兜底，避免同一句被读两遍。
+            if (!localRoundAudio) {
+              localRoundAudio = true;
+              sendClient(<String, dynamic>{
+                'type': 'kewe.playback.audio',
+                'mode': 'local',
+              });
+            }
             return;
           }
+        }
+        // 新一轮开始 / 本轮结束：重置「本轮是否有音频」标记
+        if (data.contains('"response.created"') ||
+            data.contains('"response.done"')) {
+          localRoundAudio = false;
         }
       }
       try {

@@ -30,7 +30,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **原因**：浏览器只对**媒体元素**（`<audio>` / `<video>`，含 MediaStream、配 Media Session）承诺后台播放；`AudioContext.destination` 直出 PCM 没有任何后台保证，页面隐藏后上下文会被挂起甚至冻结。原来的「静音锚点」也救不了：`gain = 0.0000001`（-140 dBFS）转 16bit 正好量化成 0，振荡器 40 Hz 手机扬声器根本放不出——Chrome 判定「有没有在发声」看的是实际信号能量，全零等于静音，不享受后台豁免。
 - **为什么不改回媒体元素**：`dsc-realtime-video.js` 里记过一条教训——`MediaStreamDestination → <audio>` 两条时钟互相漂移，会持续滋滋/爆音。为了后台出声把已经修好的杂音问题放回去，不划算。
 - **方案 A（已落地）**：页面隐藏时，把上行 24k PCM **交给 Termux 侧播放器出声**（`ffplay`，没有则 `sox play`），浏览器只收文字/字幕；回到前台立刻收回播放权，恢复页面内播放。进程级播放不受浏览器后台策略约束，锁屏、切 App、息屏都能继续说话。
-- **交接协议**（自定义控制帧，不转发上游）：浏览器 → `{type:'kewe.playback',mode:'local'|'remote'}`；服务端 → `{type:'kewe.playback',mode,ok,code,message}`。本地播放期间服务端只把 `response.output_audio.delta` 喂给播放器、**不再下发浏览器**（否则两端同时出声＝回声）。
+- **交接协议**（自定义控制帧，不转发上游）：浏览器 → `{type:'kewe.playback',mode:'local'|'remote'}`；服务端 → `{type:'kewe.playback',mode,ok,code,message}`。本地播放期间服务端只把 `response.output_audio.delta` 喂给播放器、**不再下发浏览器**（否则两端同时出声＝回声）；同时每轮第一块音频回一条 `{type:'kewe.playback.audio'}`，让前端确知「本轮确实由本机出声」，从而跳过 Edge 兜底——不依赖上游是否发送 `output_audio.started`。
 - **不假装成功**：找不到播放器返回 `local_playback_unavailable` 并提示 `pkg install ffmpeg`（或 `pkg install sox`）；播放器中途退出返回 `local_playback_stopped` 并把播放权交还浏览器，前端照旧弹「音频播放失败」。页面仍在后台时对「启动成功后意外退出」最多自动重启 3 次（回到前台重置额度），不会无限重试，也不会用假音频顶替。
 - **不会叠音**：后台本地播放期间，语音通话记录 `localAudioStarted`，`sayNow()` 跳过 Edge TTS 兜底，避免服务端播放器与浏览器 Edge 同时读同一句。
 - **开关**：`KEWE_CALL_PLAYER` 自定义播放器命令（`@RATE@` 占位采样率），`KEWE_LOCAL_PLAYER=0` 关闭后台本地播放。

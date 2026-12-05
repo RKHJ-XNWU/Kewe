@@ -111,6 +111,7 @@ Future<void> main() async {
   check(dart.contains('localAudio.feedBase64'), '后台音频写入本地播放器');
   check(dart.contains('_switchDuplexPlayback'), '播放交接指令有统一处理');
   check(dart.contains("'kewe.playback'"), '回执发回浏览器');
+  check(dart.contains("'kewe.playback.audio'"), '每轮给浏览器「本机在出声」凭据');
   check(RegExp(r"localAudio\.active\)[\s\S]{0,200}return;").hasMatch(dart),
       '后台播放时同一帧不再下发浏览器（避免双声道）');
 
@@ -119,6 +120,7 @@ Future<void> main() async {
   check(js.contains("document.addEventListener('visibilitychange'") &&
       js.contains('!!document.hidden'), '切后台/回前台触发交接');
   check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
+  check(js.contains("t === 'kewe.playback.audio'"), '前端消费「本机在出声」凭据');
 
   final vjs = File('dsc-realtime-video.js').readAsStringSync();
   check(vjs.contains('requestLocalPlayback'), '视频前端有播放交接');

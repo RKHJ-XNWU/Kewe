@@ -527,6 +527,11 @@
             uiStatus(T('セッション終了'), '');
             return;
         }
+        if (t === 'kewe.playback.audio') {
+            // 服务端确认「这一轮的声音确实由本机播放器播出」：跳过 Edge 兜底
+            if (D.localAudio) D.localAudioStarted = true;
+            return;
+        }
         if (t === 'kewe.playback') {
             // 服务端对本机播放交接的回执
             D.localAudioPending = false;
