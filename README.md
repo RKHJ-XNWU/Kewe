@@ -58,6 +58,15 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **同声传译**：沿用页面隐藏 `<audio>` 媒体流 + WebRTC 回环 + 8 秒音频上下文心跳，不经过 PulseAudio 子进程，本轮不改协议；通话/同传的 Termux wake lock 保持不变。
 - **验证**：`tool/aaudio_player_test.dart` 用 Linux `libaaudio.so` 桩跑通建流/写入/停止 12 项（先 `gcc -shared -fPIC -O2 -o /tmp/aaudio-stub/libaaudio.so tool/aaudio_stub.c`，再 `LD_LIBRARY_PATH=/tmp/aaudio-stub KEWE_AAUDIO_TEST=1 dart run tool/aaudio_player_test.dart`）；`tool/duplex_player_test.dart` 扩到 57 项（含 AAudio 探测、24k→48k、回退顺序、朗读优先 MediaPlayer）；全量 9 个 Dart 回归与 `dart analyze` 全绿。
 
+## 本次修复（2026-12-05：外部提示词注入改为一条一文件）
+
+- **旧实现**：开发者工具里的注入提示词全部存在 `deepseek_chat/devtools/inject_prompts.sts`，一行一条。外部编辑时所有提示词挤在一个文档里，改一条容易串行/误删，也无法一条一条单独备份。
+- **新实现**：改为 `deepseek_chat/devtools/prompts/` 目录，**每条提示词一个独立 `.md` 文档**。文档用 front matter 保存 `id` / `title` / `createdAt`，分隔线后的正文就是提示词内容；改一条只动它自己的文件。
+- **兼容旧数据**：首次启动自动把旧 `inject_prompts.sts` 拆成独立文件，原文件重命名为 `inject_prompts.sts.migrated.bak`，不丢内容、id 不变（前端已注入状态继续有效）。清空全部后不会因为重启又回种初始两条。
+- **外部直接放文件**：往 `prompts/` 里放 `.md` / `.txt` 即可被读取；有 front matter 按元数据读，没有时第一行 `# 标题` 作标题、其余作正文，连标题行都没有就用文件名作标题。
+- **接口不变**：`GET/POST/DELETE /api/ds-devtools/prompts` 仍按 `id` 操作；前端注入协议、聊天侧 `injectedPrompts` 拼接逻辑完全没动。
+- **验证**：`tool/devtools_prompt_files_test.dart` 26 项（初始化两条独立文件、增删改只动单文件、外部文档读取、清空不回种、旧文件迁移与备份）；全量 Dart/JS 回归与 `dart analyze` 全绿。
+
 ## 本次修复（2026-12-05：通话音量 · Edge TTS 后台存活 · 顶栏留白）
 
 这一轮解决三件互相独立的事，都能在不改上游协议的前提下落地。
