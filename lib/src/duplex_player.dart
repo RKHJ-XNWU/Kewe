@@ -18,6 +18,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'android_aaudio.dart';
+import 'duplex_sink.dart';
 import 'globals.dart';
 
 /// 与上游输出格式一致：24kHz / 16bit / 单声道
@@ -65,8 +67,7 @@ Future<DuplexPlayerSpec?> resolveDuplexPlayer({
   final env =
       (override ?? Platform.environment['KEWE_CALL_PLAYER'] ?? '').trim();
   if (env.isNotEmpty) {
-    final parts =
-        env.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final parts = env.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
     if (parts.isNotEmpty) {
       final exe = parts.removeAt(0);
       final args =
@@ -76,57 +77,66 @@ Future<DuplexPlayerSpec?> resolveDuplexPlayer({
   }
   final ffplay = await probe('ffplay');
   if (ffplay != null && ffplay.isNotEmpty) {
-    return DuplexPlayerSpec(ffplay, <String>[
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-nodisp',
-      '-autoexit',
-      '-fflags',
-      'nobuffer',
-      '-f',
-      's16le',
-      '-ar',
-      '$duplexPcmRate',
-      '-ac',
-      '1',
-      '-',
-    ], 'ffplay');
+    return DuplexPlayerSpec(
+        ffplay,
+        <String>[
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-nodisp',
+          '-autoexit',
+          '-fflags',
+          'nobuffer',
+          '-f',
+          's16le',
+          '-ar',
+          '$duplexPcmRate',
+          '-ac',
+          '1',
+          '-',
+        ],
+        'ffplay');
   }
   final play = await probe('play');
   if (play != null && play.isNotEmpty) {
-    return DuplexPlayerSpec(play, <String>[
-      '-q',
-      '-t',
-      'raw',
-      '-r',
-      '$duplexPcmRate',
-      '-e',
-      'signed-integer',
-      '-b',
-      '16',
-      '-c',
-      '1',
-      '-',
-    ], 'sox-play');
+    return DuplexPlayerSpec(
+        play,
+        <String>[
+          '-q',
+          '-t',
+          'raw',
+          '-r',
+          '$duplexPcmRate',
+          '-e',
+          'signed-integer',
+          '-b',
+          '16',
+          '-c',
+          '1',
+          '-',
+        ],
+        'sox-play');
   }
   final sox = await probe('sox');
   if (sox != null && sox.isNotEmpty) {
-    return DuplexPlayerSpec(sox, <String>[
-      '-q',
-      '-t',
-      'raw',
-      '-r',
-      '$duplexPcmRate',
-      '-e',
-      'signed-integer',
-      '-b',
-      '16',
-      '-c',
-      '1',
-      '-',
-      '-d',
-    ], 'sox');
+    return DuplexPlayerSpec(
+        sox,
+        <String>[
+          '-q',
+          '-t',
+          'raw',
+          '-r',
+          '$duplexPcmRate',
+          '-e',
+          'signed-integer',
+          '-b',
+          '16',
+          '-c',
+          '1',
+          '-',
+          '-d',
+        ],
+        'sox');
   }
   return null;
 }
@@ -177,9 +187,10 @@ Map<String, dynamic>? duplexTtsControl(String raw) {
 }
 
 /// 一个本地播放器进程：启动 → 灌 PCM → 停止。
-class DuplexLocalPlayer {
+class DuplexLocalPlayer implements DuplexAudioSink {
   DuplexLocalPlayer({required this.tag, required this.spec, this.onExit});
 
+  @override
   final String tag;
   final DuplexPlayerSpec spec;
   final void Function(String reason)? onExit;
@@ -193,11 +204,19 @@ class DuplexLocalPlayer {
   int _dropped = 0;
   String _lastErr = '';
 
+  @override
+  String get note => spec.note;
+
+  @override
   bool get ready => _ready;
+
+  @override
   int get bytes => _bytes;
+
   int get dropped => _dropped;
 
   /// 启动成功返回 null，失败返回可展示的错误原因。
+  @override
   Future<String?> start() async {
     if (_disposed) return '已取消';
     if (_ready) return null;
@@ -254,6 +273,7 @@ class DuplexLocalPlayer {
   }
 
   /// 写入一帧 PCM；未就绪或积压过多返回 false（不阻塞调用方）。
+  @override
   bool feed(Uint8List pcm) {
     final s = _sink;
     if (!_ready || s == null || pcm.isEmpty) return false;
@@ -280,6 +300,7 @@ class DuplexLocalPlayer {
     }
   }
 
+  @override
   Future<void> stop() async {
     _disposed = true;
     final p = _proc;
@@ -297,8 +318,8 @@ class DuplexLocalPlayer {
     try {
       p.kill(ProcessSignal.sigterm);
     } catch (_) {}
-    final code = await p.exitCode
-        .timeout(const Duration(milliseconds: 400), onTimeout: () {
+    final code = await p.exitCode.timeout(const Duration(milliseconds: 400),
+        onTimeout: () {
       try {
         p.kill(ProcessSignal.sigkill);
       } catch (_) {}
@@ -311,7 +332,7 @@ class DuplexLocalPlayer {
 
 /// 全局单例：同一时刻只允许一路通话占用本地播放器。
 class DuplexLocalAudio {
-  static DuplexLocalPlayer? _player;
+  static DuplexAudioSink? _player;
   static String _tag = '';
   static bool _enabling = false;
 
@@ -321,6 +342,24 @@ class DuplexLocalAudio {
 
   static bool isActiveFor(String tag) =>
       _player != null && _tag == tag && _player!.ready && _wanted == tag;
+
+  /// 优先进程内 AAudio（不依赖 PulseAudio），失败/不可用时回退外部播放器。
+  static Future<DuplexAudioSink?> _createSink(
+    String tag,
+    void Function(String reason)? onExit,
+  ) async {
+    final custom = (Platform.environment['KEWE_CALL_PLAYER'] ?? '').trim();
+    if (custom.isEmpty && AaudioPlayer.supported) {
+      final native = AaudioPlayer(tag: tag, onExit: onExit);
+      final err = await native.start();
+      if (err == null) return native;
+      logp('⚠️ AAudio 启动失败，回退外部播放器：$err');
+      await native.stop();
+    }
+    final spec = await resolveDuplexPlayer();
+    if (spec == null) return null;
+    return DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
+  }
 
   static Future<DuplexPlaybackResult> enable(
     String tag, {
@@ -340,7 +379,7 @@ class DuplexLocalAudio {
             false, 'local_playback_busy', '本地播放器正在被另一路通话启动');
       }
       if (isActiveFor(tag)) {
-        return DuplexPlaybackResult(true, '', _player!.spec.note);
+        return DuplexPlaybackResult(true, '', _player!.note);
       }
     }
     if (_player != null && _tag != tag && _player!.ready && _wanted == _tag) {
@@ -359,24 +398,23 @@ class DuplexLocalAudio {
           _tag = '';
           await old.stop();
         }
-        final spec = await resolveDuplexPlayer();
+        final sink = await _createSink(tag, onExit);
         if (_wanted != tag) {
+          if (sink != null) await sink.stop();
           return const DuplexPlaybackResult(
               false, 'local_playback_cancelled', '后台播放已取消');
         }
-        if (spec == null) {
+        if (sink == null) {
           _wanted = '';
-          return const DuplexPlaybackResult(
-              false,
-              'local_playback_unavailable',
+          return const DuplexPlaybackResult(false, 'local_playback_unavailable',
               '未找到本地播放器：请在 Termux 执行 pkg install ffmpeg（或 pkg install sox）');
         }
-        p = DuplexLocalPlayer(tag: tag, spec: spec, onExit: onExit);
+        p = sink;
         _player = p;
         _tag = tag;
       }
       if (p.ready) {
-        return DuplexPlaybackResult(true, '', p.spec.note);
+        return DuplexPlaybackResult(true, '', p.note);
       }
       final err = await p.start();
       // 启动期间被切回前台/换主：收掉刚拉起的进程，绝不留孤儿
@@ -398,8 +436,8 @@ class DuplexLocalAudio {
         _wanted = '';
         return DuplexPlaybackResult(false, 'local_playback_unavailable', err);
       }
-      logp('🔊 本地播放器已启动（${p.spec.note}，owner=$tag）');
-      return DuplexPlaybackResult(true, '', p.spec.note);
+      logp('🔊 本地播放器已启动（${p.note}，owner=$tag）');
+      return DuplexPlaybackResult(true, '', p.note);
     } finally {
       _enabling = false;
     }

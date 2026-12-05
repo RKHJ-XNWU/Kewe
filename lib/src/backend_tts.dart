@@ -121,7 +121,26 @@ class BackendTts {
     }
     _file = file.path;
 
-    // 1) ffplay：进程可控，能随时打断
+    // 1) termux-media-player：走 Android 原生 MediaPlayer，不依赖
+    //    PulseAudio，切后台/锁屏不会被 sox/ffplay 的音频连接错误打断。
+    final mp = await _which('termux-media-player');
+    if (mp != null) {
+      try {
+        final r = await Process.run(mp, <String>['play', file.path])
+            .timeout(const Duration(seconds: 6));
+        if (r.exitCode == 0) {
+          _mediaPlayer = true;
+          logp('🔊 后端朗读开始（termux-media-player，${bytes.length} 字节）');
+          return const BackendTtsResult(true, '', 'termux-media-player');
+        }
+        logp('⚠️ termux-media-player 退出码 ${r.exitCode}：${r.stderr}');
+      } catch (e) {
+        logp('⚠️ 后端朗读 termux-media-player 失败：$e');
+      }
+    }
+
+    // 2) ffplay：进程可控，能随时打断；但 Termux 下最终走 PulseAudio，
+    //    PulseAudio 子进程被系统回收时会报 Connection terminated。
     final ffplay = await _which('ffplay');
     if (ffplay != null) {
       try {
@@ -151,25 +170,9 @@ class BackendTts {
       }
     }
 
-    // 2) termux-media-player：不依赖 ffmpeg，但打断只能靠 stop 命令
-    final mp = await _which('termux-media-player');
-    if (mp != null) {
-      try {
-        await Process.run(mp, <String>['play', file.path])
-            .timeout(const Duration(seconds: 6));
-        _mediaPlayer = true;
-        logp('🔊 后端朗读开始（termux-media-player，${bytes.length} 字节）');
-        return const BackendTtsResult(true, '', 'termux-media-player');
-      } catch (e) {
-        logp('⚠️ 后端朗读 termux-media-player 失败：$e');
-      }
-    }
-
     await _removeFile(_file);
     _file = '';
-    return const BackendTtsResult(
-        false,
-        'backend_tts_unavailable',
+    return const BackendTtsResult(false, 'backend_tts_unavailable',
         '没有可用的后端播放器：请执行 pkg install ffmpeg（或安装 Termux:API）');
   }
 }

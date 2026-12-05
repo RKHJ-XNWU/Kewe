@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../lib/src/android_aaudio.dart';
 import '../lib/src/duplex_player.dart';
 
 var _passed = 0;
@@ -27,8 +28,10 @@ Future<void> main() async {
     override: '',
   );
   check(ff != null && ff.note == 'ffplay', '优先选 ffplay');
-  check(ff!.args.contains('-ar') &&
-      ff.args[ff.args.indexOf('-ar') + 1] == '24000', 'ffplay 固定 24k 输入');
+  check(
+      ff!.args.contains('-ar') &&
+          ff.args[ff.args.indexOf('-ar') + 1] == '24000',
+      'ffplay 固定 24k 输入');
   check(ff.args.contains('-nodisp') && ff.args.contains('-autoexit'),
       'ffplay 无窗口、EOF 自动退出');
   check(ff.args.last == '-', 'ffplay 从 stdin 读 PCM');
@@ -55,22 +58,27 @@ Future<void> main() async {
 
   // ---------- 下行音频帧解析 ----------
   final b64 = base64Encode(Uint8List.fromList(<int>[1, 2, 3, 4]));
-  final audioMsg =
-      jsonEncode(<String, dynamic>{'type': 'response.output_audio.delta', 'delta': b64});
+  final audioMsg = jsonEncode(
+      <String, dynamic>{'type': 'response.output_audio.delta', 'delta': b64});
   check(duplexAudioDeltaB64(audioMsg) == b64, '解析 output_audio.delta.delta');
-  final audioMsg2 =
-      jsonEncode(<String, dynamic>{'type': 'response.output_audio.delta', 'audio': b64});
+  final audioMsg2 = jsonEncode(
+      <String, dynamic>{'type': 'response.output_audio.delta', 'audio': b64});
   check(duplexAudioDeltaB64(audioMsg2) == b64, '兼容 audio 字段');
-  final videoMsg =
-      jsonEncode(<String, dynamic>{'type': 'response.audio.delta', 'delta': b64});
+  final videoMsg = jsonEncode(
+      <String, dynamic>{'type': 'response.audio.delta', 'delta': b64});
   check(duplexAudioDeltaB64(videoMsg) == b64, '兼容视频通话的 response.audio.delta');
   check(
-      duplexAudioDeltaB64(jsonEncode(
-              <String, dynamic>{'type': 'response.output_text.delta', 'delta': 'hi'})) ==
+      duplexAudioDeltaB64(jsonEncode(<String, dynamic>{
+            'type': 'response.output_text.delta',
+            'delta': 'hi'
+          })) ==
           null,
       '文本帧不当作音频');
   check(duplexAudioDeltaB64('not json') == null, '非 JSON 不抛异常');
-  check(duplexAudioDeltaB64('{"type":"response.output_audio.delta","delta":""}') == null,
+  check(
+      duplexAudioDeltaB64(
+              '{"type":"response.output_audio.delta","delta":""}') ==
+          null,
       '空音频帧返回 null');
 
   // ---------- 播放交接指令 ----------
@@ -87,8 +95,8 @@ Future<void> main() async {
   }));
   check(tts != null && tts['text'] == 'hello', '解析后台朗读指令');
   check(
-      duplexTtsControl(
-              jsonEncode(<String, dynamic>{'type': 'kewe.tts', 'stop': true})) !=
+      duplexTtsControl(jsonEncode(
+              <String, dynamic>{'type': 'kewe.tts', 'stop': true})) !=
           null,
       '解析后台朗读停止指令');
   check(duplexTtsControl('{"type":"kewe.playback","mode":"local"}') == null,
@@ -117,8 +125,8 @@ Future<void> main() async {
     spec: const DuplexPlayerSpec('kewe-no-such-player', <String>[], 'missing'),
   );
   final badErr = await bad.start();
-  check(badErr != null && badErr.contains('kewe-no-such-player'),
-      '找不到命令时返回明确错误');
+  check(
+      badErr != null && badErr.contains('kewe-no-such-player'), '找不到命令时返回明确错误');
 
   // ---------- 通话代理接线（静态） ----------
   final dart = File('lib/src/doubao_realtime.dart').readAsStringSync();
@@ -132,8 +140,10 @@ Future<void> main() async {
 
   final js = File('dsc-duplex.js').readAsStringSync();
   check(js.contains('requestLocalPlayback'), '语音前端有播放交接');
-  check(js.contains("document.addEventListener('visibilitychange'") &&
-      js.contains('!!document.hidden'), '切后台/回前台触发交接');
+  check(
+      js.contains("document.addEventListener('visibilitychange'") &&
+          js.contains('!!document.hidden'),
+      '切后台/回前台触发交接');
   check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
   check(js.contains("t === 'kewe.playback.audio'"), '前端消费「本机在出声」凭据');
 
@@ -155,6 +165,34 @@ Future<void> main() async {
   final vjs = File('dsc-realtime-video.js').readAsStringSync();
   check(vjs.contains('requestLocalPlayback'), '视频前端有播放交接');
   check(vjs.contains("t === 'kewe.playback'"), '视频前端处理交接回执');
+
+  // ---------- AAudio 进程内播放（不依赖 PulseAudio） ----------
+  final up =
+      duplexUpsample24kTo48k(Uint8List.fromList(<int>[0x01, 0x02, 0x03, 0x04]));
+  check(up.length == 8, '24k→48k 采样数翻倍');
+  check(up[0] == 0x01 && up[1] == 0x02 && up[2] == 0x01 && up[3] == 0x02,
+      '24k→48k 每个采样重复一次');
+  check(duplexUpsample24kTo48k(Uint8List(0)).isEmpty, '空帧重采样为空');
+
+  check(!AaudioPlayer.supported, '非 Android 环境不启用 AAudio');
+  final aaudio = File('lib/src/android_aaudio.dart').readAsStringSync();
+  check(aaudio.contains("DynamicLibrary.open('libaaudio.so')"),
+      'AAudio 直接加载 NDK 库');
+  check(
+      aaudio.contains('AAudioStream_write') && aaudio.contains('requestStart'),
+      'AAudio 建流并写入 PCM');
+  check(aaudio.contains('_outRate = 48000'), 'AAudio 固定 48k 输出');
+  check(aaudio.contains('duplexUpsample24kTo48k'), '24k 上行在进程内重采样');
+  final sink = File('lib/src/duplex_player.dart').readAsStringSync();
+  check(sink.contains('AaudioPlayer.supported') && sink.contains('_createSink'),
+      '通话播放优先 AAudio，失败回退外部播放器');
+  check(sink.contains("KEWE_CALL_PLAYER"), '自定义播放器仍优先于 AAudio');
+
+  final ttsSrc = File('lib/src/backend_tts.dart').readAsStringSync();
+  check(
+      ttsSrc.indexOf("_which('termux-media-player')") <
+          ttsSrc.indexOf("_which('ffplay')"),
+      '后端朗读优先 Android 原生 MediaPlayer（不依赖 PulseAudio）');
 
   print('DUPLEX_PLAYER_TEST_PASS=$_passed');
 }

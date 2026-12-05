@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:kewe/src/android_aaudio.dart';
 import 'package:kewe/src/announcements.dart';
 import 'package:kewe/src/displaymodels.dart';
 import 'package:kewe/src/backup.dart';
@@ -440,6 +441,9 @@ Future<void> _serveMain(List<String> args) async {
   server.idleTimeout = const Duration(seconds: 14400);
 
   logp('✅ サーバーが起動しました。http://localhost:$PORT/ でアクセスできます');
+  if (Platform.isAndroid) {
+    logp('🔊 后台音频后端：${AaudioPlayer.supported ? 'AAudio（进程内）' : 'ffplay/sox（PulseAudio）'}');
+  }
 
   await for (final req in server) {
     // 每个请求独立处理，单请求异常不影响服务
