@@ -230,6 +230,26 @@ function load(env) {
     ok(/_bgTts\.text\s*=\s*queue\.map/.test(chat) &&
         !/_bgTts\.text\s*=\s*String\(originalText/.test(chat),
         '后台交接使用正文，不能把喇叭按钮文案当成朗读内容');
+    ok(chat.indexOf('function _ttsRemainingAt') >= 0 &&
+        chat.indexOf('_bgTts.progress = function') >= 0,
+        '切后台按播放进度续读，不从头重读');
+    const remMatch = chat.match(/function _ttsRemainingAt\(text, ratio\) \{[\s\S]*?\n    \}/);
+    ok(!!remMatch, '朗读断点切片函数可独立测试');
+    if (remMatch) {
+        const rem = new Function('return (' + remMatch[0] + ')')();
+        ok(rem('第一句。第二句。第三句。', 0.5).indexOf('第二句') === 0,
+            '读到第二句时从第二句续读');
+        ok(rem('第一句。第二句。第三句。', 0.1).indexOf('第一句') === 0,
+            '刚读开头时最多重读当前第一句，不回到整段开头');
+        const long = '这是一个没有句号的长句子'.repeat(10);
+        const tail = rem(long, 0.5);
+        ok(tail.length > 0 && tail.length < long.length,
+            '无标点长句也从中间续读，不回到开头');
+    }
+    const doubao = fs.readFileSync(path.join(__dirname, '..', 'dsc-doubao.js'), 'utf8');
+    ok(doubao.indexOf('function transRemainingAt') >= 0 &&
+        doubao.indexOf('cur / dur') >= 0,
+        '翻译朗读切后台也按 currentTime 续读，不从头重读');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);

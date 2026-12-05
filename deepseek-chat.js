@@ -8379,7 +8379,7 @@
     //   再回前台也不一定能自己恢复。这里在页面隐藏的一瞬间把「整段文本」
     //   交给 Termux 侧合成播放，播放器进程不受浏览器后台策略限制。
     // ============================================================
-    var _bgTts = { text: '', lang: '', gen: -1, active: false };
+    var _bgTts = { text: '', lang: '', gen: -1, active: false, progress: null };
     function _bgVoiceOf(lang) {
         var l = String(lang || '').toLowerCase();
         if (l.indexOf('ja') === 0) return 'ja-JP-NanamiNeural';
@@ -8406,6 +8406,7 @@
         _bgTts.text = '';
         _bgTts.lang = '';
         _bgTts.gen = -1;
+        _bgTts.progress = null;
         try {
             fetch('/api/doubao/tts/stop', {
                 method: 'POST', credentials: 'same-origin'
@@ -8421,6 +8422,51 @@
         _bgTts.text = '';
         _bgTts.lang = '';
         _bgTts.gen = -1;
+        _bgTts.progress = null;
+    }
+    // 用音频播放比例估算“已经读到正文的哪里”，从最近一个句末之后交给后端。
+    // 这样即使整段只合成了一块 MP3，切后台也不会把前半段重新念一遍。
+    function _ttsRemainingAt(text, ratio) {
+        var s = String(text == null ? '' : text);
+        if (!s) return '';
+        var r = Number(ratio);
+        if (!isFinite(r)) return s;
+        if (r <= 0) return s.trim();
+        if (r >= 1) return '';
+        var pos = Math.min(Math.floor(s.length * r), s.length - 1);
+        // 优先从 pos 之前最近的句末之后开始：最多重读当前这一句，
+        // 但不会跳过还没读的下一句，也不会把前面的整段重新念。
+        var start = -1;
+        for (var i = pos; i >= 0; i--) {
+            if (/[。！？!?\.\n]/.test(s.charAt(i))) {
+                start = i + 1;
+                break;
+            }
+        }
+        if (start < 0) {
+            // pos 还在第一句里：整段还有后续句子时，从第一句开头重读这一句，
+            // 避免从字中间切开；整段只有一句或没有句末标点时，从 pos 续读。
+            var next = s.slice(pos).search(/[。！？!?\.\n]/);
+            if (next >= 0 && s.slice(pos + next + 1).trim()) {
+                start = 0;
+            } else {
+                start = pos;
+            }
+        }
+        return s.slice(start).trim();
+    }
+    // 前端已经读到第几块，就把「当前块 + 后面所有块」留给后端。
+    // 切后台时不能总把整段重新交给后端，否则前面读过的内容会从头再读一遍。
+    function _bgTtsSetRemaining(queue, playList, from, gen) {
+        if (typeof gen === 'number' && gen !== state.ttsGen) return;
+        if (_bgTts.gen !== gen) return;   // 已经交给后端/已停止，不能再回填
+        var parts = [];
+        for (var i = from; i < playList.length; i++) {
+            var q = queue[playList[i].idx];
+            if (q && q.text) parts.push(q.text);
+        }
+        _bgTts.text = parts.join('\n').trim();
+        _bgTts.active = !!_bgTts.text;
     }
     try {
         document.addEventListener('visibilitychange', function () {
@@ -8429,9 +8475,17 @@
             if (_bgTts.gen !== state.ttsGen) return;   // 已经停了 / 换了一轮
             _bgTts.active = false;
             var t = _bgTts.text, lg = _bgTts.lang;
+            // 前端已经读到哪，后端就从那之后接着读；不能整段重来。
+            try {
+                if (typeof _bgTts.progress === 'function') {
+                    t = _ttsRemainingAt(t, _bgTts.progress());
+                }
+            } catch (eP) {}
             _bgTts.text = '';
             _bgTts.lang = '';
             _bgTts.gen = -1;
+            _bgTts.progress = null;
+            if (!t) return;
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             _bgTtsSpeak(t, lg);
         });
@@ -8594,25 +8648,51 @@
                             var p = actx.decodeAudioData(ab.slice(0), res, rej);
                             if (p && p.then) p.then(res, rej);
                         });
-                        if (buf && buf.duration > 0) bufs.push(buf);
+                        if (buf && buf.duration > 0) {
+                            // 记住它在 playList 里的位置：切后台交接时要从
+                            // “当前块 + 后面所有块”开始，不能把前面读过的再读一遍。
+                            bufs.push({ buf: buf, at: di });
+                        }
                     } catch (de) {
                         console.error('[TTS] 第 ' + (playList[di].idx + 1) + ' 块解码失败，跳过：', de);
                     }
                 }
                 if (!bufs.length) throw new Error('no buffer');
                 if (_ttsAborted(gen)) { try { actx.close(); } catch (e) {} return; }
+                // 只把真正解码成功、会出声的块算进交接正文，避免进度比例
+                // 被解码失败的块拉长，切后台时从错误的位置开始。
+                var scheduledList = [];
+                for (var si = 0; si < bufs.length; si++) scheduledList.push(playList[bufs[si].at]);
+                _bgTtsSetRemaining(queue, scheduledList, 0, gen);
                 var sources = [];
                 var t0 = actx.currentTime + 0.06;   // 统一 60ms 起步，避免首块被吞
                 var at = t0;
+                var onAllDone = null;
                 for (var bi2 = 0; bi2 < bufs.length; bi2++) {
                     var src = actx.createBufferSource();
-                    src.buffer = bufs[bi2];
+                    src.buffer = bufs[bi2].buf;
                     src.connect(actx.destination);
+                    src.onended = (function (pos) {
+                        return function () {
+                            if (pos === bufs.length - 1 && onAllDone) onAllDone();
+                        };
+                    })(bi2);
                     src.start(at);
-                    at += bufs[bi2].duration;
+                    at += bufs[bi2].buf.duration;
                     sources.push(src);
                 }
                 var totalDur = at - t0;
+                // 记录整段音频的实时进度：切后台时按这个比例从正文中间续读，
+                // 而不是把已经念完的前半段再从头念一遍。
+                _bgTts.progress = function () {
+                    try {
+                        var now = actx.currentTime - t0;
+                        if (totalDur <= 0) return 0;
+                        return Math.max(0, Math.min(1, now / totalDur));
+                    } catch (eP) {
+                        return 0;
+                    }
+                };
                 state.currentAudio = {
                     pause: function () { try { actx.close(); } catch (e) {} },
                     _ctx: actx
@@ -8624,9 +8704,8 @@
                         settled = true;
                         resolve();
                     };
+                    onAllDone = finish;
                     // 最后一块结束即完成；用总时长兜底，防止 ended 丢失导致卡死
-                    var last = sources[sources.length - 1];
-                    if (last) last.onended = finish;
                     setTimeout(finish, Math.ceil(totalDur * 1000) + 400);
                     var poll = setInterval(function () {
                         if (_ttsAborted(gen)) {
@@ -8644,12 +8723,18 @@
                 if (state.currentAudio && state.currentAudio._ctx) state.currentAudio = null;
                 for (var qi = 0; qi < playList.length; qi++) {
                     if (_ttsAborted(gen)) return;
+                    _bgTtsSetRemaining(queue, playList, qi, gen);
                     var item = playList[qi];
                     var url = URL.createObjectURL(item.blob);
                     try {
                         await new Promise(function (resolve, reject) {
                             var audio = new Audio(url);
                             state.currentAudio = audio;
+                            _bgTts.progress = function () {
+                                try {
+                                    return audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+                                } catch (eP) { return 0; }
+                            };
                             var done = false;
                             var finish = function (err) {
                                 if (done) return;
@@ -8678,12 +8763,18 @@
         }
         for (var qi2 = 0; qi2 < playList.length; qi2++) {
             if (_ttsAborted(gen)) return;
+            _bgTtsSetRemaining(queue, playList, qi2, gen);
             var item2 = playList[qi2];
             var url2 = URL.createObjectURL(item2.blob);
             try {
                 await new Promise(function (resolve, reject) {
                     var audio = new Audio(url2);
                     state.currentAudio = audio;
+                    _bgTts.progress = function () {
+                        try {
+                            return audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+                        } catch (eP) { return 0; }
+                    };
                     var done = false;
                     var finish = function (err) {
                         if (done) return;

@@ -4902,18 +4902,61 @@ var EDGE_VOICE_POOL = {
 
     /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
     /// 浏览器的 <audio> 一进后台就被系统掐掉，且不会自己恢复；
-    /// 后端播放器不受这个限制，代价是从本句开头重读。
+    /// 按当前播放进度切出剩余正文，不能把前面已经读完的部分重新读。
+    function transRemainingAt(text, ratio) {
+        var s = String(text == null ? '' : text);
+        if (!s) return '';
+        var r = Number(ratio);
+        if (!isFinite(r)) return s;
+        if (r <= 0) return s.trim();
+        if (r >= 1) return '';
+        var pos = Math.min(Math.floor(s.length * r), s.length - 1);
+        var start = -1;
+        for (var i = pos; i >= 0; i--) {
+            if (/[。！？!?\.\n]/.test(s.charAt(i))) {
+                start = i + 1;
+                break;
+            }
+        }
+        if (start < 0) {
+            var next = s.slice(pos).search(/[。！？!?\.\n]/);
+            if (next >= 0 && s.slice(pos + next + 1).trim()) {
+                start = 0;
+            } else {
+                start = pos;
+            }
+        }
+        return s.slice(start).trim();
+    }
+
     function handTransToBackend() {
         var st = TRANS_AUDIO;
-        if (!st.audio || st.backend) return;
-        if (st.audio.paused || !st.text) return;
+        if (!st.audio || st.backend || !st.text) return;
+        // 页面隐藏时浏览器可能已经把 audio 自动 pause，paused 不能作为
+        // “没在播放”的依据；currentTime 才是已经读到的位置。
+        var cur = Number(st.audio.currentTime);
+        if (!isFinite(cur) || cur < 0) return;
+        var remaining = st.text;
+        try {
+            var dur = Number(st.audio.duration);
+            if (dur > 0) {
+                remaining = transRemainingAt(st.text, cur / dur);
+            }
+        } catch (eP) {}
+        if (!remaining) {
+            st.backend = true;
+            try { st.audio.pause(); } catch (e0) {}
+            try { if (typeof st.restore === 'function') st.restore(); } catch (e2) {}
+            return;
+        }
         st.backend = true;
+        st.text = remaining;
         try { st.audio.pause(); } catch (e) {}
         try { if (typeof st.restore === 'function') st.restore(); } catch (e2) {}
         try {
             api('/tts/speak', {
                 method: 'POST',
-                body: { text: st.text, voice: st.voice }
+                body: { text: remaining, voice: st.voice }
             }).then(function (d) {
                 if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
             }).catch(function () {
