@@ -2899,6 +2899,8 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   bool subtitles = true,
   bool watermark = false,
   String version = '1.5',
+  int durationSec = 0,
+  String name = '',
 }) async {
   final ver = version.trim();
   if (ver != '1.5' && ver != '1.0') {
@@ -2911,6 +2913,10 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   // 1.0 提示词上限 3000 字符，1.5 为 10000
   final textLimit = ver == '1.0' ? 3000 : 10000;
   if (text.length > textLimit) text = text.substring(0, textLimit);
+  // 1.5 没有 duration 字段，只能把目标时长写进提示词；1.0 走接口原生 duration
+  if (ver == '1.5' && durationSec > 0) {
+    text = '$text\n时长约 ${durationSec.clamp(5, 360)} 秒。';
+  }
   final img = imageDataUrl.trim();
   final refs = referenceAudios
       .map((e) => e.trim())
@@ -2950,6 +2956,8 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
       pitchRate: pitchRate,
       subtitles: subtitles,
       watermark: watermark,
+      durationSec: durationSec,
+      name: name,
     );
   }
 
@@ -3030,9 +3038,12 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     'pcm' => 'audio/pcm',
     _ => 'audio/mpeg',
   };
+  final blobName = name.trim().isEmpty
+      ? 'seed_audio_${fmtStamp14(DateTime.now())}.$fmt'
+      : '${name.trim()}.$fmt';
   final meta = saveDbBlob(
     dl.bytes,
-    'seed_audio_${fmtStamp14(DateTime.now())}.$fmt',
+    blobName,
     mime,
     'audio',
     source: 'seed-audio-1.5',
@@ -3088,6 +3099,8 @@ Future<Map<String, dynamic>> _seedAudioV10({
   required int pitchRate,
   required bool subtitles,
   required bool watermark,
+  required int durationSec,
+  required String name,
 }) async {
   final cfg = getDbConfig();
   // 1.0 用 OpenSpeech（语音技术）的 Key：优先「豆包オーディオ生成キー」，
@@ -3115,6 +3128,7 @@ Future<Map<String, dynamic>> _seedAudioV10({
     'model': DB_SEED_AUDIO_V10_MODEL,
     'text_prompt': text,
     if (references.isNotEmpty) 'references': references,
+    if (durationSec > 0) 'duration': durationSec,
     'audio_config': <String, dynamic>{
       'format': fmt,
       'sample_rate': rate,
@@ -3122,6 +3136,7 @@ Future<Map<String, dynamic>> _seedAudioV10({
       'loudness_rate': loudnessRate.clamp(-50, 100),
       'pitch_rate': pitchRate.clamp(-12, 12),
       'enable_subtitle': subtitles,
+      if (durationSec > 0) 'duration': durationSec,
     },
     'watermark': <String, dynamic>{'aigc_watermark': watermark},
   };
@@ -3165,9 +3180,12 @@ Future<Map<String, dynamic>> _seedAudioV10({
     'pcm' => 'audio/pcm',
     _ => 'audio/mpeg',
   };
+  final blobName = name.trim().isEmpty
+      ? 'seed_audio_v10_${fmtStamp14(DateTime.now())}.$fmt'
+      : '${name.trim()}.$fmt';
   final meta = saveDbBlob(
     bytes,
-    'seed_audio_v10_${fmtStamp14(DateTime.now())}.$fmt',
+    blobName,
     mime,
     'audio',
     source: 'seed-audio-1.0',
@@ -3226,6 +3244,8 @@ Future<void> handleDbSeedAudio(HttpRequest req) async {
       subtitles: body['subtitles'] != false,
       watermark: body['watermark'] == true,
       version: trimOr(mStr(body, 'version'), '1.5'),
+      durationSec: intArgDefault(body, 'duration', 0),
+      name: mStr(body, 'name'),
     );
     await dsJSONOk(res, 200, out);
   } catch (e) {

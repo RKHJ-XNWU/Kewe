@@ -1631,4 +1631,17 @@ I18N.add('en',`
     ファイルが大きすぎます（10MBまで）|File too large (max 10MB)
     合計90秒までです|Total length up to 90 seconds
     参考音声（任意・最大3件）|Reference audio (optional, up to 3)
+    シーン描写から、セリフ・効果音・BGMを含む完全な音声をエンドツーエンドで生成|Generate complete audio with dialogue, SFX and music end-to-end from a scene description
+    Seed Audio 1.5（最大6分）|Seed Audio 1.5 (up to 6 min)
+    Seed Audio 1.0（最大2分）|Seed Audio 1.0 (up to 2 min)
+    生成中…（最大6分ほどかかる場合があります）|Generating… (may take up to 6 minutes)
+    5秒|5 s
+    10秒|10 s
+    15秒|15 s
+    30秒|30 s
+    80秒|80 s
+    180秒（3分）|180 s (3 min)
+    240秒（4分）|240 s (4 min)
+    300秒（5分）|300 s (5 min)
+    360秒（6分）|360 s (6 min)
 `);

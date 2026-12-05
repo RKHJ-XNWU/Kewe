@@ -1319,22 +1319,10 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     }
 }
 
-/* ---------- Seed Audio 1.5 生成面板 ---------- */
-#dscSeedAudioOverlay .dsc-modal { max-height: 88vh; overflow-y: auto; }
+/* ---------- 豆包音频生成：参考图 / 参考音声 ---------- */
 .dsc-seed-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
-.dsc-seed-file { position: relative; overflow: hidden; }
-.dsc-seed-file input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.dsc-seed-name { font-size: 0.76rem; color: #6b7280; }
-.dsc-seed-label { display: flex; align-items: center; gap: 6px; font-size: 0.78rem; color: #374151; }
-.dsc-seed-select { height: 34px; border-radius: 9px; border: 1px solid #e5e7eb; background: #fff; padding: 0 8px; font-size: 0.78rem; }
+.dsc-seed-name { font-size: 0.76rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
 .dsc-seed-preview { max-width: 100%; max-height: 180px; border-radius: 10px; border: 1px solid #e5e7eb; display: block; margin: 6px 0; }
-.dsc-seed-status { min-height: 18px; font-size: 0.76rem; color: #6b7280; margin: 4px 0; word-break: break-word; }
-.dsc-seed-status.error { color: #b91c1c; }
-.dsc-seed-result { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e5e7eb; }
-.dsc-seed-result-title { font-size: 0.8rem; font-weight: 600; color: #374151; margin-bottom: 6px; }
-.dsc-seed-subs { max-height: 160px; overflow: auto; font-size: 0.7rem; line-height: 1.5; background: #f8fafc; border-radius: 8px; padding: 8px; white-space: pre-wrap; }
-
-#dscSeedDownload { text-decoration: none; }
 
 /* Seed Audio 1.5 参考音声列表 */
 .dsc-seed-audio-list { margin: 4px 0 6px; }

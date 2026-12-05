@@ -1135,20 +1135,72 @@ var EDGE_VOICE_POOL = {
     }
 
     function buildAudioGenModal() {
-        var md = buildModal('dscDbAudioGenOverlay', '🎬', '豆包オーディオ生成（Seed-Audio）', 'シーン描写から、セリフ・効果音・BGMを含む完全な音声をエンドツーエンドで生成（最長2分）');
+        var md = buildModal('dscDbAudioGenOverlay', '🎬', '豆包オーディオ生成（Seed-Audio）',
+            'シーン描写から、セリフ・効果音・BGMを含む完全な音声をエンドツーエンドで生成');
 
-        md.appendChild(field('オーディオシーンの説明（テキストプロンプト）', textarea('dscDbAudioGenPrompt', '例：優しい女性が夜に童話をそっと語り、背景にかすかな虫の声が聞こえる')));
+        // ---- 模型选择：1.5 默认（最长 6 分钟），1.0（最长 2 分钟） ----
+        md.appendChild(field('モデル', select('dscDbAudioGenModel', [
+            { value: '1.5', label: 'Seed Audio 1.5（最大6分）' },
+            { value: '1.0', label: 'Seed Audio 1.0（最大2分）' }
+        ], '1.5')));
+
+        var limitEl = el('div', 'dsc-db-hint');
+        limitEl.id = 'dscDbAudioGenLimit';
+        md.appendChild(limitEl);
+
+        md.appendChild(field('オーディオシーンの説明（テキストプロンプト）',
+            textarea('dscDbAudioGenPrompt', '例：優しい女性が夜に童話をそっと語り、背景にかすかな虫の声が聞こえる')));
         md.appendChild(field('音声ファイル名（任意）', input('dscDbAudioGenName', 'text', '例：童話')));
-        md.appendChild(field('生成時間', select('dscDbAudioGenDuration', [
-            { value: '0', label: '自動（モデルが決定）' },
-            { value: '5', label: '5秒' },
-            { value: '10', label: '10秒' },
-            { value: '15', label: '15秒' },
-            { value: '30', label: '30秒' },
-            { value: '60', label: '60秒（1分）' },
-            { value: '80', label: '80秒' },
-            { value: '120', label: '120秒（2分）' }
-        ], '0')));
+        md.appendChild(field('生成時間', select('dscDbAudioGenDuration', [], '0')));
+
+        // ---- 参考画像（1 张，与参考音频互斥） ----
+        var imgRow = el('div', 'dsc-seed-row');
+        var imgLabel = el('label', 'dsc-db-btn');
+        imgLabel.textContent = T('📷 画像を選択');
+        var imgFile = document.createElement('input');
+        imgFile.type = 'file';
+        imgFile.id = 'dscDbAudioGenImageFile';
+        imgFile.accept = 'image/*';
+        imgFile.hidden = true;
+        imgLabel.appendChild(imgFile);
+        var imgName = el('span', 'dsc-seed-name', T('参考画像（任意）'));
+        imgName.id = 'dscDbAudioGenImageName';
+        var imgClear = el('button', 'dsc-db-btn', T('🗑️ 画像を削除'));
+        imgClear.type = 'button';
+        imgClear.id = 'dscDbAudioGenImageClear';
+        imgClear.style.display = 'none';
+        imgRow.appendChild(imgLabel);
+        imgRow.appendChild(imgName);
+        imgRow.appendChild(imgClear);
+        md.appendChild(imgRow);
+
+        var imgPrev = document.createElement('img');
+        imgPrev.id = 'dscDbAudioGenImagePreview';
+        imgPrev.className = 'dsc-seed-preview';
+        imgPrev.style.display = 'none';
+        imgPrev.alt = '';
+        md.appendChild(imgPrev);
+
+        // ---- 参考音频（多段） ----
+        var auRow = el('div', 'dsc-seed-row');
+        var auLabel = el('label', 'dsc-db-btn');
+        auLabel.textContent = '🎧 ' + T('音声を選択');
+        var auFile = document.createElement('input');
+        auFile.type = 'file';
+        auFile.id = 'dscDbAudioGenAudioFile';
+        auFile.accept = 'audio/*';
+        auFile.multiple = true;
+        auFile.hidden = true;
+        auLabel.appendChild(auFile);
+        var auHint = el('span', 'dsc-seed-name', '');
+        auHint.id = 'dscDbAudioGenAudioHint';
+        auRow.appendChild(auLabel);
+        auRow.appendChild(auHint);
+        md.appendChild(auRow);
+
+        var auList = el('div', '');
+        auList.id = 'dscDbAudioGenAudioList';
+        md.appendChild(auList);
 
         var st = el('div', 'dsc-db-status');
         st.id = 'dscDbAudioGenStatus';
@@ -1159,7 +1211,7 @@ var EDGE_VOICE_POOL = {
         md.appendChild(res);
 
         var foot = el('div', 'dsc-db-footer');
-        var close = el('button', 'dsc-db-btn', T('オフ'));
+        var close = el('button', 'dsc-db-btn', T('閉じる'));
         close.type = 'button';
         var go = el('button', 'dsc-db-btn primary', T('生成開始'));
         go.type = 'button';
@@ -1168,27 +1220,268 @@ var EDGE_VOICE_POOL = {
         foot.appendChild(go);
         md.appendChild(foot);
 
+        // ---- 状态：图片 base64 + 音频列表 ----
+        var imageData = '';
+        var audios = [];
+
+        function model() {
+            var v = ($('dscDbAudioGenModel') || {}).value;
+            return v === '1.0' ? '1.0' : '1.5';
+        }
+        function limits() {
+            return model() === '1.0'
+                ? { maxFiles: 3, maxBytes: 10 * 1024 * 1024, totalSec: 90, maxMin: 2 }
+                : { maxFiles: 6, maxBytes: 15 * 1024 * 1024, totalSec: 180, maxMin: 6 };
+        }
+        function fillDuration() {
+            var sel = $('dscDbAudioGenDuration');
+            if (!sel) return;
+            var old = sel.value || '0';
+            var items = [{ value: '0', label: '自動（モデルが決定）' }];
+            var secs = model() === '1.0'
+                ? [5, 10, 15, 30, 60, 80, 120]
+                : [60, 120, 180, 240, 300, 360];
+            secs.forEach(function (n) {
+                if (n === 60) items.push({ value: '60', label: '60秒（1分）' });
+                else if (n === 120) items.push({ value: '120', label: '120秒（2分）' });
+                else if (n === 180) items.push({ value: '180', label: '180秒（3分）' });
+                else if (n === 240) items.push({ value: '240', label: '240秒（4分）' });
+                else if (n === 300) items.push({ value: '300', label: '300秒（5分）' });
+                else if (n === 360) items.push({ value: '360', label: '360秒（6分）' });
+                else items.push({ value: String(n), label: n + '秒' });
+            });
+            sel.innerHTML = '';
+            items.forEach(function (it) {
+                var o = document.createElement('option');
+                o.value = it.value;
+                o.textContent = T(it.label);
+                sel.appendChild(o);
+            });
+            var keep = items.some(function (x) { return x.value === old; });
+            sel.value = keep ? old : '0';
+        }
+        function refreshLimit() {
+            var lim = limits();
+            if (limitEl) {
+                limitEl.textContent = model() === '1.0'
+                    ? T('1回の生成は最大2分です')
+                    : T('1回の生成は最大6分です');
+            }
+            if (auHint) {
+                auHint.textContent = audios.length
+                    ? audios.length + '/' + lim.maxFiles + ' · ' + totalSec().toFixed(1) + 's'
+                    : T(model() === '1.0' ? '参考音声（任意・最大3件）' : '参考音声（任意・最大6件）');
+            }
+        }
+        function totalSec() {
+            return audios.reduce(function (n, a) { return n + (a.dur || 0); }, 0);
+        }
+        function renderAudios() {
+            if (!auList) return;
+            auList.innerHTML = '';
+            audios.forEach(function (a, idx) {
+                var row = el('div', 'dsc-seed-audio-item');
+                row.appendChild(el('span', 'dsc-seed-audio-name', a.name + ' · ' + a.dur.toFixed(1) + 's'));
+                var del = el('button', 'dsc-seed-audio-del', T('音声を削除'));
+                del.type = 'button';
+                del.addEventListener('click', function () {
+                    audios.splice(idx, 1);
+                    renderAudios();
+                    refreshLimit();
+                });
+                row.appendChild(del);
+                auList.appendChild(row);
+            });
+            refreshLimit();
+        }
+        function clearImage() {
+            imageData = '';
+            if (imgFile) imgFile.value = '';
+            if (imgPrev) { imgPrev.src = ''; imgPrev.style.display = 'none'; }
+            if (imgName) imgName.textContent = T('参考画像（任意）');
+            if (imgClear) imgClear.style.display = 'none';
+        }
+        function clearAudios() {
+            audios = [];
+            if (auFile) auFile.value = '';
+            renderAudios();
+        }
+        function warn(msg) {
+            setStatus(st, msg, 'err');
+            setTimeout(function () {
+                if (st && st.classList.contains('err')) setStatus(st, '', '');
+            }, 3000);
+        }
+        function prepareImage(file, cb) {
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+                try {
+                    var ratio = img.width / img.height;
+                    var target = ratio < 0.4 ? 0.4 : (ratio > 2.5 ? 2.5 : ratio);
+                    var sw = img.width;
+                    var sh = Math.round(sw / target);
+                    if (sh > img.height) { sh = img.height; sw = Math.round(sh * target); }
+                    var scale = Math.min(1, 1600 / Math.max(sw, sh));
+                    if (Math.min(sw, sh) * scale < 320) scale = Math.min(1, 320 / Math.min(sw, sh));
+                    var w = Math.max(300, Math.round(sw * scale));
+                    var h = Math.max(300, Math.round(sh * scale));
+                    var cv = document.createElement('canvas');
+                    cv.width = w; cv.height = h;
+                    cv.getContext('2d').drawImage(img,
+                        (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, w, h);
+                    var data = cv.toDataURL('image/jpeg', 0.9);
+                    URL.revokeObjectURL(url);
+                    cb(data, w, h);
+                } catch (e) {
+                    try { URL.revokeObjectURL(url); } catch (e2) {}
+                    cb('', 0, 0);
+                }
+            };
+            img.onerror = function () {
+                try { URL.revokeObjectURL(url); } catch (e) {}
+                cb('', 0, 0);
+            };
+            img.src = url;
+        }
+        function readDuration(file) {
+            return new Promise(function (resolve) {
+                var url = URL.createObjectURL(file);
+                var au = new Audio();
+                au.preload = 'metadata';
+                au.onloadedmetadata = function () {
+                    var d = au.duration;
+                    URL.revokeObjectURL(url);
+                    resolve(isFinite(d) ? d : 0);
+                };
+                au.onerror = function () { URL.revokeObjectURL(url); resolve(0); };
+                au.src = url;
+            });
+        }
+        function readDataUrl(file) {
+            return new Promise(function (resolve, reject) {
+                var fr = new FileReader();
+                fr.onload = function () { resolve(String(fr.result || '')); };
+                fr.onerror = function () { reject(new Error('read failed')); };
+                fr.readAsDataURL(file);
+            });
+        }
+        async function addAudioFiles(files) {
+            var list = Array.prototype.slice.call(files || []);
+            if (!list.length) return;
+            var lim = limits();
+            var warned = false;
+            if (imageData) { clearImage(); warned = true; }
+            for (var i = 0; i < list.length; i++) {
+                if (audios.length >= lim.maxFiles) {
+                    setStatus(st, '⚠️ ' + T(lim.maxFiles === 3 ? '音声は最大3件まで' : '音声は最大6件まで'), 'err');
+                    break;
+                }
+                var f = list[i];
+                if (f.size > lim.maxBytes) {
+                    setStatus(st, '⚠️ ' + T(lim.maxBytes === 10 * 1024 * 1024
+                        ? 'ファイルが大きすぎます（10MBまで）' : 'ファイルが大きすぎます（15MBまで）'), 'err');
+                    continue;
+                }
+                var dur = await readDuration(f);
+                if (!(dur >= 2 && dur <= 30)) {
+                    setStatus(st, '⚠️ ' + T('音声の長さは2〜30秒にしてください'), 'err');
+                    continue;
+                }
+                if (totalSec() + dur > lim.totalSec) {
+                    setStatus(st, '⚠️ ' + T(lim.totalSec === 90 ? '合計90秒までです' : '合計180秒までです'), 'err');
+                    break;
+                }
+                try {
+                    audios.push({ name: f.name, dur: dur, data: await readDataUrl(f) });
+                } catch (e) {
+                    setStatus(st, '❌ ' + T('音声の再生に失敗しました'), 'err');
+                }
+            }
+            renderAudios();
+            if (warned) warn(T('画像と音声は同時に指定できません'));
+        }
+
+        fillDuration();
+        refreshLimit();
+        renderAudios();
+
+        var modelSel = $('dscDbAudioGenModel');
+        if (modelSel) modelSel.addEventListener('change', function () {
+            fillDuration();
+            var lim = limits();
+            var kept = [];
+            var total = 0;
+            var why = '';
+            audios.forEach(function (a) {
+                var comma = a.data.indexOf(',');
+                var bytes = comma > 0 ? Math.round((a.data.length - comma - 1) * 3 / 4) : 0;
+                if (kept.length >= lim.maxFiles) { why = why || 'count'; return; }
+                if (bytes > lim.maxBytes) { why = why || 'size'; return; }
+                if (total + a.dur > lim.totalSec) { why = why || 'time'; return; }
+                kept.push(a); total += a.dur;
+            });
+            if (why) {
+                audios = kept;
+                renderAudios();
+                setStatus(st, '⚠️ ' + T(why === 'size'
+                    ? 'ファイルが大きすぎます（10MBまで）'
+                    : (why === 'time' ? '合計90秒までです' : '音声は最大3件まで')), 'err');
+            } else {
+                refreshLimit();
+            }
+        });
+
+        if (imgFile) imgFile.addEventListener('change', function () {
+            var f = imgFile.files && imgFile.files[0];
+            if (!f) return;
+            var warned = false;
+            if (audios.length) { clearAudios(); warned = true; }
+            prepareImage(f, function (data, w, h) {
+                if (!data) { clearImage(); setStatus(st, '❌ ' + T('音声の再生に失敗しました'), 'err'); return; }
+                imageData = data;
+                imgPrev.src = data;
+                imgPrev.style.display = '';
+                imgName.textContent = w + '×' + h;
+                imgClear.style.display = '';
+                if (warned) warn(T('画像と音声は同時に指定できません'));
+                else setStatus(st, '', '');
+            });
+        });
+        if (imgClear) imgClear.addEventListener('click', function () { clearImage(); });
+        if (auFile) auFile.addEventListener('change', function () { addAudioFiles(auFile.files); });
+
         close.addEventListener('click', function () { closeModal('dscDbAudioGenOverlay'); });
         go.addEventListener('click', async function () {
             var prompt = ($('dscDbAudioGenPrompt') || {}).value || '';
             if (!prompt.trim()) { setStatus(st, '⚠️ ' + T('音声シーン描写を入力してください'), 'err'); return; }
 
+            var ver = model();
             go.disabled = true;
-            setStatus(st, T('生成中…（最大2分ほどかかる場合があります）'), 'busy');
+            setStatus(st, T(ver === '1.0'
+                ? '生成中…（最大2分ほどかかる場合があります）'
+                : '生成中…（最大6分ほどかかる場合があります）'), 'busy');
 
             try {
-                var d = await api('/audio-generate', {
+                var d = await api('/seed-audio', {
                     method: 'POST',
                     body: {
-                        text_prompt: prompt.trim(),
+                        prompt: prompt.trim(),
                         name: (($('dscDbAudioGenName') || {}).value || '').trim(),
-                        duration: parseInt((($('dscDbAudioGenDuration') || {}).value || '0'), 10)
+                        duration: parseInt((($('dscDbAudioGenDuration') || {}).value || '0'), 10) || 0,
+                        version: ver,
+                        image: imageData,
+                        audios: audios.map(function (a) { return a.data; }),
+                        outputFormat: 'mp3',
+                        sampleRate: 44100,
+                        subtitles: false,
+                        watermark: false
                     }
                 });
                 var f = d.file || {};
                 res.innerHTML = '';
                 var au = document.createElement('audio');
-                au.src = fileUrl(f) + '&_t=' + Date.now();
+                au.src = (d.audioUrl || fileUrl(f)) + '&_t=' + Date.now();
                 au.controls = true;
                 au.style.width = '100%';
                 res.appendChild(au);

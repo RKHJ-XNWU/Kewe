@@ -85,7 +85,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 本次新增（2026-12-05 第 5 轮：Seed Audio 1.0 / 1.5 可选）
 
-- **模型自选**：生成弹窗新增「モデル」下拉，可选 `Seed Audio 1.5`（默认）或 `Seed Audio 1.0`；切换时标题、时长提示、参考音频数量/体积上限同步变化。
+- **模型自选**：沿用原有唯一入口「⋯ → 豆包オーディオ生成（Seed-Audio）」，弹窗内新增「モデル」下拉，可选 `Seed Audio 1.5`（默认）或 `Seed Audio 1.0`；不再有独立的 Seed Audio 菜单。切换时时长选项、提示、参考音频数量/体积上限同步变化。
 - **能力差异**：1.5 单次最长 6 分钟、提示词 10000 字符、参考音频最多 6 段（单段 2~30 秒 / ≤15MB / 合计 ≤180 秒）、支持 srt 字幕；1.0 单次最长 2 分钟、提示词 3000 字符、参考音频最多 3 段（单段 ≤30 秒 / ≤10MB）、无 srt。
 - **两套接口彻底隔离**：1.5 走方舟 `POST /api/v3/contents/generations`（Bearer 方舟 Key）；1.0 走 OpenSpeech `POST https://openspeech.bytedance.com/api/v3/tts/create`（`X-Api-Key`）：优先「豆包オーディオ生成キー」，未填则回退「豆包音声 API Key（Seeduplex 用）」，两者都是 OpenSpeech 控制台的语音 Key，不需要重复维护。1.5 不再回退使用 OpenSpeech Key，1.0 也不会拿方舟 Key 去试，额度与鉴权不会串。
 - **版本白名单**：后端只接受 `1.0` / `1.5`，其他值直接报「不支持的音频模型版本」，不存在隐式回退。
@@ -95,13 +95,13 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 ## 本次新增（2026-12-05 第 4 轮：Seed Audio 1.5 音频生成）
 
 - **接入方舟新模型**：火山方舟音频生成 1.5（`doubao-seed-audio-1-5-261128`），走 `POST /api/v3/contents/generations`，不再走旧版 OpenSpeech。后端新增 `dbSeedAudioGenerate()` 与路由 `/api/doubao/seed-audio`。
-- **只走 1.5，禁止回退**：`model` 在函数内部写死为 `DB_SEED_AUDIO_MODEL`，入参已删除，调用方无法传 1.0 或其他音频模型；不存在任何降级/重试到别的模型的路径，额度只记音频生成 1.5。API Key 读方舟配置，`apiKey` 为空时回退 `audioGenApiKey`。
+- **1.5 独立通道**：`model` 在函数内部写死为 `DB_SEED_AUDIO_MODEL`，入参已删除，调用方无法传 1.0 或其他音频模型；不存在任何降级/重试到别的模型的路径，额度只记音频生成 1.5。API Key 读方舟配置，`apiKey` 为空时回退 `audioGenApiKey`。
 - **三种输入形态**：纯提示词、提示词 + 参考图（`role: reference_image`）、提示词 + 参考音频（`role: reference_audio`，1~6 段）。图片与音频互斥，前端加入一侧会清空另一侧并提示 3 秒，后端也会直接拒绝同时传入。
 - **参考图预处理**：裁到宽高比 0.4–2.5、最长边压到 1600px 再转 JPEG，避开 10MB / 比例不合格导致的 400。
 - **参考音频约束**：单段 2~30 秒、≤15MB，最多 6 段，合计 ≤180 秒；前端读到时长后再上传，超限逐条提示。单次生成上限 6 分钟，弹窗常驻提示。
 - **提示词限制只保留模型侧**：前端不再拦截「纯音乐」类提示词，也不再用横幅提示；提示词原样发给 1.5，若上游因缺少台词拒绝，错误原文回显。模型不会自动补台词，这一点由服务端决定，客户端无法改写。
 - **可选参数**：`output_format`（mp3/wav/pcm/ogg_opus，非法值回落 mp3）、`audio_config`（采样率白名单、语速 −50~100、音量 −50~100、音调 −12~12，越界自动夹取）、`include: subtitles.srt`（pcm 不带字幕）。生成结果落本地音频库并返回 `/api/ds-files/download?id=…`。
-- **入口与多语言**：顶栏 ⋯ 菜单「Seed Audio 1.5」，弹窗含提示词、参考图、参考音频列表、格式、语速、结果播放器、下载与字幕；六语 UI 词条同步补齐（`i18n_dict_test` 2343 项、`i18n_locales_test` 1619 项通过）。`tool/seed_audio_test.js` 66 项静态断言，全部 JS/Dart 测试与 `dart analyze` 通过。
+- **入口与多语言**：并入既有「豆包オーディオ生成」弹窗（唯一的音频生成入口），包含提示词、文件名、生成时长、参考图、参考音频、结果播放器与下载；六语 UI 词条同步补齐（`i18n_dict_test` 2343 项、`i18n_locales_test` 1619 项通过）。`tool/seed_audio_test.js` 66 项静态断言，全部 JS/Dart 测试与 `dart analyze` 通过。
 
 ## 多语言能力边界（2026-12-03 核对）
 
