@@ -736,4 +736,45 @@ test('被硬切开的半句自动并回上一行，不逼用户改说话方式',
     assert.strictEqual(lines.length, 1, '硬切碎片必须合成一行');
 });
 
+test('字幕卡片会把最新译文滚进可视区，而不是只滚文本节点', () => {
+    // 手机端卡片自身也有滚动：只设置 .dsc-ast-text.scrollTop 时，
+    // 最新的译文行仍在卡片可视区之外，用户看到的是表单/上半屏。
+    const card = {
+        scrollTop: 0,
+        getBoundingClientRect() { return { top: 0, bottom: 800 }; }
+    };
+    const box = {
+        getBoundingClientRect() { return { top: 600, bottom: 900 }; }
+    };
+    const text = { scrollTop: 0, scrollHeight: 500, parentNode: box };
+    const oldGet = document.getElementById;
+    document.getElementById = function (id) {
+        if (id === 'dscAstOverlay') {
+            return { querySelector() { return card; } };
+        }
+        return oldGet(id);
+    };
+    V.active = true;
+    T.pinSubtitle(text);
+    V.active = false;
+    document.getElementById = oldGet;
+    assert.strictEqual(text.scrollTop, 500, '字幕框内部滚到最后一行');
+    assert.strictEqual(card.scrollTop, 108, '卡片跟随下移，露出译文框底部');
+});
+
+test('字幕滚动位移计算覆盖下方溢出、上方溢出和已可见三种情况', () => {
+    assert.strictEqual(
+        T.subtitleScrollDelta({ top: 600, bottom: 900 }, { top: 0, bottom: 800 }, 8),
+        108
+    );
+    assert.strictEqual(
+        T.subtitleScrollDelta({ top: -50, bottom: 200 }, { top: 0, bottom: 800 }, 8),
+        -58
+    );
+    assert.strictEqual(
+        T.subtitleScrollDelta({ top: 100, bottom: 700 }, { top: 0, bottom: 800 }, 8),
+        0
+    );
+});
+
 console.log(`AST_FRONTEND_TESTS_PASS=${passed}`);

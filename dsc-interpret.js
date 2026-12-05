@@ -631,11 +631,54 @@
         renderUsage();
     }
 
+    // 字幕更新时，只把 .dsc-ast-text 自己滚到底还不够：
+    // 手机端整张弹窗卡片也在滚动，译文框常常位于表单/播报状态下方，
+    // 用户看到的是卡片上半部分，最新一行其实在可视区外。
+    // 这里把对应字幕框滚进卡片可视区底部，页面才会跟着最新译文下移。
+    function subtitleScrollDelta(boxRect, cardRect, margin) {
+        var m = Number(margin) || 8;
+        if (!boxRect || !cardRect) return 0;
+        if (boxRect.bottom > cardRect.bottom - m) {
+            return boxRect.bottom - cardRect.bottom + m;
+        }
+        if (boxRect.top < cardRect.top + m) {
+            return boxRect.top - cardRect.top - m;
+        }
+        return 0;
+    }
+
+    function pinSubtitle(textEl) {
+        if (!V.active || !textEl) return;
+        var ov = $('dscAstOverlay');
+        var card = ov && ov.querySelector ? ov.querySelector('.dsc-ast-card') : null;
+        var box = textEl.parentNode;
+        if (!card || !box ||
+            !card.getBoundingClientRect || !box.getBoundingClientRect) return;
+        var apply = function () {
+            // 先保证字幕框内部停在最后一行。
+            textEl.scrollTop = textEl.scrollHeight;
+            var delta = subtitleScrollDelta(
+                box.getBoundingClientRect(),
+                card.getBoundingClientRect(),
+                8
+            );
+            if (delta) card.scrollTop += delta;
+        };
+        apply();
+        // 文本刚写入时布局可能还没完成，下一帧再校正一次。
+        var raf = window.requestAnimationFrame;
+        if (typeof raf === 'function') raf(apply);
+    }
+
     function renderText(kind) {
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         var n = $(kind === 'source' ? 'dscAstSrcText' : 'dscAstTgtText');
-        if (n) { n.textContent = hist + cur; n.scrollTop = n.scrollHeight; }
+        if (n) {
+            n.textContent = hist + cur;
+            n.scrollTop = n.scrollHeight;
+            pinSubtitle(n);
+        }
     }
 
     // 归一化：忽略大小写、空白（含全角空格/零宽字符）、标点与连字符。
@@ -2252,6 +2295,8 @@
             onAudioFrame: onAudioFrame,
             playPcm: playPcm,
             playbackRateFor: playbackRateFor,
+            pinSubtitle: pinSubtitle,
+            subtitleScrollDelta: subtitleScrollDelta,
             astWsUrl: astWsUrl,
             publicVoiceOk: publicVoiceOk,
             usageText: usageText,
