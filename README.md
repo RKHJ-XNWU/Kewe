@@ -47,8 +47,9 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **做法**：新增 `kewe-voice-out.js`，把页内播放流接进一条本机 WebRTC 回环——`MediaStreamDestination → RTCPeerConnection（本机 offer/answer 互换）→ 隐藏 <audio> 播远端音轨`。系统会把这条远端音轨按 **USAGE_VOICE_COMMUNICATION / STREAM_VOICE_CALL** 处理，音量键调的就是通话音量，和打电话同一条链路。
 - **接入点**：语音通话 `ensurePlayGraph()` 把 `D.voiceDest` 作为 `KewePcm` 的 `sink`（`audio-pcm.js` 新增 `setSink()`）；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。**视频通话未接入**，仍是直连扬声器。
 - **失败必回退**：SDP 失败、`play()` 被自动播放策略拒绝、连接 `failed` 任一发生，立刻 `setSink(D.play, ctx.destination)` 接回扬声器，不会变哑；`onFail` 在运行中也能触发回退。
-- **开关**：`localStorage['kewe_voice_stream'] = '0'` 可整体关掉回环，退回媒体音量直连（老机型或出现杂音时用）。
-- **已知取舍**：`MediaStreamDestination → <audio>` 曾因两条时钟漂移产生滋滋声（`dsc-realtime-video.js` 有记录），WebRTC 的 NetEq 自适应缓冲理论上能吸收漂移，但本环境无法真机验证；真机上若出现杂音，先关开关确认是否回环引起。
+- **开关**：`localStorage['kewe_voice_stream'] = '0'`，或地址栏加 `?voice=0`（会自动持久化），整体退回媒体音量直连。
+- **防杂音**：回环 SDP 把 opus 调成 `maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1`（默认码率偏低，经通话链路重采样后高频先被砍，听感是持续沙沙声）；`close()` 会停掉源音轨，避免重建后两条通路同时出声形成梳状滤波。
+- **已知取舍**：`MediaStreamDestination → <audio>` 曾因两条时钟漂移产生滋滋声（`dsc-realtime-video.js` 有记录），WebRTC 的 NetEq 自适应缓冲理论上能吸收漂移，但本环境无法真机验证；真机上若出现杂音，用上面的开关先退回媒体音量，确认是否回环引起。
 
 ### 2. Edge TTS 后台不再被杀死
 
@@ -62,8 +63,9 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ### 3. 打开页面时顶栏下滑、上方留白
 
-- **根因**：`kewe-ui.css` 里 `#deepseekChatApp .dsc-topbar` 用了 `animation: keweTopbarIn .55s ... both`，关键帧 `from { opacity:0; transform: translateY(-12px) }`。进场时整条顶栏先上移 12px 再落回，父容器背景在顶部露出，观感就是「功能栏往下滑、上面一条白」。
-- **修复**：改成纯透明度淡入（0.22s），位移关键帧删除；`@media (max-width:860px)` 与 `(hover:none) and (pointer:coarse)` 两个块内直接 `animation: none !important`；顶栏补 `flex-wrap: nowrap; overflow: hidden`，按钮多时不再换行把高度撑开。
+- **真正根因**：`#deepseekChatApp .dsc-topbar` 的 `padding-top: calc(8px + env(safe-area-inset-top))`。App 内置浏览器的 WebView 已经把页面整体下移过（页面并不在状态栏下面），却仍然上报了一个约 46px 的 `safe-area-inset-top`，顶栏再让一次，就多出一条 46px 的白色空带——截图上那条白边就是顶栏自己的 padding，颜色和顶栏背景一致，所以看起来像页面被推下去了。
+- **修复**：基础规则只留 `padding: 8px`（桌面 10px），安全区只在 `@media (display-mode: standalone)` / `(display-mode: fullscreen)` 下才叠加——那是真的全屏、内容确实压在状态栏下面。普通标签页、App 内置 WebView 一律不让。
+- **附带**：`keweTopbarIn` 去掉 `translateY(-12px)` 改纯淡入 0.22s、移动端禁动画（这一段是第二个、更小的抖动来源），顶栏 `nowrap + overflow:hidden` 防止按钮换行撑高。
 
 ### 4. 多语言
 
@@ -71,7 +73,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ### 回归
 
-- `node tool/voice_out_test.js` 26 项：无 WebRTC / 开关关闭 / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理 / `setSink()` 三次切换。
+- `node tool/voice_out_test.js` 35 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
 - `dart run tool/duplex_player_test.dart` 46 项：新增 `duplexTtsControl` 解析、后台朗读接线、朗读按钮交接与接口注册。
 - 全量：15 个 JS 脚本（`audio_pcm` 61、`duplex_audio` 25、`ast_frontend` 45、`i18n_dict` 2321 等）与 8 个 Dart 脚本全绿；`dart analyze` 全仓 No issues found。
 

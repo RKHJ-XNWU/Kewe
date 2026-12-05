@@ -37,8 +37,8 @@ function makeEnv(opts) {
     constructor() { this.closed = false; this.connectionState = 'new'; FakePC.instances.push(this); }
     addTrack(t, s) { this.track = t; this.stream = s; }
     createOffer() { return Promise.resolve({ type: 'offer', sdp: 'o' }); }
-    setLocalDescription(d) { this.localDescription = d || { type: 'local' }; return Promise.resolve(); }
-    createAnswer() { return Promise.resolve({ type: 'answer', sdp: 'a' }); }
+    setLocalDescription(d) { this.localDescription = d || { type: 'local' }; this.ld = d; return Promise.resolve(); }
+    createAnswer() { return Promise.resolve({ type: 'answer', sdp: opts.opusSdp || 'a' }); }
     setRemoteDescription(d) {
       this.remoteDescription = d;
       if (opts.sdpFail) return Promise.reject(new Error('sdp fail'));
@@ -54,6 +54,7 @@ function makeEnv(opts) {
     MediaStream: opts.noRtc ? undefined : function (tracks) { this._t = tracks; },
     document: doc,
     localStorage: { getItem(k) { return store[k] === undefined ? null : store[k]; }, setItem(k, v) { store[k] = v; } },
+    location: { search: opts.search || '' },
     console: { warn() {}, log() {} }
   };
   win.window = win;
@@ -167,7 +168,45 @@ function load(env) {
     ok(links.some((l) => l[0] === 'comp' && l[1] === 'sinkA'), '第二次切换生效');
   }
 
-  // 8) 前端接线（静态）
+  // 8) 地址栏开关 ?voice=0
+  {
+    const env = makeEnv({ search: '?voice=0' });
+    const ctx = load(env);
+    ok(ctx.KeweVoiceOut.enabled() === false, '?voice=0 直接关闭回环');
+    ok(env.store['kewe_voice_stream'] === '0', '?voice=0 会写进 localStorage 长期生效');
+  }
+
+  // 9) opus 参数（消掉编码侧的沙沙声）
+  {
+    const sdp = [
+      'v=0',
+      'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+      'a=rtpmap:111 opus/48000/2',
+      'a=fmtp:111 minptime=10;useinbandfec=1'
+    ].join('\r\n');
+    const env = makeEnv({ opusSdp: sdp });
+    const ctx = load(env);
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [{ stop() {} }] });
+    ok((await out.ready) === true, '带 opus 的 answer 正常建立');
+    const sent = env.FakePC.instances[1].ld && env.FakePC.instances[1].ld.sdp || '';
+    ok(/maxaveragebitrate=128000/.test(sent), '码率提到 128kbps');
+    ok(/;stereo=0/.test(sent), '固定单声道');
+    ok(/useinbandfec=1/.test(sent), '保留带内 FEC');
+    out.close();
+  }
+
+  // 10) 关闭时停掉源轨（避免重建后两条通路叠加）
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    let stopped = 0;
+    const track = { kind: 'audio', stop() { stopped++; } };
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [track] });
+    out.close();
+    ok(stopped === 1, 'close() 停掉源音轨');
+  }
+
+  // 11) 前端接线（静态）
   {
     const dup = fs.readFileSync(path.join(__dirname, '..', 'dsc-duplex.js'), 'utf8');
     ok(dup.includes('KeweVoiceOut.create'), '语音通话接入通话音频回环');
@@ -176,6 +215,10 @@ function load(env) {
     ok(ast.includes('KeweVoiceOut.create'), '同传接入通话音频回环');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     ok(html.includes('kewe-voice-out.js'), '页面已加载回环模块');
+    const css = fs.readFileSync(path.join(__dirname, '..', 'kewe-ui.css'), 'utf8');
+    const base = /#deepseekChatApp \.dsc-topbar \{[^}]*\}/.exec(css);
+    ok(!!base && !/safe-area-inset-top/.test(base[0]), '顶栏基础规则不再叠视口安全区');
+    ok(/display-mode: standalone/.test(css), '仅全屏模式才让出状态栏');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);

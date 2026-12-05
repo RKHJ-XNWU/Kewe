@@ -89,7 +89,6 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     min-height: 66px;
     gap: 10px;
     padding: 10px 16px;
-    padding-top: calc(10px + env(safe-area-inset-top, 0px));
     background: rgba(255, 255, 255, .82);
     border-bottom: 1px solid var(--kewe-line);
     box-shadow: 0 8px 30px rgba(38, 67, 86, .045);
@@ -100,6 +99,15 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     animation: keweTopbarIn .22s ease both;
     flex-wrap: nowrap;
     overflow: hidden;
+}
+/* 只有真正全屏（安装成 PWA / 独立窗口）才让出状态栏。
+   普通浏览器标签、App 内置 WebView 已经把页面下移过一次，
+   再叠 env(safe-area-inset-top) 就是双份留白（用户截图里那条白带）。
+   2026-12-05 实测：某内置浏览器上报 46px 视口安全区，顶栏因此多出 46px 白边。 */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+    #deepseekChatApp .dsc-topbar {
+        padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    }
 }
 #deepseekChatApp .dsc-icon-btn {
     width: 42px;
@@ -606,7 +614,7 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
 /* ---------- 响应式：手机独立布局 ---------- */
 @media (max-width: 600px) {
     #deepseekChatApp { font-size: 14px; }
-    #deepseekChatApp .dsc-topbar { min-height: 60px; gap: 6px; padding: 8px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+    #deepseekChatApp .dsc-topbar { min-height: 60px; gap: 6px; padding: 8px; }
     #deepseekChatApp .dsc-icon-btn { width: 42px; height: 42px; flex-basis: 42px; border-radius: 12px; }
     .dsc-command-cluster { gap: 6px; }
     .dsc-output-limit-btn, .dsc-context-btn { height: 42px; border-radius: 12px; }
@@ -1301,5 +1309,13 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     .dsc-settings-modal,
     .dsc-db-modal {
         animation: none !important;
+    }
+}
+
+/* ---------- 全屏模式（PWA / 独立窗口）才让出状态栏 ---------- */
+/* 普通标签页与内置 WebView 已由宿主下移内容，再叠安全区就是双份白边。 */
+@media (max-width: 600px) and (display-mode: standalone), (max-width: 600px) and (display-mode: fullscreen) {
+    #deepseekChatApp .dsc-topbar {
+        padding-top: calc(8px + env(safe-area-inset-top, 0px));
     }
 }

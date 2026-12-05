@@ -19,7 +19,17 @@
 
     var KEY = 'kewe_voice_stream';
 
+    function queryOff() {
+        try {
+            var q = String((global.location && global.location.search) || '');
+            if (!/[?&]voice=(0|off|media)\b/i.test(q)) return false;
+            try { global.localStorage.setItem(KEY, '0'); } catch (x) {}
+            return true;
+        } catch (e) { return false; }
+    }
+
     function disabled() {
+        if (queryOff()) return true;
         try { return !!global.localStorage && global.localStorage.getItem(KEY) === '0'; }
         catch (e) { return false; }
     }
@@ -29,6 +39,30 @@
     }
 
     function enabled() { return supported() && !disabled(); }
+
+    // 通话链路会把 48k 立体声重采样到 16k 单声道；opus 默认码率偏低，
+    // 高频先被砍掉，听感就是持续的「沙沙/滋滋」。这里把码率拉满、
+    // 固定单声道并打开带内 FEC，从编码侧先消掉这一类杂音。
+    function tuneOpus(sdp) {
+        if (typeof sdp !== 'string' || !sdp) return sdp;
+        var m = /a=rtpmap:(\d+)\s+opus\/48000/i.exec(sdp);
+        if (!m) return sdp;
+        var pt = m[1];
+        var re = new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)');
+        var hit = re.exec(sdp);
+        if (hit) {
+            var cur = hit[1];
+            var extra = '';
+            if (!/maxaveragebitrate=/.test(cur)) extra += ';maxaveragebitrate=128000';
+            if (!/stereo=/.test(cur)) extra += ';stereo=0;sprop-stereo=0';
+            if (!/useinbandfec=/.test(cur)) extra += ';useinbandfec=1';
+            return extra ? sdp.replace(re, 'a=fmtp:' + pt + ' ' + cur + extra) : sdp;
+        }
+        return sdp.replace(
+            new RegExp('a=rtpmap:' + pt + '\\s+opus/48000[^\\r\\n]*'),
+            '$&\r\na=fmtp:' + pt +
+            ' maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1');
+    }
 
     function create(stream, opts) {
         opts = opts || {};
@@ -91,13 +125,22 @@
             try { if (el.parentNode) el.parentNode.removeChild(el); } catch (x) {}
             try { pc1.close(); } catch (x) {}
             try { pc2.close(); } catch (x) {}
+            // 源轨也要停掉：否则旧的 MediaStreamDestination 还挂在 AudioContext 上，
+            // 下一次重建会出现两条同时出声的路径（叠加 = 梳状滤波，听着像滋滋）
+            try {
+                tracks.forEach(function (t) { try { t.stop(); } catch (y) {} });
+            } catch (x) {}
         }
 
         var ready = pc1.createOffer()
             .then(function (offer) { return pc1.setLocalDescription(offer); })
             .then(function () { return pc2.setRemoteDescription(pc1.localDescription); })
             .then(function () { return pc2.createAnswer(); })
-            .then(function (ans) { return pc2.setLocalDescription(ans); })
+            .then(function (ans) {
+                // 本地 answer 先调 opus 参数再落地，另一侧拿到的就是调好的 SDP
+                try { ans.sdp = tuneOpus(ans.sdp); } catch (x) {}
+                return pc2.setLocalDescription(ans);
+            })
             .then(function () { return pc1.setRemoteDescription(pc2.localDescription); })
             .then(function () { return true; })
             .catch(function (e) {
