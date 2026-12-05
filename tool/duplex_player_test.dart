@@ -1,0 +1,128 @@
+// 后台本地播放（方案 A）回归：
+//   · 播放器探测顺序（环境变量 → ffplay → sox）
+//   · 下行音频帧解析 / 播放交接指令解析
+//   · 播放器进程真实启停与灌数据（cat 代替音频设备，不依赖声卡）
+//   · 通话代理确实把后台 PCM 分流给本地播放器，且不重复下发浏览器
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import '../lib/src/duplex_player.dart';
+
+var _passed = 0;
+void check(bool ok, String name) {
+  if (!ok) throw StateError('FAIL: $name');
+  _passed++;
+  print('ok $_passed $name');
+}
+
+Future<String?> Function(String) fakeWhich(Map<String, String> table) {
+  return (String bin) async => table[bin];
+}
+
+Future<void> main() async {
+  // ---------- 播放器探测 ----------
+  final ff = await resolveDuplexPlayer(
+    which: fakeWhich(<String, String>{'ffplay': '/usr/bin/ffplay'}),
+    override: '',
+  );
+  check(ff != null && ff.note == 'ffplay', '优先选 ffplay');
+  check(ff!.args.contains('-ar') &&
+      ff.args[ff.args.indexOf('-ar') + 1] == '24000', 'ffplay 固定 24k 输入');
+  check(ff.args.contains('-nodisp') && ff.args.contains('-autoexit'),
+      'ffplay 无窗口、EOF 自动退出');
+  check(ff.args.last == '-', 'ffplay 从 stdin 读 PCM');
+
+  final sox = await resolveDuplexPlayer(
+    which: fakeWhich(<String, String>{'play': '/usr/bin/play'}),
+    override: '',
+  );
+  check(sox != null && sox.note == 'sox-play', '没有 ffplay 时回退 sox play');
+  check(sox!.args.contains('signed-integer'), 'sox 显式 16bit 有符号');
+
+  final none = await resolveDuplexPlayer(
+    which: fakeWhich(<String, String>{}),
+    override: '',
+  );
+  check(none == null, '三种播放器都没有时返回 null（前端显示安装提示）');
+
+  final custom = await resolveDuplexPlayer(
+    which: fakeWhich(<String, String>{'ffplay': '/usr/bin/ffplay'}),
+    override: 'mpv --rate=@RATE@ -',
+  );
+  check(custom != null && custom.exe == 'mpv', '环境变量覆盖优先');
+  check(custom!.args.contains('--rate=24000'), '@RATE@ 被替换成 24000');
+
+  // ---------- 下行音频帧解析 ----------
+  final b64 = base64Encode(Uint8List.fromList(<int>[1, 2, 3, 4]));
+  final audioMsg =
+      jsonEncode(<String, dynamic>{'type': 'response.output_audio.delta', 'delta': b64});
+  check(duplexAudioDeltaB64(audioMsg) == b64, '解析 output_audio.delta.delta');
+  final audioMsg2 =
+      jsonEncode(<String, dynamic>{'type': 'response.output_audio.delta', 'audio': b64});
+  check(duplexAudioDeltaB64(audioMsg2) == b64, '兼容 audio 字段');
+  final videoMsg =
+      jsonEncode(<String, dynamic>{'type': 'response.audio.delta', 'delta': b64});
+  check(duplexAudioDeltaB64(videoMsg) == b64, '兼容视频通话的 response.audio.delta');
+  check(
+      duplexAudioDeltaB64(jsonEncode(
+              <String, dynamic>{'type': 'response.output_text.delta', 'delta': 'hi'})) ==
+          null,
+      '文本帧不当作音频');
+  check(duplexAudioDeltaB64('not json') == null, '非 JSON 不抛异常');
+  check(duplexAudioDeltaB64('{"type":"response.output_audio.delta","delta":""}') == null,
+      '空音频帧返回 null');
+
+  // ---------- 播放交接指令 ----------
+  final ctrl = duplexPlaybackControl(
+      jsonEncode(<String, dynamic>{'type': 'kewe.playback', 'mode': 'local'}));
+  check(ctrl != null && ctrl['mode'] == 'local', '解析后台播放指令');
+  check(duplexPlaybackControl('{"type":"session.update"}') == null, '其它消息不拦截');
+
+  // ---------- 播放器进程：真实启停 + 灌数据 ----------
+  // cat 只把 stdin 原样写到 stdout（测试里被丢弃），不需要声卡。
+  final player = DuplexLocalPlayer(
+    tag: 'test',
+    spec: const DuplexPlayerSpec('cat', <String>[], 'test-cat'),
+  );
+  final err = await player.start();
+  check(err == null, '播放器进程启动成功');
+  check(player.ready, '启动后处于就绪状态');
+  final pcm = Uint8List.fromList(List<int>.generate(960, (i) => i % 256));
+  check(player.feed(pcm), '写入一帧 PCM 成功');
+  check(player.bytes == 960, '写入字节数被如实统计');
+  await Future<void>.delayed(const Duration(milliseconds: 30));
+  check(player.feed(pcm), '连续写入不报错');
+  await player.stop();
+  check(!player.ready, '停止后不再就绪');
+
+  // 不存在的命令必须如实失败，而不是假装成功
+  final bad = DuplexLocalPlayer(
+    tag: 'bad',
+    spec: const DuplexPlayerSpec('kewe-no-such-player', <String>[], 'missing'),
+  );
+  final badErr = await bad.start();
+  check(badErr != null && badErr.contains('kewe-no-such-player'),
+      '找不到命令时返回明确错误');
+
+  // ---------- 通话代理接线（静态） ----------
+  final dart = File('lib/src/doubao_realtime.dart').readAsStringSync();
+  check(dart.contains('duplexAudioDeltaB64'), '语音代理识别上行音频帧');
+  check(dart.contains('localAudio.feedBase64'), '后台音频写入本地播放器');
+  check(dart.contains('_switchDuplexPlayback'), '播放交接指令有统一处理');
+  check(dart.contains("'kewe.playback'"), '回执发回浏览器');
+  check(RegExp(r"localAudio\.active\)[\s\S]{0,200}return;").hasMatch(dart),
+      '后台播放时同一帧不再下发浏览器（避免双声道）');
+
+  final js = File('dsc-duplex.js').readAsStringSync();
+  check(js.contains('requestLocalPlayback'), '语音前端有播放交接');
+  check(js.contains("document.addEventListener('visibilitychange'") &&
+      js.contains('!!document.hidden'), '切后台/回前台触发交接');
+  check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
+
+  final vjs = File('dsc-realtime-video.js').readAsStringSync();
+  check(vjs.contains('requestLocalPlayback'), '视频前端有播放交接');
+  check(vjs.contains("t === 'kewe.playback'"), '视频前端处理交接回执');
+
+  print('DUPLEX_PLAYER_TEST_PASS=$_passed');
+}

@@ -52,7 +52,11 @@ assert(src.includes('D.pendingSay = mergeTranscript(D.pendingSay, tx)'), 'fallba
 //   3) 公共管线必须给补静音设上限（audio-pcm.js 的 MAX_PAD_SEC）。
 assert(/if \(playPcm\(audioB64, m\.rate, m\.bits\)\) D\.gotAudio = true;/.test(src),
     'gotAudio must only be set after the frame is actually queued');
-assert(src.includes('D.audioOk === 0'), 'a round with zero queued frames must still allow fallback TTS');
+// 2026-12-05 方案 A：后台本地播放（D.localAudio && D.localAudioStarted）另行视为「已出声」，
+// 其余情况仍以「本轮是否真的排进过音频」为准，零帧必须放行 Edge 兜底。
+assert(/var nativePlaying = !!D\.gotAudio && D\.audioOk > 0;/.test(src) ||
+    src.includes('D.audioOk === 0'),
+    'a round with zero queued frames must still allow fallback TTS');
 assert(src.includes("T('音声の再生に失敗しました')"), 'playback failure must be surfaced, never silent');
 assert(/if \(D\.audioFail >= 25/.test(src), 'repeated playback failure must re-anchor the pipeline');
 assert(/MAX_PAD_SEC/.test(pcmSrc) && /padLen > maxPad/.test(pcmSrc),

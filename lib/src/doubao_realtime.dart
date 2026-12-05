@@ -25,6 +25,7 @@ import 'dart:io';
 
 import 'call_languages.dart';
 import 'doubao.dart';
+import 'duplex_player.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
 import 'realtime_screen.dart';
@@ -547,9 +548,34 @@ Future<void> handleDbRealtime(HttpRequest req) async {
   var framesUp = 0;
   var framesDown = 0;
 
+  void sendClient(Map<String, dynamic> m) {
+    if (closed) return;
+    try {
+      client.add(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  // 后台本地播放：浏览器切后台后 AudioContext 会被挂起，这里把 PCM 交给
+  // Termux 侧播放器；播放器意外退出时把播放权交还浏览器并如实告知。
+  late final DuplexLocalAudioSession localAudio;
+  localAudio = DuplexLocalAudioSession(
+    tag: 'duplex-${identityHashCode(client)}',
+    notify: (reason) {
+      sendClient(<String, dynamic>{
+        'type': 'kewe.playback',
+        'mode': 'remote',
+        'ok': false,
+        'code': 'local_playback_stopped',
+        'message': reason,
+      });
+      unawaited(localAudio.disable());
+    },
+  );
+
   Future<void> shutdown(String reason) async {
     if (closed) return;
     closed = true;
+    unawaited(localAudio.disable());
     unawaited(releaseTermuxCallKeepAlive());
     logp('🔊 Seeduplex 结束（$reason・上行 $framesUp 帧 / 下行 $framesDown 帧）');
     try {
@@ -574,6 +600,15 @@ Future<void> handleDbRealtime(HttpRequest req) async {
           if (t.isNotEmpty) logp('🔊 Seeduplex ↓ $t');
           if (t == 'error') logp('❌ Seeduplex 错误: $data');
         }
+        // 后台本地播放期间：同一帧只给本机播放器，不再下发浏览器，
+        // 否则本机播放器与页面会同时出声（双声道 / 回声）。
+        if (localAudio.active) {
+          final b64 = duplexAudioDeltaB64(data);
+          if (b64 != null) {
+            localAudio.feedBase64(b64);
+            return;
+          }
+        }
       }
       try {
         client.add(data);
@@ -590,6 +625,14 @@ Future<void> handleDbRealtime(HttpRequest req) async {
   client.listen(
     (Object? data) {
       if (closed) return;
+      if (data is String) {
+        // 播放交接指令只在本机消费，绝不转发给上游
+        final ctrl = duplexPlaybackControl(data);
+        if (ctrl != null) {
+          unawaited(_switchDuplexPlayback(localAudio, ctrl, sendClient));
+          return;
+        }
+      }
       framesUp++;
       final out = data is String
           ? dbPrepareUpstream(
@@ -611,6 +654,39 @@ Future<void> handleDbRealtime(HttpRequest req) async {
     onDone: () => shutdown('浏览器已断开'),
     cancelOnError: false,
   );
+}
+
+/// 处理浏览器的播放交接指令（local = 交给本机播放器，remote = 回到页面内）。
+Future<void> _switchDuplexPlayback(
+  DuplexLocalAudioSession session,
+  Map<String, dynamic> ctrl,
+  void Function(Map<String, dynamic>) sendClient,
+) async {
+  final mode = _str(ctrl['mode']);
+  if (mode == 'remote') {
+    await session.disable();
+    sendClient(<String, dynamic>{
+      'type': 'kewe.playback',
+      'mode': 'remote',
+      'ok': true,
+    });
+    logp('🔊 已切回页面内播放');
+    return;
+  }
+  if (mode != 'local') return;
+  final r = await session.enable();
+  sendClient(<String, dynamic>{
+    'type': 'kewe.playback',
+    'mode': 'local',
+    'ok': r.ok,
+    'code': r.code,
+    'message': r.message,
+  });
+  if (r.ok) {
+    logp('🔊 已切换到后台本地播放（${r.message}）');
+  } else {
+    logp('⚠️ 后台本地播放不可用：${r.code} ${r.message}');
+  }
 }
 
 Object? _safeDecode(String s) {
@@ -696,6 +772,22 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
       client.add(jsonEncode(m));
     } catch (_) {}
   }
+
+  // 后台本地播放：与语音通话同一套播放器（全局只允许一路占用）
+  late final DuplexLocalAudioSession localAudio;
+  localAudio = DuplexLocalAudioSession(
+    tag: 'video-${identityHashCode(client)}',
+    notify: (reason) {
+      sendClient(<String, dynamic>{
+        'type': 'kewe.playback',
+        'mode': 'remote',
+        'ok': false,
+        'code': 'local_playback_stopped',
+        'message': reason,
+      });
+      unawaited(localAudio.disable());
+    },
+  );
 
   void sendScreenError(String code, String message) {
     sendClient(<String, dynamic>{
@@ -828,6 +920,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
   Future<void> shutdown(String reason) async {
     if (closed) return;
     closed = true;
+    unawaited(localAudio.disable());
     unawaited(releaseTermuxCallKeepAlive());
     sessionReady = false;
     stopScreenShare();
@@ -856,6 +949,14 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
           if (t.isNotEmpty) logp('🎥 RealtimeVideo ↓ $t');
         }
         if (t == 'error') logp('❌ RealtimeVideo 错误: $data');
+        // 后台本地播放期间：同一帧只给本机播放器，避免双声道
+        if (localAudio.active) {
+          final b64 = duplexAudioDeltaB64(data);
+          if (b64 != null) {
+            localAudio.feedBase64(b64);
+            return;
+          }
+        }
       }
       try {
         client.add(data);
@@ -890,6 +991,11 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
         }
         if (ct == 'screen_share.preview') {
           screenPreview = ctrl?['on'] != false;
+          return;
+        }
+        if (ct == 'kewe.playback') {
+          unawaited(_switchDuplexPlayback(
+              localAudio, ctrl ?? <String, dynamic>{}, sendClient));
           return;
         }
       }

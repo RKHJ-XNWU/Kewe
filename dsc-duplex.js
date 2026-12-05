@@ -45,6 +45,16 @@
         audioOk: 0,
         audioFail: 0,
         pcmMissing: false,
+        // ★ 后台本地播放（服务端 Termux 播放器）：
+        //   页面隐藏时浏览器 AudioContext 会被挂起，音频交给服务端出声；
+        //   回到前台再交还页面内播放。localAudioStarted 标记本轮音频
+        //   确实已由服务端接管，避免浏览器再用 Edge TTS 叠加读一遍。
+        localAudio: false,
+        localAudioPending: false,
+        localAudioStarted: false,
+        localAudioWant: false,
+        // 本地播放器中途崩了且页面仍在后台：有限次自动重启，别让长通话哑掉
+        localAudioRetry: 0,
         stream: null,
         ctx: null,
         bgAnchor: null,
@@ -446,7 +456,10 @@
         // 有原生音频就用豆包 vivi 音色（已由 playPcm 播放），这里只做兜底：
         // 只有「整轮都没收到任何音频」时才把文本交给上层用 Edge TTS 朗读，
         // 避免豆包音色与 Edge 音色叠加读两遍。
-        if (sayText && (!D.gotAudio || D.audioOk === 0) && window.dscDuplex &&
+        var nativePlaying = !!D.gotAudio && D.audioOk > 0;
+        // 后台本地播放：声音由服务端播放器出，浏览器绝不能再叠一遍 Edge
+        if (D.localAudio && D.localAudioStarted) nativePlaying = true;
+        if (sayText && !nativePlaying && window.dscDuplex &&
             typeof window.dscDuplex.onText === 'function') {
             // 「收到过 delta」不等于「真的出声了」：一块音频都没排进播放器时，
             // 仍交给上层用 Edge TTS 兜底，保证有字幕就有声音。
@@ -455,6 +468,7 @@
         D.gotAudio = false;
         D.audioOk = 0;
         D.audioFail = 0;
+        D.localAudioStarted = false;
     }
 
     /// 延时兜底：2.5 秒内没等到 response.done，就自己读一次
@@ -511,6 +525,45 @@
         }
         if (t === 'session.closed') {
             uiStatus(T('セッション終了'), '');
+            return;
+        }
+        if (t === 'kewe.playback') {
+            // 服务端对本机播放交接的回执
+            D.localAudioPending = false;
+            if (m.mode === 'local') {
+                D.localAudio = !!m.ok;
+                if (!m.ok) {
+                    D.localAudioStarted = false;
+                    // 起不来就放弃本次后台播放，避免反复重试；如实显示原因
+                    D.localAudioWant = false;
+                    uiBubble('sys', T('音声の再生に失敗しました') +
+                        (m.message ? '（' + errText(m.message) + '）' : ''));
+                }
+            } else {
+                D.localAudio = false;
+                D.localAudioStarted = false;
+                if (m.ok === false) {
+                    D.localAudioWant = false;
+                    if (m.message) {
+                        uiBubble('sys', T('音声の再生に失敗しました') +
+                            '（' + errText(m.message) + '）');
+                    }
+                }
+            }
+            // 回执期间用户又切了前后台：按最新意图补发，避免停在错误的一侧
+            if (D.localAudioWant !== D.localAudio) requestLocalPlayback(D.localAudioWant);
+            // 播放器中途退出（页面仍在后台）时有限次自动重启：长通话不能因此哑掉。
+            // 只针对“启动成功后意外退出”，找不到播放器这类失败不重试。
+            if (m.ok === false && m.code === 'local_playback_stopped' && document.hidden) {
+                D.localAudioRetry = (D.localAudioRetry || 0) + 1;
+                if (D.localAudioRetry <= 3) {
+                    setTimeout(function () {
+                        if (document.hidden && D.active && !D.localAudio) {
+                            requestLocalPlayback(true);
+                        }
+                    }, 1500 * D.localAudioRetry);
+                }
+            }
             return;
         }
         if (t === 'conversation.item.input_audio_transcription.started') {
@@ -575,6 +628,8 @@
             return;
         }
         if (t === 'response.output_audio.started') {
+            // 后台本地播放：本轮音频由服务端播放器接管（浏览器侧不会再收到 delta）
+            if (D.localAudio) D.localAudioStarted = true;
             // 1.2.6.1 不一定下发 response.created：音频开始也要走一次同样的判定
             if (beginResponse()) return;
             if (D.dropAll) return;
@@ -664,6 +719,11 @@
         D.history = [];
         D.callSeq = 0;
         D.userTranscript = '';
+        D.localAudio = false;
+        D.localAudioPending = false;
+        D.localAudioStarted = false;
+        D.localAudioWant = false;
+        D.localAudioRetry = 0;
         uiStatus(T('接続しています…'), 'thinking');
 
         try {
@@ -764,6 +824,8 @@
         ws.onopen = function () {
             D.active = true;
             D.connecting = false;
+            // 页面本来就在后台时发起通话：直接交给本机播放器，避免一开口就没声音
+            if (document.hidden) requestLocalPlayback(true);
             uiStatus(T('接続済み（全双工）'), 'listening');
             uiBubble('sys', T('全双工通話を開始しました。話しかけてください。'));
 
@@ -798,6 +860,11 @@
             D.active = false;
             D.connecting = false;
             D.ws = null;
+            D.localAudio = false;
+            D.localAudioPending = false;
+            D.localAudioStarted = false;
+            D.localAudioWant = false;
+            D.localAudioRetry = 0;
             if (wasActive) {
                 uiStatus(T('通話を終了しました'), '');
                 if (ev && ev.code && ev.code !== 1000) {
@@ -899,6 +966,11 @@
         D.gotAudio = false;   // 断开连接：丢弃未朗读的旧句子
         D.audioOk = 0;
         D.audioFail = 0;
+        D.localAudio = false;
+        D.localAudioPending = false;
+        D.localAudioStarted = false;
+        D.localAudioWant = false;
+        D.localAudioRetry = 0;
         if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
         if (D.ws) {
             try { send({ type: 'session.close' }); } catch (e) {}
@@ -1127,6 +1199,29 @@
         }
     }
 
+    // ------------------------------------------------------------
+    // 后台播放交接
+    // ------------------------------------------------------------
+    //   页面隐藏（切 App / 锁屏）→ 请服务端把 PCM 交给 Termux 播放器；
+    //   回到前台 → 收回播放权，恢复页面内 AudioContext 播放。
+    //   交接期间浏览器先停掉本地排程，避免两端同时出声。
+    function requestLocalPlayback(on) {
+        D.localAudioWant = !!on;
+        if (!D.active || !D.ws || D.ws.readyState !== 1) return;
+        if (D.localAudioPending) return;   // 等回执后按最新意图补发
+        if (D.localAudioWant === D.localAudio) return;
+        if (!send({ type: 'kewe.playback', mode: D.localAudioWant ? 'local' : 'remote' })) return;
+        D.localAudioPending = true;
+        if (D.localAudioWant) {
+            D.localAudioStarted = false;
+            D.localAudio = true;        // 乐观置位：先停页面内播放，等回执修正
+            stopPlayback(false);
+        } else {
+            D.localAudio = false;
+            D.localAudioStarted = false;
+        }
+    }
+
     document.addEventListener('visibilitychange', function () {
         if (!D.active) return;
         // 切后台/回前台都清一次下行积压：后台期间解码照常推进，
@@ -1135,6 +1230,9 @@
             if (D.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(D.play);
         } catch (e0) {}
         resumeAudio();
+        // 每次真正回到前台都重新给足重试额度（后台一次崩溃不该永久扣次数）
+        if (!document.hidden) D.localAudioRetry = 0;
+        requestLocalPlayback(!!document.hidden);
     });
     window.addEventListener('pageshow', function () {
         if (D.active) resumeAudio();

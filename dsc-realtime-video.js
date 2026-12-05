@@ -95,6 +95,10 @@
         sources: [],
         nextTime: 0,
         gotAudio: false,
+        // 后台本地播放（服务端 Termux 播放器）：页面隐藏时音频交给后端出声
+        localAudio: false,
+        localAudioPending: false,
+        localAudioWant: false,
         speaking: false,
         curText: '',
         curUserText: '',
@@ -980,6 +984,9 @@
         };
         ws.onclose = function (ev) {
             if (ws !== V.ws) return;
+            V.localAudio = false;
+            V.localAudioPending = false;
+            V.localAudioWant = false;
             if (V.finished) return;
             if (V.active) {
                 finishCall('remote', tr('endedRemote'));
@@ -993,6 +1000,9 @@
 
     function endToStart() {
         if (V.connectTimer) { clearTimeout(V.connectTimer); V.connectTimer = null; }
+        V.localAudio = false;
+        V.localAudioPending = false;
+        V.localAudioWant = false;
         stopMicWatchdog();
         releaseWakeLock();
         cleanupAudio();
@@ -1957,6 +1967,31 @@
         try { V.ws.send(JSON.stringify(obj)); return true; } catch (e) { return false; }
     }
 
+    // 后台播放交接：页面隐藏时把 PCM 交给服务端 Termux 播放器，回前台收回
+    function requestLocalPlayback(on) {
+        V.localAudioWant = !!on;
+        if (!V.active || !V.ws || V.ws.readyState !== 1) return;
+        if (V.localAudioPending) return;   // 等回执后按最新意图补发
+        if (V.localAudioWant === V.localAudio) return;
+        if (!sendWs({ type: 'kewe.playback', mode: V.localAudioWant ? 'local' : 'remote' })) return;
+        V.localAudioPending = true;
+        if (V.localAudioWant) {
+            V.localAudio = true;   // 乐观置位：先停页面内播放，等回执修正
+            try { if (V.play && window.KewePcm) window.KewePcm.stop(V.play, 0); } catch (e) {}
+        } else {
+            V.localAudio = false;
+        }
+    }
+
+    function audioFailText() {
+        try {
+            if (window.I18N && typeof window.I18N.t === 'function') {
+                return window.I18N.t('音声の再生に失敗しました');
+            }
+        } catch (e) {}
+        return '音声の再生に失敗しました';
+    }
+
     function onWsMessage(ev) {
         var m;
         try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -1997,6 +2032,28 @@
             return;
         }
 
+        if (t === 'kewe.playback') {
+            // 服务端对本机播放交接的回执
+            V.localAudioPending = false;
+            if (m.mode === 'local') {
+                V.localAudio = !!m.ok;
+                if (!m.ok) {
+                    // 起不来就放弃本次后台播放，避免反复重试；如实显示原因
+                    V.localAudioWant = false;
+                    vcToast(audioFailText() + (m.message ? '：' + m.message : ''), 'error');
+                }
+            } else {
+                V.localAudio = false;
+                if (m.ok === false) {
+                    V.localAudioWant = false;
+                    if (m.message) vcToast(audioFailText() + '：' + m.message, 'error');
+                }
+            }
+            // 回执期间用户又切了前后台：按最新意图补发
+            if (V.localAudioWant !== V.localAudio) requestLocalPlayback(V.localAudioWant);
+            return;
+        }
+
         if (t === 'session.created') {
             if (V.connectTimer) { clearTimeout(V.connectTimer); V.connectTimer = null; }
             V.connecting = false;
@@ -2004,6 +2061,8 @@
             V.finished = false;
             V.startedAt = Date.now();
             startTimer();
+            // 页面本来就在后台时发起通话：直接交给本机播放器
+            if (document.hidden) requestLocalPlayback(true);
             setCenterStatus(tr('connected'));
             setCallStatusUi('listening');
             if (V.camOn && !V.camTimer) startFrameTimer();
@@ -3024,6 +3083,8 @@
                 requestWakeLock();
                 ensureMicAlive();
             }
+            // 播放交接：隐藏 → 交给服务端播放器；可见 → 收回页面内播放
+            requestLocalPlayback(!!document.hidden);
             // 手机屏幕共享由服务端采集并注入上游，切后台不会中断；
             // 这里只关掉下行的预览帧，避免浏览器在后台堆积几十 MB 的 JPEG。
             if (V.adbSharing) {

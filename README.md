@@ -23,6 +23,19 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **不伪造声音**：播放失败时 `gotAudio` 保持 false，交给既有的 Edge TTS 兜底把这一句读出来；同时弹出「音频播放失败」提示（六语词条复用，不新增）。连续 25 块失败自动重排时间轴，避免一处异常永久卡死。
 - **验证**：`node tool/audio_pcm_test.js` 61 项（含 90 分钟逐分钟打断、8 小时逐小时切后台，补白始终 960 样本）；`node tool/duplex_audio_test.js` 25 项；`dart analyze` 全仓 No issues found。修复前 90 分钟处 `push` 失败且异常为 `NotSupportedError`，修复后同一场景 960 样本 / 3.8 KB、持续出声。
 
+## 本次修复（2026-12-05：切后台 / 锁屏通话继续出声 · 方案 A）
+
+补完上一条之后还有一个独立问题：**通话中切到别的 App 或锁屏，声音会停**。这不是同一条根因——页面在前台时一切正常，一旦隐藏就哑。
+
+- **原因**：浏览器只对**媒体元素**（`<audio>` / `<video>`，含 MediaStream、配 Media Session）承诺后台播放；`AudioContext.destination` 直出 PCM 没有任何后台保证，页面隐藏后上下文会被挂起甚至冻结。原来的「静音锚点」也救不了：`gain = 0.0000001`（-140 dBFS）转 16bit 正好量化成 0，振荡器 40 Hz 手机扬声器根本放不出——Chrome 判定「有没有在发声」看的是实际信号能量，全零等于静音，不享受后台豁免。
+- **为什么不改回媒体元素**：`dsc-realtime-video.js` 里记过一条教训——`MediaStreamDestination → <audio>` 两条时钟互相漂移，会持续滋滋/爆音。为了后台出声把已经修好的杂音问题放回去，不划算。
+- **方案 A（已落地）**：页面隐藏时，把上行 24k PCM **交给 Termux 侧播放器出声**（`ffplay`，没有则 `sox play`），浏览器只收文字/字幕；回到前台立刻收回播放权，恢复页面内播放。进程级播放不受浏览器后台策略约束，锁屏、切 App、息屏都能继续说话。
+- **交接协议**（自定义控制帧，不转发上游）：浏览器 → `{type:'kewe.playback',mode:'local'|'remote'}`；服务端 → `{type:'kewe.playback',mode,ok,code,message}`。本地播放期间服务端只把 `response.output_audio.delta` 喂给播放器、**不再下发浏览器**（否则两端同时出声＝回声）。
+- **不假装成功**：找不到播放器返回 `local_playback_unavailable` 并提示 `pkg install ffmpeg`（或 `pkg install sox`）；播放器中途退出返回 `local_playback_stopped` 并把播放权交还浏览器，前端照旧弹「音频播放失败」。页面仍在后台时对「启动成功后意外退出」最多自动重启 3 次（回到前台重置额度），不会无限重试，也不会用假音频顶替。
+- **不会叠音**：后台本地播放期间，语音通话记录 `localAudioStarted`，`sayNow()` 跳过 Edge TTS 兜底，避免服务端播放器与浏览器 Edge 同时读同一句。
+- **开关**：`KEWE_CALL_PLAYER` 自定义播放器命令（`@RATE@` 占位采样率），`KEWE_LOCAL_PLAYER=0` 关闭后台本地播放。
+- **验证**：`dart run tool/duplex_player_test.dart` 34 项（探测顺序 / 环境变量覆盖 / 音频帧解析 / `cat` 代播放器的真实启停与灌数据 / 前端接线）；`node tool/audio_pcm_test.js` 61 项、`node tool/duplex_audio_test.js` 25 项、其余 14 个前端回归全绿；`dart analyze` 全仓 No issues found。
+
 ## 多语言能力边界（2026-12-03 核对）
 
 - **界面 / 交互语言：六语 100% 覆盖**：简体中文、日本語、English、한국어、Русский、Français。登录页、主界面、设置、模型选择、附件、公告、论坛、单词本、豆包通话/同传面板全部走同一套词条；当前完整词典 2308 条，六语键集合一致、无汉字/假名残留（en/ko/ru/fr；登录页品牌「KEWE / 聚维」除外）。登录页已支持 `?lang=` 首屏直达，不会先闪中文/日文。回归：`node tool/i18n_dict_test.js`（2308 条）+ `node tool/i18n_ui_regression_test.js` 均通过。
