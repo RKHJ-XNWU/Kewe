@@ -295,8 +295,10 @@ class AaudioPlayer implements DuplexAudioSink {
       // NONE 给更大的硬件缓冲，后台/锁屏时更抗抖动；SHARED 不独占设备。
       api.setPerformanceMode(builder, 10);
       api.setSharingMode(builder, 1);
-      api.setUsage(builder, 1); // MEDIA
-      api.setContentType(builder, 2); // SPEECH
+      api.setUsage(builder, 1); // MEDIA：跟前台 WebAudio 一样走媒体音量
+      // 不要用 SPEECH：部分机型会把 speech 策略路由到听筒/小音量通路。
+      // 后台是把通话声音当媒体外放，用 MUSIC 才能和前台 ctx.destination 对齐。
+      api.setContentType(builder, 1); // MUSIC
       api.setBufferCapacityInFrames?.call(builder, _outRate ~/ 10); // 100ms
 
       final streamOut = _alloc<Pointer<Void>>(sizeOf<Pointer<Void>>());
