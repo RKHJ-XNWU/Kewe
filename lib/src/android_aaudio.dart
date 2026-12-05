@@ -338,6 +338,15 @@ class AaudioPlayer implements DuplexAudioSink {
         return 'AAudio 启动失败（code=$started）';
       }
       api.setVolume?.call(_stream, 1.0);
+      // 少数机型只允许在 start 之后改 buffer，启动后再落一次并记录真实值。
+      if (want > 0) {
+        final startedBuf =
+            api.setBufferSizeInFrames?.call(_stream, want) ?? after;
+        final nowBuf = api.getBufferSizeInFrames?.call(_stream) ?? startedBuf;
+        if (nowBuf != after) {
+          logp('🔊 AAudio 启动后缓冲：$nowBuf/$cap 帧');
+        }
+      }
       _ready = true;
       _bytes = 0;
       _stallWrites = 0;
