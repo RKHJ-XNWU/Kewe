@@ -5075,15 +5075,18 @@ var EDGE_VOICE_POOL = {
             TRANS_AUDIO.restore = restore;
             TRANS_AUDIO.startedAt = Date.now();
             audio.onended = function () {
+                if (token !== TRANS_AUDIO.token) return;
                 stopTransAudio();
                 restore();
             };
             audio.onerror = function () {
+                if (token !== TRANS_AUDIO.token) return;
                 stopTransAudio();
                 toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error');
                 restore();
             };
             audio.play().catch(function () {
+                if (token !== TRANS_AUDIO.token) return;
                 stopTransAudio();
                 toast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
                 restore();
