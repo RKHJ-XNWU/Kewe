@@ -3113,6 +3113,11 @@ var EDGE_VOICE_POOL = {
         try {
             var unlock = new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
             unlock.preload = 'auto';
+            unlock.setAttribute('playsinline', '');
+            unlock.setAttribute('webkit-playsinline', '');
+            unlock.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;' +
+                'pointer-events:none;left:-9999px;top:0';
+            try { if (document.body) document.body.appendChild(unlock); } catch (eA) {}
             S.call.audioEl = unlock;
             var up = unlock.play();
             if (up && up.catch) up.catch(function () {});
@@ -3202,6 +3207,12 @@ var EDGE_VOICE_POOL = {
         CALL_SAY.lastAt = 0;
         CALL_SAY.recent = {};
         if (c.audio) { c.audio.pause(); c.audio = null; }
+        try {
+            if (c.audioEl) {
+                c.audioEl.pause();
+                if (c.audioEl.parentNode) c.audioEl.parentNode.removeChild(c.audioEl);
+            }
+        } catch (eR) {}
         c.audioEl = null;             // 释放复用的音频元素
         setCallStatus(T('待機中'), '');
         addBubble('sys', T('通話を終了しました。'));
@@ -3406,6 +3417,15 @@ var EDGE_VOICE_POOL = {
             c.audioEl.preload = 'auto';
         }
         var audio = c.audioEl;
+        // 通话人声必须挂到 DOM 上：部分 Android WebView 会把“未挂载的
+        // new Audio()”当成不可见媒体，play() 成功但没有声音。
+        try {
+            audio.setAttribute('playsinline', '');
+            audio.setAttribute('webkit-playsinline', '');
+            audio.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;' +
+                'pointer-events:none;left:-9999px;top:0';
+            if (!audio.parentNode && document.body) document.body.appendChild(audio);
+        } catch (e0) {}
         c.audio = audio;
         try { audio.pause(); } catch (e) {}
         audio.onended = null;
