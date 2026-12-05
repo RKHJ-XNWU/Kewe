@@ -8533,7 +8533,7 @@
         }
         var queue = planTTSPieces(list);
         var total = queue.length;
-        if (total === 0) { toast('読み上げる内容がありません', 'info'); return; }
+        if (total === 0) { toast(dscT('読み上げる内容がありません'), 'info'); return; }
 
         // 记录本轮「真正要读的正文」：页面一隐藏就交给 Termux 侧继续读。
         // ★ 这里绝不能再用 btnText —— 它是喇叭按钮的文案
@@ -9056,7 +9056,7 @@
                 ttsPlayList.push({ lang: ttsSegments[sgi].lang, text: ttsSegments[sgi].text });
             }
         }
-        if (!ttsPlayList.length) { toast('読み上げる内容がありません', 'info'); return; }
+        if (!ttsPlayList.length) { toast(dscT('読み上げる内容がありません'), 'info'); return; }
         state.ttsCancelled = false;
         var gen = ++state.ttsGen;     // ★ bug2：本轮朗读的代际号
         state.currentSpeakBtn = btnElement;
@@ -9077,17 +9077,25 @@
                     bgParts.push(bgt);
                     bgSegs.push({ text: bgt, voice: ttsVoiceFor(bgQueue[bgi].lang) || _bgVoiceOf(bgQueue[bgi].lang) });
                 }
-                if (!bgParts.length) throw new Error('読み上げる内容がありません');
+                if (!bgParts.length) throw new Error(dscT('読み上げる内容がありません'));
                 var br = await _bgTtsSpeak(bgParts.join('\n'),
                     bgQueue[0].lang, bgSegs);
                 if (br && br.success) return;
                 if (gen !== state.ttsGen || state.ttsCancelled) return;
-                throw new Error((br && br.message) ? br.message : '后端朗读启动失败');
+                // 后端错误文案是中文/日文内部文本，不能直接显示到其他语言 UI；
+                // 详细信息只写控制台，界面统一走本地化提示。
+                try { console.warn('[TTS] 后端朗读启动失败:', br && br.code, br && br.message); } catch (e) {}
+                throw new Error('__tts_backend_failed__');
             }
             await playTTSChunks(ttsPlayList, btnElement, null, gen);
         } catch (err) {
             console.error('[DSC] TTS 失敗:', err);
-            toast(dscErrText('読み上げに失敗: ', err.message), 'error');
+            var ttsErrMsg = String((err && err.message) || '');
+            if (ttsErrMsg === '__tts_backend_failed__') {
+                toast(dscT('読み上げに失敗'), 'error');
+            } else {
+                toast(dscErrText('読み上げに失敗: ', ttsErrMsg), 'error');
+            }
         } finally {
             // ★ bug2：只有「本轮仍然是最新一代」时才恢复按钮，
             //   否则会把用户刚点开的新一轮朗读的按钮状态覆盖掉。
