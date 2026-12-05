@@ -2847,10 +2847,29 @@ Future<void> handleDbTtsSpeak(HttpRequest req) async {
     return;
   }
   try {
-    final r = await BackendTts.speak(
-      text: mStr(body, 'text'),
-      voice: trimOr(mStr(body, 'voice'), 'zh-CN-XiaoxiaoNeural'),
-    );
+    BackendTtsResult r;
+    final segsRaw = body['segments'];
+    final segs = <BackendTtsSegment>[];
+    if (segsRaw is List) {
+      for (final item in segsRaw) {
+        if (item is! Map) continue;
+        final t = '${item['text'] ?? ''}'.trim();
+        if (t.isEmpty) continue;
+        segs.add(BackendTtsSegment(
+          text: t,
+          voice: trimOr('${item['voice'] ?? ''}', 'zh-CN-XiaoxiaoNeural'),
+        ));
+        if (segs.length >= 40) break;
+      }
+    }
+    if (segs.isNotEmpty) {
+      r = await BackendTts.speakSegments(segs);
+    } else {
+      r = await BackendTts.speak(
+        text: mStr(body, 'text'),
+        voice: trimOr(mStr(body, 'voice'), 'zh-CN-XiaoxiaoNeural'),
+      );
+    }
     await dsJSONOk(res, 200, {
       'success': r.ok,
       'code': r.code,

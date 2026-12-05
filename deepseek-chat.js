@@ -8292,6 +8292,31 @@
     // ★ 按语言段打包成合成请求（先整段下载，再无缝拼接播放）
     //   - 每个语言段整段清洗后按 TTS_PIECE_MAX 硬切
     //   - 跨语言绝不合并（不同音色必须分开请求，否则又回到整段误读）
+    // 把相邻、同语言、合计不超过 maxLen 的句子合并成一个合成块。
+    // splitTTSLangSegments 是逐句输出的；如果直接逐句发后端，长文会有
+    // 几十段，既慢又可能触发后端队列上限。先合并再按长度切块。
+    function mergeTTSSameLang(list, maxLen) {
+        var out = [];
+        var cur = null;
+        for (var i = 0; i < list.length; i++) {
+            var seg = list[i];
+            if (!seg || !seg.text) continue;
+            var lg = seg.lang || 'zh';
+            var t = String(seg.text);
+            if (cur && cur.lang === lg && (cur.text.length + t.length) <= maxLen) {
+                var latin = (lg === 'en' || lg === 'fr' || lg === 'ru' || lg === 'ko');
+                var sep = '';
+                if (latin && cur.text && t &&
+                    !/\s$/.test(cur.text) && !/^\s/.test(t)) sep = ' ';
+                cur.text += sep + t;
+            } else {
+                cur = { lang: lg, text: t };
+                out.push(cur);
+            }
+        }
+        return out;
+    }
+
     function planTTSPieces(list) {
         // 按语言段整段合并（同一语言的相邻句子合成一次请求）。
         // 每个语言段先按该段自己的语言清洗，再按 TTS_PIECE_MAX 安全切块：
@@ -8380,6 +8405,10 @@
     //   交给 Termux 侧合成播放，播放器进程不受浏览器后台策略限制。
     // ============================================================
     var _bgTts = { text: '', lang: '', gen: -1, active: false, progress: null };
+    // 默认整条朗读都交给 Termux 后端：前端不再先播一半再切后端，
+    // 从根上消除“前端读过内容被后端从头重读”的交接问题。
+    // 后端播放器在切前台后仍会继续，用户实测已确认。
+    var BACKEND_TTS_FIRST = true;
     function _bgVoiceOf(lang) {
         var l = String(lang || '').toLowerCase();
         if (l.indexOf('ja') === 0) return 'ja-JP-NanamiNeural';
@@ -8389,17 +8418,19 @@
         if (l.indexOf('fr') === 0) return 'fr-FR-DeniseNeural';
         return 'zh-CN-XiaoxiaoNeural';
     }
-    function _bgTtsSpeak(text, lang) {
+    function _bgTtsSpeak(text, lang, segments) {
         var t = String(text || '').trim();
-        if (!t) return;
+        if (!t) return Promise.resolve(null);
+        var payload = { text: t, voice: _bgVoiceOf(lang), lang: lang || '' };
+        if (segments && segments.length) payload.segments = segments;
         try {
-            fetch('/api/doubao/tts/speak', {
+            return fetch('/api/doubao/tts/speak', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'same-origin',
-                body: JSON.stringify({ text: t, voice: _bgVoiceOf(lang), lang: lang || '' })
-            }).catch(function () {});
-        } catch (e) {}
+                body: JSON.stringify(payload)
+            }).then(function (r) { return r.json(); }).catch(function () { return null; });
+        } catch (e) { return Promise.resolve(null); }
     }
     function _bgTtsStop() {
         _bgTts.active = false;
@@ -9032,6 +9063,27 @@
         var btnText = btnElement ? (btnElement.textContent || '🔊 読み上げ') : '🔊 読み上げ';
         if (btnElement) { btnElement.textContent = dscT('⏳ 読み込み中...'); btnElement.classList.add('speaking'); }
         try {
+            // 默认后端整条朗读：不再走「前端播一半 → 切后台 → 后端重读」
+            // 的交接链路。后端按段使用各自的音色，混排也不会读错。
+            if (BACKEND_TTS_FIRST) {
+                // 先按原有规则清洗、按 2000 字切块；一块只保留一种语言/音色。
+                // 不能直接拿逐句的 ttsPlayList 发后端，否则长文会被 40 段上限截断。
+                var bgQueue = planTTSPieces(mergeTTSSameLang(ttsPlayList, TTS_PIECE_MAX));
+                var bgSegs = [];
+                var bgParts = [];
+                for (var bgi = 0; bgi < bgQueue.length; bgi++) {
+                    var bgt = String(bgQueue[bgi].text || '').trim();
+                    if (!bgt) continue;
+                    bgParts.push(bgt);
+                    bgSegs.push({ text: bgt, voice: ttsVoiceFor(bgQueue[bgi].lang) || _bgVoiceOf(bgQueue[bgi].lang) });
+                }
+                if (!bgParts.length) throw new Error('読み上げる内容がありません');
+                var br = await _bgTtsSpeak(bgParts.join('\n'),
+                    bgQueue[0].lang, bgSegs);
+                if (br && br.success) return;
+                if (gen !== state.ttsGen || state.ttsCancelled) return;
+                throw new Error((br && br.message) ? br.message : '后端朗读启动失败');
+            }
             await playTTSChunks(ttsPlayList, btnElement, null, gen);
         } catch (err) {
             console.error('[DSC] TTS 失敗:', err);

@@ -246,6 +246,28 @@ function load(env) {
         ok(tail.length > 0 && tail.length < long.length,
             '无标点长句也从中间续读，不回到开头');
     }
+    ok(chat.indexOf('var BACKEND_TTS_FIRST = true') >= 0 &&
+        chat.indexOf('bgSegs.push') >= 0,
+        '消息朗读默认整条交给后端，从根上取消前后端交接');
+    const mergeMatch = chat.match(/function mergeTTSSameLang\(list, maxLen\) \{[\s\S]*?\n    \}/);
+    ok(!!mergeMatch, '后端朗读前合并同语言句子');
+    if (mergeMatch) {
+        const merge = new Function('return (' + mergeMatch[0] + ')')();
+        const one = merge([
+            { lang: 'ja', text: '第一句。' },
+            { lang: 'ja', text: '第二句。' }
+        ], 2000);
+        ok(one.length === 1 && one[0].text === '第一句。第二句。', '同语言相邻句合并为一块');
+        const two = merge([
+            { lang: 'ja', text: '日本語。' },
+            { lang: 'en', text: 'English.' }
+        ], 2000);
+        ok(two.length === 2, '不同语言不合并，保留各自音色');
+    }
+    const backendTts = fs.readFileSync(path.join(__dirname, '..', 'lib', 'src', 'backend_tts.dart'), 'utf8');
+    ok(backendTts.indexOf('static Future<BackendTtsResult> speakSegments') >= 0 &&
+        backendTts.indexOf('_stripMp3Id3') >= 0,
+        '后端支持多语言段连续合成播放');
     const doubao = fs.readFileSync(path.join(__dirname, '..', 'dsc-doubao.js'), 'utf8');
     ok(doubao.indexOf('function transRemainingAt') >= 0 &&
         doubao.indexOf('cur / dur') >= 0,
