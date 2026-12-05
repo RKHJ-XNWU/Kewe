@@ -29,6 +29,7 @@ has(dart, 'DB_SEED_AUDIO_V10_MODEL = \'seed-audio-1.0\'', '1.0 模型常量');
 has(dart, 'https://openspeech.bytedance.com', '1.0 走 OpenSpeech');
 has(dart, '/api/v3/tts/create', '1.0 生成端点');
 has(dart, "'X-Api-Key': key", '1.0 使用 X-Api-Key 鉴权');
+ok(/cfg\.duplexApiKey\.trim\(\)/.test(dart), '1.0 回退语音 Key');
 has(dart, '不支持的音频模型版本', '版本白名单，拒绝未知模型');
 has(dart, "'model': DB_SEED_AUDIO_MODEL", '1.5 模型写死');
 ok(/refs\.length\s*>\s*maxRefs/.test(dart), '参考音频段数按模型限制');

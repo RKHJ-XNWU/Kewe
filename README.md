@@ -87,7 +87,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 - **模型自选**：生成弹窗新增「モデル」下拉，可选 `Seed Audio 1.5`（默认）或 `Seed Audio 1.0`；切换时标题、时长提示、参考音频数量/体积上限同步变化。
 - **能力差异**：1.5 单次最长 6 分钟、提示词 10000 字符、参考音频最多 6 段（单段 2~30 秒 / ≤15MB / 合计 ≤180 秒）、支持 srt 字幕；1.0 单次最长 2 分钟、提示词 3000 字符、参考音频最多 3 段（单段 ≤30 秒 / ≤10MB）、无 srt。
-- **两套接口彻底隔离**：1.5 走方舟 `POST /api/v3/contents/generations`（Bearer 方舟 Key）；1.0 走 OpenSpeech `POST https://openspeech.bytedance.com/api/v3/tts/create`（`X-Api-Key`，取设置里的 OpenSpeech API Key）。1.5 不再回退使用 OpenSpeech Key，1.0 也不会拿方舟 Key 去试，额度与鉴权不会串。
+- **两套接口彻底隔离**：1.5 走方舟 `POST /api/v3/contents/generations`（Bearer 方舟 Key）；1.0 走 OpenSpeech `POST https://openspeech.bytedance.com/api/v3/tts/create`（`X-Api-Key`）：优先「豆包オーディオ生成キー」，未填则回退「豆包音声 API Key（Seeduplex 用）」，两者都是 OpenSpeech 控制台的语音 Key，不需要重复维护。1.5 不再回退使用 OpenSpeech Key，1.0 也不会拿方舟 Key 去试，额度与鉴权不会串。
 - **版本白名单**：后端只接受 `1.0` / `1.5`，其他值直接报「不支持的音频模型版本」，不存在隐式回退。
 - **返回归一**：1.0 的 `url` / base64 `audio` 两种返回都兼容，统一落本地音频库并返回 `/api/ds-files/download?id=…`；`duration` 秒换算成 `durationMs`。
 - **测试**：`tool/seed_audio_test.js` 扩到 77 项（双端点、双模型常量、版本白名单、两套限额、Key 隔离），i18n 2351 / 1627 通过，`dart analyze` 零问题。

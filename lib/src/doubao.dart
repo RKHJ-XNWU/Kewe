@@ -3090,9 +3090,14 @@ Future<Map<String, dynamic>> _seedAudioV10({
   required bool watermark,
 }) async {
   final cfg = getDbConfig();
-  final key = cfg.audioGenApiKey.trim();
+  // 1.0 用 OpenSpeech（语音技术）的 Key：优先「豆包オーディオ生成キー」，
+  // 没填就回退「豆包音声 API Key（Seeduplex 用）」——两者同属 OpenSpeech 控制台，
+  // 不需要用户为 1.0 再单独维护一份相同的 Key。
+  final key = cfg.audioGenApiKey.trim().isNotEmpty
+      ? cfg.audioGenApiKey.trim()
+      : cfg.duplexApiKey.trim();
   if (key.isEmpty) {
-    throw Exception('未配置 Seed Audio 1.0 的 API Key（音频生成 Key）');
+    throw Exception('未配置 OpenSpeech Key（豆包オーディオ生成キー 或 豆包音声 API Key）');
   }
   final references = <Map<String, dynamic>>[];
   if (img.isNotEmpty) references.add({'image_data': _stripDataUrl(img)});
