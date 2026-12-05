@@ -8437,7 +8437,7 @@
         });
     } catch (e0) {}
 
-    async function playTTSChunks(input, btnElement, originalText, lang, gen) {
+    async function playTTSChunks(input, btnElement, lang, gen) {
         var list;
         if (typeof input === 'string') {
             list = [{ lang: lang || detectTTSLang(input), text: input }];
@@ -8450,9 +8450,13 @@
         var total = queue.length;
         if (total === 0) { toast('読み上げる内容がありません', 'info'); return; }
 
-        // 记录本轮文本：页面一隐藏就交给 Termux 侧继续读
-        _bgTts.text = String(originalText || '').trim() ||
-            list.map(function (x) { return x && x.text ? x.text : ''; }).join('\n').trim();
+        // 记录本轮「真正要读的正文」：页面一隐藏就交给 Termux 侧继续读。
+        // ★ 这里绝不能再用 btnText —— 它是喇叭按钮的文案
+        //   （“🔊 読み上げ”），拿它做后台朗读只会读一句按钮字样然后停住，
+        //   正文后半段全部丢失。必须是实际送去合成的 queue 正文本身。
+        _bgTts.text = queue.map(function (x) {
+            return x && x.text ? String(x.text) : '';
+        }).join('\n').trim();
         _bgTts.lang = lang || (list[0] && list[0].lang) || 'zh';
         _bgTts.gen = gen;
         _bgTts.active = !!_bgTts.text;
@@ -8919,10 +8923,10 @@
         state.ttsCancelled = false;
         var gen = ++state.ttsGen;     // ★ bug2：本轮朗读的代际号
         state.currentSpeakBtn = btnElement;
-        var originalText = btnElement ? (btnElement.textContent || '🔊 読み上げ') : '🔊 読み上げ';
+        var btnText = btnElement ? (btnElement.textContent || '🔊 読み上げ') : '🔊 読み上げ';
         if (btnElement) { btnElement.textContent = dscT('⏳ 読み込み中...'); btnElement.classList.add('speaking'); }
         try {
-            await playTTSChunks(ttsPlayList, btnElement, originalText, null, gen);
+            await playTTSChunks(ttsPlayList, btnElement, null, gen);
         } catch (err) {
             console.error('[DSC] TTS 失敗:', err);
             toast(dscErrText('読み上げに失敗: ', err.message), 'error');
@@ -8932,7 +8936,7 @@
             if (gen === state.ttsGen) {
                 _bgTtsClear(gen);
                 if (btnElement) {
-                    btnElement.textContent = originalText;
+                    btnElement.textContent = btnText;
                     btnElement.classList.remove('speaking');
                 }
                 state.currentAudio = null;

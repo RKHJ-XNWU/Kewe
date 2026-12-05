@@ -227,6 +227,9 @@ function load(env) {
     ok(chat.indexOf('function _bgTtsClear(gen)') >= 0 &&
         chat.indexOf('_bgTtsClear(gen)') >= 0,
         '朗读播完后清掉后台交接，避免切后台重读整段');
+    ok(/_bgTts\.text\s*=\s*queue\.map/.test(chat) &&
+        !/_bgTts\.text\s*=\s*String\(originalText/.test(chat),
+        '后台交接使用正文，不能把喇叭按钮文案当成朗读内容');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);
