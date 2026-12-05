@@ -2954,6 +2954,7 @@
                 '<div class="dsc-s-title">測定</div>' +
                 '<div class="dsc-s-time">測定</div>' +
                 '</div>' +
+                '<button class="dsc-s-edit" data-rename="1" title="' + escapeHtml(dscT('セッション名を変更')) + '">✏️</button>' +
                 '<button class="dsc-s-ref" data-ref="1">🔗</button>' +
                 '<button class="dsc-s-del" data-del="1">✕</button>';
             this.viewport.appendChild(probe);
@@ -3012,6 +3013,7 @@
                 '<div class="dsc-s-title">' + escapeHtml(dscDisplaySessionTitle(s.title)) + '</div>' +
                 '<div class="dsc-s-time">' + formatTime(s.updatedAt || s.createdAt) + '</div>' +
                 '</div>' +
+                '<button class="dsc-s-edit" data-rename="1" title="' + escapeHtml(dscT('セッション名を変更')) + '">✏️</button>' +
                 '<button class="dsc-s-ref" data-ref="1" title="引用をコピー">🔗</button>' +
                 '<button class="dsc-s-del" data-del="1">✕</button>';
             return item;
@@ -9382,43 +9384,23 @@
         var sl = $('dscSessionList');
         if (sl) {
             sl.addEventListener('click', function (e) {
+                var renameBtn = e.target.closest('[data-rename]');
                 var refBtn = e.target.closest('[data-ref]');
                 var del = e.target.closest('[data-del]');
                 var item = e.target.closest('.dsc-session-item');
                 if (!item) return;
                 var id = item.dataset.id;
+                if (renameBtn && !state.selectMode) { e.stopPropagation(); renameSession(id); return; }
                 if (refBtn && !state.selectMode) { copySessionReference(id, refBtn, e); return; }
                 if (del && !state.selectMode) deleteSession(id, e);
                 else selectSession(id);
             });
             sl.addEventListener('dblclick', function (e) {
                 if (state.selectMode) return;
-                if (e.target.closest('[data-del]')) return;
+                if (e.target.closest('[data-del]') || e.target.closest('[data-rename]')) return;
                 var item = e.target.closest('.dsc-session-item');
                 if (!item) return;
                 renameSession(item.dataset.id);
-            });
-            var pressTimer = null, pressStartY = 0, pressStartX = 0;
-            sl.addEventListener('touchstart', function (e) {
-                if (state.selectMode) return;
-                if (e.target.closest('[data-del]')) return;
-                var item = e.target.closest('.dsc-session-item');
-                if (!item) return;
-                pressStartY = e.touches[0].clientY;
-                pressStartX = e.touches[0].clientX;
-                pressTimer = setTimeout(function () {
-                    pressTimer = null;
-                    if (navigator.vibrate) { try { navigator.vibrate(20); } catch (er) {} }
-                    renameSession(item.dataset.id);
-                }, 600);
-            }, { passive: true });
-            sl.addEventListener('touchend', function () { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } });
-            sl.addEventListener('touchmove', function (e) {
-                if (pressTimer) {
-                    var dy = Math.abs(e.touches[0].clientY - pressStartY);
-                    var dx = Math.abs(e.touches[0].clientX - pressStartX);
-                    if (dy > 10 || dx > 10) { clearTimeout(pressTimer); pressTimer = null; }
-                }
             });
         }
 
