@@ -1,0 +1,185 @@
+// 通话音频回环（kewe-voice-out.js）回归：
+//   · 有 RTCPeerConnection 才启用；localStorage 可一键关闭
+//   · SDP 交换成功 → ready=true，隐藏 <audio> 播远端音轨
+//   · 任一步失败 / 自动播放被拒 → ready=false 或 onFail，调用方回退原输出
+//   · close() 清理元素与 PeerConnection
+//   · audio-pcm.js 的 setSink() 能切换输出目标（回环失败时退回扬声器）
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+let passed = 0;
+function ok(cond, name) {
+  assert.ok(cond, 'FAIL: ' + name);
+  passed++;
+  console.log('ok ' + passed + ' ' + name);
+}
+
+function makeEnv(opts) {
+  opts = opts || {};
+  const appended = [];
+  const doc = {
+    body: {
+      appendChild(el) { appended.push(el); el.parentNode = doc.body; },
+      removeChild(el) { const i = appended.indexOf(el); if (i >= 0) appended.splice(i, 1); el.parentNode = null; }
+    },
+    createElement(tag) {
+      return {
+        tagName: tag, style: {}, srcObject: null, volume: 1, autoplay: false, id: '',
+        setAttribute() {}, pause() {},
+        play() { return opts.playRejects ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve(); },
+        parentNode: null
+      };
+    }
+  };
+  class FakePC {
+    constructor() { this.closed = false; this.connectionState = 'new'; FakePC.instances.push(this); }
+    addTrack(t, s) { this.track = t; this.stream = s; }
+    createOffer() { return Promise.resolve({ type: 'offer', sdp: 'o' }); }
+    setLocalDescription(d) { this.localDescription = d || { type: 'local' }; return Promise.resolve(); }
+    createAnswer() { return Promise.resolve({ type: 'answer', sdp: 'a' }); }
+    setRemoteDescription(d) {
+      this.remoteDescription = d;
+      if (opts.sdpFail) return Promise.reject(new Error('sdp fail'));
+      if (this === FakePC.instances[0] && FakePC.onAnswer) { try { FakePC.onAnswer(); } catch (e) {} }
+      return Promise.resolve();
+    }
+    close() { this.closed = true; this.connectionState = 'closed'; }
+  }
+  FakePC.instances = [];
+  const store = {};
+  const win = {
+    RTCPeerConnection: opts.noRtc ? undefined : FakePC,
+    MediaStream: opts.noRtc ? undefined : function (tracks) { this._t = tracks; },
+    document: doc,
+    localStorage: { getItem(k) { return store[k] === undefined ? null : store[k]; }, setItem(k, v) { store[k] = v; } },
+    console: { warn() {}, log() {} }
+  };
+  win.window = win;
+  return { win, appended, FakePC, store, doc };
+}
+
+function load(env) {
+  const code = fs.readFileSync(path.join(__dirname, '..', 'kewe-voice-out.js'), 'utf8');
+  const ctx = vm.createContext(env.win);
+  vm.runInContext(code, ctx);
+  return ctx;
+}
+
+(async function main() {
+  // 1) 环境不支持
+  {
+    const env = makeEnv({ noRtc: true });
+    const ctx = load(env);
+    ok(ctx.KeweVoiceOut.enabled() === false, '无 WebRTC 时不启用');
+    ok(ctx.KeweVoiceOut.create({ getAudioTracks: () => [{}] }) === null, '不支持时 create 返回 null');
+  }
+
+  // 2) 开关关闭
+  {
+    const env = makeEnv();
+    env.store['kewe_voice_stream'] = '0';
+    const ctx = load(env);
+    ok(ctx.KeweVoiceOut.enabled() === false, 'localStorage=0 可强制关闭');
+    ok(ctx.KeweVoiceOut.create({ getAudioTracks: () => [{}] }) === null, '关闭时 create 返回 null');
+  }
+
+  // 3) 正常建立
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    ok(ctx.KeweVoiceOut.enabled() === true, '有 WebRTC 时默认启用');
+    const track = { kind: 'audio' };
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [track] }, { id: 'testOut' });
+    ok(!!out && out.el.id === 'testOut', '创建隐藏 audio 元素');
+    ok(env.appended.length === 1, '元素已挂到 body');
+    const ready = await out.ready;
+    ok(ready === true, 'SDP 交换成功 ready=true');
+    ok(env.FakePC.instances.length === 2, '两个 PeerConnection 组成回环');
+    ok(env.FakePC.instances[0].track === track, '发送端挂上了音频轨');
+    out.close();
+    ok(env.appended.length === 0, 'close() 移除元素');
+    ok(env.FakePC.instances.every((p) => p.closed), 'close() 关闭两条 PeerConnection');
+  }
+
+  // 4) ontrack → 播放远端音轨
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [{}] });
+    const pc2 = env.FakePC.instances[1];
+    const remote = { getAudioTracks: () => [{}] };
+    pc2.ontrack({ streams: [remote], track: {} });
+    ok(out.el.srcObject === remote, '远端音轨接到 audio.srcObject');
+    out.close();
+  }
+
+  // 5) SDP 失败
+  {
+    const env = makeEnv({ sdpFail: true });
+    const ctx = load(env);
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [{}] });
+    ok((await out.ready) === false, 'SDP 失败 ready=false（调用方回退）');
+    ok(env.appended.length === 0, 'SDP 失败后清理元素');
+  }
+
+  // 6) 自动播放被拒 → onFail
+  {
+    const env = makeEnv({ playRejects: true });
+    let failed = 0;
+    const ctx = load(env);
+    const out = ctx.KeweVoiceOut.create({ getAudioTracks: () => [{}] }, { onFail: () => { failed++; } });
+    ok((await out.ready) === true, 'SDP 成功先返回 true');
+    env.FakePC.instances[1].ontrack({ streams: [{}], track: {} });
+    await new Promise((r) => setTimeout(r, 10));
+    ok(failed === 1, 'play() 被拒触发 onFail 回退');
+  }
+
+  // 7) audio-pcm.setSink
+  {
+    const pcmSrc = fs.readFileSync(path.join(__dirname, '..', 'audio-pcm.js'), 'utf8');
+    const g = {};
+    g.window = g;
+    g.globalThis = g;
+    g.atob = (b) => Buffer.from(b, 'base64').toString('binary');
+    vm.runInContext(pcmSrc, vm.createContext(g));
+    const links = [];
+    function node(tag) {
+      return {
+        tag: tag, connect(t) { links.push([tag, t && t.tag ? t.tag : 'dest']); }, disconnect() {},
+        gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {} },
+        threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}
+      };
+    }
+    const ctx = {
+      currentTime: 1, destination: { tag: 'dest' },
+      createGain: () => node('gain'), createDynamicsCompressor: () => node('comp')
+    };
+    const sinkA = { tag: 'sinkA' };
+    const pipe = g.KewePcm.create(ctx, { sink: sinkA });
+    ok(links.some((l) => l[0] === 'comp' && l[1] === 'sinkA'), 'create 使用传入 sink');
+    links.length = 0;
+    ok(g.KewePcm.setSink(pipe, ctx.destination) === true, 'setSink 返回成功');
+    ok(links.some((l) => l[0] === 'comp' && l[1] === 'dest'), 'setSink 切回扬声器直连');
+    links.length = 0;
+    ok(g.KewePcm.setSink(pipe, sinkA) === true, 'setSink 可再次切到回环');
+    ok(links.some((l) => l[0] === 'comp' && l[1] === 'sinkA'), '第二次切换生效');
+  }
+
+  // 8) 前端接线（静态）
+  {
+    const dup = fs.readFileSync(path.join(__dirname, '..', 'dsc-duplex.js'), 'utf8');
+    ok(dup.includes('KeweVoiceOut.create'), '语音通话接入通话音频回环');
+    ok(dup.includes('setSink(D.play, ctx.destination)'), '回环失败退回扬声器');
+    const ast = fs.readFileSync(path.join(__dirname, '..', 'dsc-interpret.js'), 'utf8');
+    ok(ast.includes('KeweVoiceOut.create'), '同传接入通话音频回环');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    ok(html.includes('kewe-voice-out.js'), '页面已加载回环模块');
+  }
+
+  console.log('VOICE_OUT_TEST_PASS=' + passed);
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

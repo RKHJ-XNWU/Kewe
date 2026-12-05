@@ -24,6 +24,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'call_languages.dart';
+import 'backend_tts.dart';
 import 'doubao.dart';
 import 'duplex_player.dart';
 import 'globals.dart';
@@ -578,6 +579,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
     if (closed) return;
     closed = true;
     unawaited(localAudio.disable());
+    unawaited(BackendTts.stop());
     unawaited(releaseTermuxCallKeepAlive());
     logp('🔊 Seeduplex 结束（$reason・上行 $framesUp 帧 / 下行 $framesDown 帧）');
     try {
@@ -648,6 +650,12 @@ Future<void> handleDbRealtime(HttpRequest req) async {
           unawaited(_switchDuplexPlayback(localAudio, ctrl, sendClient));
           return;
         }
+        // 后台朗读：页面在后台时 Edge TTS 改由本机播放器出声
+        final tts = duplexTtsControl(data);
+        if (tts != null) {
+          unawaited(_handleBackendTts(tts, localAudio, sendClient));
+          return;
+        }
       }
       framesUp++;
       final out = data is String
@@ -681,6 +689,8 @@ Future<void> _switchDuplexPlayback(
   final mode = _str(ctrl['mode']);
   if (mode == 'remote') {
     await session.disable();
+    // 页面回到前台：后端朗读立刻让位，避免和页面声音叠在一起
+    await BackendTts.stop();
     sendClient(<String, dynamic>{
       'type': 'kewe.playback',
       'mode': 'remote',
@@ -703,6 +713,42 @@ Future<void> _switchDuplexPlayback(
   } else {
     logp('⚠️ 后台本地播放不可用：${r.code} ${r.message}');
   }
+}
+
+/// 后台朗读：页面隐藏时由本机合成并播放 Edge TTS。
+Future<void> _handleBackendTts(
+  Map<String, dynamic> cmd,
+  DuplexLocalAudioSession session,
+  void Function(Map<String, dynamic>) sendClient,
+) async {
+  final id = _str(cmd['id']);
+  if (cmd['stop'] == true) {
+    await BackendTts.stop();
+    sendClient(<String, dynamic>{'type': 'kewe.tts', 'id': id, 'ok': true});
+    return;
+  }
+  if (!session.active) {
+    sendClient(<String, dynamic>{
+      'type': 'kewe.tts',
+      'id': id,
+      'ok': false,
+      'code': 'local_playback_not_active',
+      'message': '页面在前台，不需要后端朗读',
+    });
+    return;
+  }
+  final r = await BackendTts.speak(
+    text: _str(cmd['text']),
+    voice: _str(cmd['voice']),
+  );
+  sendClient(<String, dynamic>{
+    'type': 'kewe.tts',
+    'id': id,
+    'ok': r.ok,
+    'code': r.code,
+    'message': r.message,
+  });
+  if (!r.ok) logp('⚠️ 后端朗读失败：${r.code} ${r.message}');
 }
 
 Object? _safeDecode(String s) {

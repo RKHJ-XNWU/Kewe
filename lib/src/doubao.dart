@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'db_limits.dart';
+import 'backend_tts.dart';
 import 'call_languages.dart';
 import 'doubao_wiki.dart';
 import 'doubao_thinking.dart';
@@ -2829,8 +2830,54 @@ Future<void> handleDbTts(HttpRequest req) async {
   }
 }
 
-Future<void> handleDbPodcast(HttpRequest req) async {
+/// 后台朗读：页面切到后台时前端不再用 <audio>，改由这里在 Termux 侧
+/// 合成并播放，播放器进程不受浏览器后台限制。返回统一结构，前端按
+/// success/code 决定提示，绝不假装成功。
+Future<void> handleDbTtsSpeak(HttpRequest req) async {
   final res = req.response;
+  if (req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  Map<String, dynamic> body;
+  try {
+    body = await readJsonBody(req);
+  } catch (_) {
+    await dsJSONErr(res, 400, '无效的请求体');
+    return;
+  }
+  try {
+    final r = await BackendTts.speak(
+      text: mStr(body, 'text'),
+      voice: trimOr(mStr(body, 'voice'), 'zh-CN-XiaoxiaoNeural'),
+    );
+    await dsJSONOk(res, 200, {
+      'success': r.ok,
+      'code': r.code,
+      'message': r.message,
+    });
+  } catch (e) {
+    logp('❌ 后台朗读错误: $e');
+    await dsJSONErr(res, 500, '$e');
+  }
+}
+
+/// 停止后台朗读（用户打断、切回前台）。
+Future<void> handleDbTtsStop(HttpRequest req) async {
+  final res = req.response;
+  if (req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  try {
+    await BackendTts.stop();
+    await dsJSONOk(res, 200, {'success': true});
+  } catch (e) {
+    await dsJSONErr(res, 500, '$e');
+  }
+}
+
+Future<void> handleDbPodcast(HttpRequest req) async {  final res = req.response;
   if (req.method != 'POST') {
     await dsJSONErr(res, 405, 'Method not allowed');
     return;

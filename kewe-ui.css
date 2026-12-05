@@ -95,7 +95,11 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     box-shadow: 0 8px 30px rgba(38, 67, 86, .045);
     backdrop-filter: blur(22px) saturate(145%);
     -webkit-backdrop-filter: blur(22px) saturate(145%);
-    animation: keweTopbarIn .55s var(--kewe-ease) both;
+    /* ★ 顶栏不能位移进场：translateY 会让首帧在顶部露出 12px 空白，
+       观感就是「打开页面时功能栏往下滑，上面一大条留白」。只做淡入。 */
+    animation: keweTopbarIn .22s ease both;
+    flex-wrap: nowrap;
+    overflow: hidden;
 }
 #deepseekChatApp .dsc-icon-btn {
     width: 42px;
@@ -689,7 +693,7 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
 }
 
 /* ---------- 动画 ---------- */
-@keyframes keweTopbarIn { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes keweTopbarIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes keweMessageIn { from { opacity: 0; transform: translateY(10px) scale(.992); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes keweFadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes keweWhaleFloat { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-9px) rotate(1.5deg); } }
@@ -1272,6 +1276,8 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
         backdrop-filter: none !important;
     }
     .dsc-topbar { background: #ffffff !important; }
+    /* 手机上顶栏直接出现：不做淡入/位移，打开页面时上方不会出现留白条 */
+    #deepseekChatApp .dsc-topbar { animation: none !important; }
     .dsc-sidebar { background: #f7fafc !important; }
     .dsc-more-menu,
     .dsc-plus-menu,

@@ -1693,7 +1693,31 @@
                             a.setAttribute('webkit-playsinline', '');
                             a.setAttribute('aria-hidden', 'true');
                             a.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px';
-                            a.srcObject = V.playDest.stream;
+                            // ★ 译文走「通话音量」：把 MediaStream 送进 WebRTC 回环，
+                            //   系统按通话音频流播放，音量键调的是通话音量而不是媒体音量。
+                            //   回环建不起来就退回原来的 <audio srcObject>，不会没声音。
+                            var voiceOut = null;
+                            if (window.KeweVoiceOut && window.KeweVoiceOut.enabled()) {
+                                try {
+                                    voiceOut = window.KeweVoiceOut.create(V.playDest.stream, {
+                                        id: 'dscAstVoiceOut',
+                                        onFail: function () {
+                                            // 回环失效：退回媒体流直连，保证还有声音
+                                            if (V.playDest) { try { a.srcObject = V.playDest.stream; } catch (e5) {} }
+                                        }
+                                    });
+                                } catch (e3) { voiceOut = null; }
+                            }
+                            V.voiceOut = voiceOut;
+                            if (voiceOut) {
+                                if (voiceOut.ready) {
+                                    voiceOut.ready.then(function (ok) {
+                                        if (!ok && V.playDest) { try { a.srcObject = V.playDest.stream; } catch (e4) {} }
+                                    });
+                                }
+                            } else {
+                                a.srcObject = V.playDest.stream;
+                            }
                             document.body.appendChild(a);
                             V.playEl = a;
                             V.playCtx.onstatechange = function () {
@@ -2135,6 +2159,8 @@
         V.ttsOn = false;
         renderUsage();
         stopBgAnchor();
+        try { if (V.voiceOut) V.voiceOut.close(); } catch (e) {}
+        V.voiceOut = null;
         try {
             if (V.playEl) {
                 V.playEl.pause();

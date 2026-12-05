@@ -4563,11 +4563,15 @@ var EDGE_VOICE_POOL = {
     //        （音频被自动播放策略静默拦截、mp3 分片追加失败导致无声），
     //        现按要求回退到最稳妥的落盘播放，行为可预期、出错能看见。
     // ------------------------------------------------------------
-    var TRANS_AUDIO = { audio: null };
+    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null };
 
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
         var c = S.call;
+        // 打断时也要停掉后端朗读，否则它会继续把上一句读完
+        try {
+            if (window.dscDuplex && window.dscDuplex.stopRemoteTts) window.dscDuplex.stopRemoteTts();
+        } catch (e0) {}
         try {
             if (c && c.audio) {
                 c.audio.pause();
@@ -4594,8 +4598,41 @@ var EDGE_VOICE_POOL = {
                 TRANS_AUDIO.audio.src = '';
             }
         } catch (e) {}
+        if (TRANS_AUDIO.backend) {
+            // 后台朗读在 Termux 侧播放，只有后端能停
+            try { api('/tts/stop', { method: 'POST' }).catch(function () {}); } catch (e2) {}
+        }
         TRANS_AUDIO.audio = null;
+        TRANS_AUDIO.backend = false;
+        TRANS_AUDIO.restore = null;
     }
+
+    /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
+    /// 浏览器的 <audio> 一进后台就被系统掐掉，且不会自己恢复；
+    /// 后端播放器不受这个限制，代价是从本句开头重读。
+    function handTransToBackend() {
+        var st = TRANS_AUDIO;
+        if (!st.audio || st.backend) return;
+        if (st.audio.paused || !st.text) return;
+        st.backend = true;
+        try { st.audio.pause(); } catch (e) {}
+        try { if (typeof st.restore === 'function') st.restore(); } catch (e2) {}
+        try {
+            api('/tts/speak', {
+                method: 'POST',
+                body: { text: st.text, voice: st.voice }
+            }).then(function (d) {
+                if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
+            }).catch(function () {
+                toast(T('音声の再生に失敗しました'), 'error');
+            });
+        } catch (e3) {}
+    }
+    try {
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) handTransToBackend();
+        });
+    } catch (e4) {}
 
     /// 朗读翻译结果：合成落盘 → 下载播放（回退到稳定方案）
     window.dscSpeakTrans = function (btn, text, lang) {
@@ -4609,9 +4646,28 @@ var EDGE_VOICE_POOL = {
             btn.disabled = false;
         }
 
+        var useVoice = getTTSVoiceForLang(lang);
+        // ★ 页面已在后台：不要再走 <audio>（会被系统立刻掐掉），
+        //   直接让 Termux 侧合成并播放，切回前台也能听到尾音。
+        if (typeof document !== 'undefined' && document.hidden) {
+            TRANS_AUDIO.backend = true;
+            TRANS_AUDIO.text = text;
+            TRANS_AUDIO.voice = useVoice;
+            api('/tts/speak', {
+                method: 'POST',
+                body: { text: text, voice: useVoice, lang: lang }
+            }).then(function (d) {
+                if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
+                restore();
+            }).catch(function (e) {
+                toast(T('音声生成に失敗：{0}', e.message), 'error');
+                restore();
+            });
+            return;
+        }
         api('/tts', {
             method: 'POST',
-            body: { text: text, voice: getTTSVoiceForLang(lang), lang: lang }
+            body: { text: text, voice: useVoice, lang: lang }
         }).then(function (d) {
             if (!d.audioUrl) {
                 toast(T('合成に失敗：バックエンドから音声 URL が返されませんでした'), 'error');
@@ -4621,7 +4677,11 @@ var EDGE_VOICE_POOL = {
             stopTransAudio();
             var audio = new Audio(d.audioUrl);
             TRANS_AUDIO.audio = audio;
-            audio.onended = restore;
+            TRANS_AUDIO.text = text;
+            TRANS_AUDIO.voice = useVoice;
+            TRANS_AUDIO.backend = false;
+            TRANS_AUDIO.restore = restore;
+            audio.onended = function () { TRANS_AUDIO.audio = null; restore(); };
             audio.onerror = function () { toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error'); restore(); };
             audio.play().catch(function () {
                 toast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
@@ -4720,6 +4780,14 @@ var EDGE_VOICE_POOL = {
         //   只用该语言对应的默认 Edge 女声，既有声音也不会合成失败。
         var sayLang = sayLangOf(t);
         var sayVoice = getTTSVoiceForLang(sayLang) || callVoice();
+        // ★ 页面在后台时，<audio> 会被系统立刻掐掉（Edge TTS 听起来像被后端杀死）。
+        //   这时把文本交给后端合成播放：进程级播放不受浏览器后台策略影响。
+        if (window.dscDuplex && window.dscDuplex.isLocalPlayback &&
+            window.dscDuplex.isLocalPlayback()) {
+            try {
+                if (window.dscDuplex.speakRemote(t, sayVoice)) return;
+            } catch (e0) {}
+        }
         api('/tts', {
             method: 'POST',
             body: {

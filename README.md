@@ -37,6 +37,44 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **一个设备相关的前提**：后台外放时，声音由 ffplay 进程输出，Chrome 的软件回声消除只参考它自己的播放流，可能把这部分声音当成「用户说话」。多数手机的硬件 AEC（VOICE_COMMUNICATION 采集）能连系统混音一起消掉，个别机型/外放音量很大时可能出现自问自答。**戴耳机或回到前台即恢复页面内播放与原有回声消除**；这是方案 A 的固有取舍，不是新增 bug。
 - **验证**：`dart run tool/duplex_player_test.dart` 34 项（探测顺序 / 环境变量覆盖 / 音频帧解析 / `cat` 代播放器的真实启停与灌数据 / 前端接线）；`node tool/audio_pcm_test.js` 61 项、`node tool/duplex_audio_test.js` 25 项、其余 14 个前端回归全绿；`dart analyze` 全仓 No issues found。
 
+## 本次修复（2026-12-05：通话音量 · Edge TTS 后台存活 · 顶栏留白）
+
+这一轮解决三件互相独立的事，都能在不改上游协议的前提下落地。
+
+### 1. 通话与同传改走「电话音量」
+
+- **现象**：通话和同传的声音按媒体音量走，媒体音量已经拉满，人声还是偏小；把媒体音量调大会连音乐一起炸耳朵。
+- **做法**：新增 `kewe-voice-out.js`，把页内播放流接进一条本机 WebRTC 回环——`MediaStreamDestination → RTCPeerConnection（本机 offer/answer 互换）→ 隐藏 <audio> 播远端音轨`。系统会把这条远端音轨按 **USAGE_VOICE_COMMUNICATION / STREAM_VOICE_CALL** 处理，音量键调的就是通话音量，和打电话同一条链路。
+- **接入点**：语音通话 `ensurePlayGraph()` 把 `D.voiceDest` 作为 `KewePcm` 的 `sink`（`audio-pcm.js` 新增 `setSink()`）；同传 `dsc-interpret.js` 用 `V.playDest.stream` 建回环。**视频通话未接入**，仍是直连扬声器。
+- **失败必回退**：SDP 失败、`play()` 被自动播放策略拒绝、连接 `failed` 任一发生，立刻 `setSink(D.play, ctx.destination)` 接回扬声器，不会变哑；`onFail` 在运行中也能触发回退。
+- **开关**：`localStorage['kewe_voice_stream'] = '0'` 可整体关掉回环，退回媒体音量直连（老机型或出现杂音时用）。
+- **已知取舍**：`MediaStreamDestination → <audio>` 曾因两条时钟漂移产生滋滋声（`dsc-realtime-video.js` 有记录），WebRTC 的 NetEq 自适应缓冲理论上能吸收漂移，但本环境无法真机验证；真机上若出现杂音，先关开关确认是否回环引起。
+
+### 2. Edge TTS 后台不再被杀死
+
+- **根因**：`<audio>` 播 blob/URL 属于页面媒体元素，页面一隐藏就被系统掐断，之后重新合成本地也不响，必须切回前台。
+- **修复**：新增 `lib/src/backend_tts.dart`——Edge 合成 MP3 落 `$DATA_DIR/.tts_tmp/`，`ffplay -nodisp -autoexit` 播放（缺失时退回 `termux-media-player play`），进程级播放不受浏览器后台策略约束；`stop()` 杀进程并删临时文件，用 `_seq` 做取消语义。
+- **三条链路接上**：
+  - 通话兜底朗读：`dscSpeakCallText()` 在 `isLocalPlayback()` 为真时改发 `{type:'kewe.tts',id,text,voice}` 控制帧，服务端合成播放并回 `{type:'kewe.tts',id,ok,code}`；切回前台、通话结束都会 `BackendTts.stop()`。
+  - 消息朗读（朗读按钮）：`dscSpeakTrans()` 在页面已隐藏时直接 `POST /api/doubao/tts/speak`；**播放中被切到后台**时由 `visibilitychange` 把这一句交给后端从本句开头重读（`handTransToBackend()`），不再需要回前台才能再播。停止走 `/api/doubao/tts/stop`。
+  - 错误码：`edge_synthesis_failed` / `backend_tts_unavailable` / `tmp_write_failed` / `cancelled`，失败照旧弹「音声の再生に失敗しました」（六语词条复用）。
+- **部署前提**：`pkg install ffmpeg`（或 `pkg install termux-api` 用 `termux-media-player`）；都没有时如实返回 `backend_tts_unavailable`。
+
+### 3. 打开页面时顶栏下滑、上方留白
+
+- **根因**：`kewe-ui.css` 里 `#deepseekChatApp .dsc-topbar` 用了 `animation: keweTopbarIn .55s ... both`，关键帧 `from { opacity:0; transform: translateY(-12px) }`。进场时整条顶栏先上移 12px 再落回，父容器背景在顶部露出，观感就是「功能栏往下滑、上面一条白」。
+- **修复**：改成纯透明度淡入（0.22s），位移关键帧删除；`@media (max-width:860px)` 与 `(hover:none) and (pointer:coarse)` 两个块内直接 `animation: none !important`；顶栏补 `flex-wrap: nowrap; overflow: hidden`，按钮多时不再换行把高度撑开。
+
+### 4. 多语言
+
+顶栏、面板、新增提示全部复用既有词条：`セッション一覧` / `新規セッション` / `その他の機能` / `言語を切り替え` / `音声の再生に失敗しました` / `音声生成に失敗：{0}` 等在 ja/zh/en/ko/ru/fr 六份 locale 中均已存在，`i18n/locales/fixes.js` 也已覆盖 `全モデルの最大出力を選択`、`リアルタイムコンテキストを表示`。**本轮没有新增词条**，`node tool/i18n_dict_test.js`（2321 项）、`node tool/i18n_locales_test.js`（1597 项）、`node tool/i18n_inline_tables_test.js`（78 项）与各面板专项回归全绿。
+
+### 回归
+
+- `node tool/voice_out_test.js` 26 项：无 WebRTC / 开关关闭 / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理 / `setSink()` 三次切换。
+- `dart run tool/duplex_player_test.dart` 46 项：新增 `duplexTtsControl` 解析、后台朗读接线、朗读按钮交接与接口注册。
+- 全量：15 个 JS 脚本（`audio_pcm` 61、`duplex_audio` 25、`ast_frontend` 45、`i18n_dict` 2321 等）与 8 个 Dart 脚本全绿；`dart analyze` 全仓 No issues found。
+
 ## 多语言能力边界（2026-12-03 核对）
 
 - **界面 / 交互语言：六语 100% 覆盖**：简体中文、日本語、English、한국어、Русский、Français。登录页、主界面、设置、模型选择、附件、公告、论坛、单词本、豆包通话/同传面板全部走同一套词条；当前完整词典 2308 条，六语键集合一致、无汉字/假名残留（en/ko/ru/fr；登录页品牌「KEWE / 聚维」除外）。登录页已支持 `?lang=` 首屏直达，不会先闪中文/日文。回归：`node tool/i18n_dict_test.js`（2308 条）+ `node tool/i18n_ui_regression_test.js` 均通过。
@@ -104,7 +142,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **音视频通话字幕透明化**：顶部消息/字幕整体上移，容器和每条字幕取消背景、边框、阴影与 `backdrop-filter`，只保留文字阴影；顶部视频遮罩从 55% 降到 18%，不再像一块黑卡片压住画面。豆包回复无论多长都直接完整渲染，不再折叠、不再显示“展开/收起”按钮；只在超过屏幕安全高度时由透明容器自身滚动。
 - **同传默认值**：默认语速固定为 `1.0x`，旧版本写入的 `0.8` 缓存会一次性迁移；默认音色是“实时复刻我的音色（服务端）”，即不传 `speaker_id` 的官方默认克隆链路，不再让用户误以为要先选音色。音色和语速两行在 S2S 所有目标语种下都显示；非中英目标语种下音色锁定为服务端实时复刻、公版音色不可选，语速仍可调。
 - **通话音质（语音 + 视频）**：视频播放增益从 2.0 降到 1.35，压缩器改为温和限峰（-10dB / 4:1 / 20ms attack）；语音通话播放加 1.0 增益 + 3:1 温和限峰，调度提前量统一到 45ms。两条链路都把麦克风 ScriptProcessor 的监听负载改为 0 增益，避免 Android WebView 把麦克风干声漏回扬声器造成电流声/啸叫；保活振荡器电平同步降到 1e-7，避免低频嗡声。
-- **同传/视频通话音量链路**：同传底增益 2.1、视频通话 2.0，后接限峰压缩器；输出经 `MediaStreamDestination` 挂到隐藏 `<audio>`，手机媒体音量键可调，不再固定死小音量。浏览器无法读取/修改系统「通话音量」，只能走媒体音量链路，这是 Web 层硬边界。
+- **同传/视频通话音量链路**：同传底增益 2.1、视频通话 2.0，后接限峰压缩器；输出经 `MediaStreamDestination` 挂到隐藏 `<audio>`，手机媒体音量键可调。**2026-12-05 更新**：语音通话与同传已改为 WebRTC 回环输出，走系统通话音量（见上一节）；视频通话仍为媒体音量。
 - **后台音频保活**：8 秒音频脉冲、AudioContext `onstatechange`、`pageshow/focus/resume` 恢复、隐藏媒体流持续播放，并补一条 8 秒应用层心跳，避免后台 WebSocket 被代理当空闲连接掐掉；视频通话麦克风看门狗不再因 `document.hidden` 直接跳过。
 - **同传外放音量与“同声传译”吞字修复**：译文播放不再被 `duckPlayback(0.12)` 压到 12%，改为 2.1 底增益 + `DynamicsCompressor` 限峰，并把输出挂到持续播放的 `<audio>` 媒体流，手机媒体音量键可直接控制；收到原文 Subtitle 时只记录“用户在说话”，不再压低译文。ASR 热词新增 `同声传译/同声传译大模型/豆包同声传译/同传`，前后端双份下发；前端对原文层做确定性 `同传传译 → 同声传译` 修复，显示层不再少“声”字。
 - **抖音百科/墨迹天气/头条图文短前缀**：`抖音百科：`、`墨迹天气 九江`、`头条图文` 这类不带“检索”二字的写法现在直接命中信源；支持中英文冒号、空格、方括号与 `douyin wiki` / `moji weather` / `toutiao news` 英文别名。手写前缀优先级高于工具栏一次性插件按钮，不再出现“正文剥离了、信源却没了”，并在提示词前置“用户确实输入了前缀”的系统事实，禁止模型反过来说用户没写。

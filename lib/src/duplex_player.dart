@@ -164,6 +164,18 @@ Map<String, dynamic>? duplexPlaybackControl(String raw) {
   return null;
 }
 
+/// 浏览器 → 服务端的后台朗读指令；不是该指令返回 null。
+Map<String, dynamic>? duplexTtsControl(String raw) {
+  if (raw.length < 12 || !raw.contains('kewe.tts')) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return null;
+    if ('${decoded['type']}' != 'kewe.tts') return null;
+    return decoded.map((k, v) => MapEntry('$k', v));
+  } catch (_) {}
+  return null;
+}
+
 /// 一个本地播放器进程：启动 → 灌 PCM → 停止。
 class DuplexLocalPlayer {
   DuplexLocalPlayer({required this.tag, required this.spec, this.onExit});

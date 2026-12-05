@@ -140,6 +140,8 @@ void registerRoutes() {
   _register('/api/doubao/video/status', handleDbVideoStatus);
   _register('/api/doubao/video/tasks', handleDbVideoTasks);
   _register('/api/doubao/tts', handleDbTts);
+  _register('/api/doubao/tts/speak', handleDbTtsSpeak);
+  _register('/api/doubao/tts/stop', handleDbTtsStop);
   _register("/api/doubao/audio-generate", handleDbAudioGenerate);
   _register('/api/doubao/podcast', handleDbPodcast);
   _register('/api/doubao/podcast/sse', handleDbPodcastSse);

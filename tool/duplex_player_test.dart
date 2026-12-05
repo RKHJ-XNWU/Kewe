@@ -79,6 +79,21 @@ Future<void> main() async {
   check(ctrl != null && ctrl['mode'] == 'local', '解析后台播放指令');
   check(duplexPlaybackControl('{"type":"session.update"}') == null, '其它消息不拦截');
 
+  final tts = duplexTtsControl(jsonEncode(<String, dynamic>{
+    'type': 'kewe.tts',
+    'id': 'tts1',
+    'text': 'hello',
+    'voice': 'zh-CN-XiaoxiaoNeural',
+  }));
+  check(tts != null && tts['text'] == 'hello', '解析后台朗读指令');
+  check(
+      duplexTtsControl(
+              jsonEncode(<String, dynamic>{'type': 'kewe.tts', 'stop': true})) !=
+          null,
+      '解析后台朗读停止指令');
+  check(duplexTtsControl('{"type":"kewe.playback","mode":"local"}') == null,
+      '播放交接不被当成朗读');
+
   // ---------- 播放器进程：真实启停 + 灌数据 ----------
   // cat 只把 stdin 原样写到 stdout（测试里被丢弃），不需要声卡。
   final player = DuplexLocalPlayer(
@@ -121,6 +136,21 @@ Future<void> main() async {
       js.contains('!!document.hidden'), '切后台/回前台触发交接');
   check(js.contains('D.localAudioStarted'), '后台播放时抑制 Edge 兜底叠加');
   check(js.contains("t === 'kewe.playback.audio'"), '前端消费「本机在出声」凭据');
+
+  final dart2 = File('lib/src/doubao_realtime.dart').readAsStringSync();
+  check(dart2.contains('_handleBackendTts'), '语音代理接了后台朗读');
+  check(dart2.contains('BackendTts.stop'), '切回前台/结束时停后端朗读');
+  final chat = File('dsc-doubao.js').readAsStringSync();
+  check(chat.contains('isLocalPlayback') && chat.contains('speakRemote'),
+      '通话兜底朗读在后台交给后端');
+  check(chat.contains('stopRemoteTts'), '打断时停掉后端朗读');
+  check(chat.contains("'/tts/speak'") && chat.contains('handTransToBackend'),
+      '消息朗读在后台/被中断时交给后端');
+  final main = File('bin/main.dart').readAsStringSync();
+  check(main.contains("'/api/doubao/tts/speak'"), '后端朗读接口已注册');
+  final db = File('lib/src/doubao.dart').readAsStringSync();
+  check(db.contains('handleDbTtsSpeak') && db.contains('BackendTts.speak'),
+      '后端朗读接口接到播放器');
 
   final vjs = File('dsc-realtime-video.js').readAsStringSync();
   check(vjs.contains('requestLocalPlayback'), '视频前端有播放交接');

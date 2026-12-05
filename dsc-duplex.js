@@ -314,7 +314,37 @@
             }
             return;
         }
-        D.play = window.KewePcm.create(ctx, { baseGain: 1.12 });
+        var sink = null;
+        // 通话音频走「通话音量」：把输出接进 WebRTC 回环，系统按
+        // USAGE_VOICE_COMMUNICATION 播放，音量键调的是通话音量。
+        // 回环失败会自动退回 ctx.destination，不会没有声音。
+        if (window.KeweVoiceOut && window.KeweVoiceOut.enabled()) {
+            try {
+                D.voiceDest = ctx.createMediaStreamDestination();
+                D.voiceOut = window.KeweVoiceOut.create(D.voiceDest.stream, {
+                    id: 'dscVoiceOut',
+                    onFail: function () {
+                        // 回环在运行中失效：立刻把声音接回扬声器直连，不能变哑
+                        if (D.play && window.KewePcm && window.KewePcm.setSink) {
+                            try { window.KewePcm.setSink(D.play, ctx.destination); } catch (e) {}
+                        }
+                    }
+                });
+                if (D.voiceOut) sink = D.voiceDest;
+            } catch (e) {
+                D.voiceOut = null;
+                D.voiceDest = null;
+                sink = null;
+            }
+        }
+        D.play = window.KewePcm.create(ctx, { baseGain: 1.12, sink: sink || undefined });
+        if (D.voiceOut && D.voiceOut.ready) {
+            D.voiceOut.ready.then(function (ok) {
+                if (!ok && D.play && window.KewePcm && window.KewePcm.setSink) {
+                    try { window.KewePcm.setSink(D.play, ctx.destination); } catch (e) {}
+                }
+            });
+        }
         D.playGain = D.play.gain;
         D.playComp = D.play.comp;
     }
@@ -525,6 +555,15 @@
         }
         if (t === 'session.closed') {
             uiStatus(T('セッション終了'), '');
+            return;
+        }
+        if (t === 'kewe.tts') {
+            // 后端朗读回执：失败必须让用户看见（cancelled / 切回前台属于正常噪声）
+            if (m.ok === false && m.code !== 'cancelled' &&
+                m.code !== 'local_playback_not_active') {
+                uiBubble('sys', T('音声の再生に失敗しました') +
+                    (m.message ? '（' + errText(m.message) + '）' : ''));
+            }
             return;
         }
         if (t === 'kewe.playback.audio') {
@@ -953,6 +992,9 @@
         D.play = null;
         D.playGain = null;
         D.playComp = null;
+        try { if (D.voiceOut) D.voiceOut.close(); } catch (e) {}
+        D.voiceOut = null;
+        D.voiceDest = null;
         try { if (D.src) D.src.disconnect(); } catch (e) {}
         D.src = null;
         try { if (D.ctx && D.ctx.close) D.ctx.close(); } catch (e) {}
@@ -1077,7 +1119,11 @@
         getHistory: function () { return D.history; },
         setVoice: function (v) { D.voice = String(v == null ? '' : v).trim(); },
         isActive: function () { return !!D.active; },
-        isConnecting: function () { return !!D.connecting; }
+        isConnecting: function () { return !!D.connecting; },
+        // 页面在后台、音频已交给本机播放器时，朗读也要走后端
+        isLocalPlayback: function () { return !!(D.active && D.localAudio); },
+        speakRemote: speakRemote,
+        stopRemoteTts: stopRemoteTts
     };
 
     // ============================================================
@@ -1225,6 +1271,26 @@
             D.localAudio = false;
             D.localAudioStarted = false;
         }
+    }
+
+    // 后台朗读：页面隐藏时把文本交给后端合成播放，避免 <audio> 被系统掐掉。
+    // 返回 false 表示当前无法走后端（调用方应回退到页内 Edge TTS）。
+    function speakRemote(text, voice) {
+        var t = String(text == null ? '' : text).trim();
+        if (!t || !D.active || !D.ws || D.ws.readyState !== 1) return false;
+        D.ttsSeq = (D.ttsSeq || 0) + 1;
+        return send({
+            type: 'kewe.tts',
+            id: 'tts' + D.ttsSeq,
+            text: t,
+            voice: String(voice || '')
+        });
+    }
+
+    function stopRemoteTts() {
+        if (!D.active || !D.ws || D.ws.readyState !== 1) return;
+        D.ttsSeq = (D.ttsSeq || 0) + 1;
+        try { send({ type: 'kewe.tts', id: 'tts' + D.ttsSeq, stop: true }); } catch (e) {}
     }
 
     document.addEventListener('visibilitychange', function () {

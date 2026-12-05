@@ -271,6 +271,21 @@
         return dropped;
     }
 
+    /// 换输出目标：通话音频回环建立失败时要能立刻退回 ctx.destination，
+    /// 不能把声音留在一个没人播的 MediaStreamDestination 上。
+    function setSink(pipe, sink) {
+        if (!pipe || !pipe.ctx) return false;
+        var target = sink || pipe.ctx.destination;
+        try { if (pipe.comp) pipe.comp.disconnect(); } catch (e) {}
+        try { pipe.gain.disconnect(); } catch (e) {}
+        try {
+            if (pipe.comp) pipe.comp.connect(target);
+            else pipe.gain.connect(target);
+        } catch (e) { return false; }
+        pipe.sink = target;
+        return true;
+    }
+
     /// 释放：通话退出必须走这里，避免节点和 ctx 泄漏。
     function dispose(pipe, closeCtx) {
         if (!pipe) return;
@@ -289,6 +304,7 @@
         push: push,
         stop: stop,
         reset: reset,
+        setSink: setSink,
         dispose: dispose,
         playUntil: playUntil,
         decode: decode,
