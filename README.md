@@ -4,6 +4,106 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已在前后端停用，本文不再提供其使用方法。
 
+> **首次部署先看下面的「环境要求与安装」。** 只装 Dart 能打开聊天页，但后台通话、朗读、屏幕共享和 ADB 自动化还会分别缺 ffmpeg/ffplay、Termux:API、ADB 与 ADBKeyboard。
+
+## 环境要求与安装
+
+### 依赖清单
+
+| 依赖 | 是否必需 | 用途 | 安装与验证 |
+| --- | --- | --- | --- |
+| **Dart SDK 3.x** | 必需 | 运行后端 `bin/main.dart` | `pkg install dart`；`dart --version` |
+| **Python 3** | 自动化必需 | `auto.py` / `doubao_auto.py` 的 ADB 自动化 | `pkg install python`；`python3 --version` |
+| **ffmpeg** | 后台音频、屏幕共享必需 | 屏幕共享编码、TTS 备用转码 | `pkg install ffmpeg`；`ffmpeg -version` |
+| **ffplay** | 后台通话播放必需 | 后台本地播放首选；走 SDL / OpenSL ES，不依赖 PulseAudio | 随 `ffmpeg` 安装；独立包用 `pkg install ffplay`；`ffplay -version` |
+| **ADB（android-tools）** | 屏幕共享、自动化必需 | 本机无线调试、点击/输入、截图 | `pkg install android-tools`；`adb version` |
+| **Termux:API + termux-api** | 后台保活、朗读需要 | `termux-wake-lock`、`termux-media-player` | F-Droid 装 Termux:API App；`pkg install termux-api`；`termux-wake-lock` |
+| **ADBKeyboard** | 中文/emoji 自动化需要 | 通过广播向其他 App 输入 Unicode 文本 | 下载 APK 安装并启用，见下 |
+| **git** | 拉代码 | `git clone` / `git pull` | `pkg install git`；`git --version` |
+| **Node.js** | 可选 | 跑 `tool/*_test.js` 前端回归 | `pkg install nodejs`；`node -v` |
+| **sox** | 可选旧回退 | 没有 ffplay / AAudio 时兜底 | `pkg install sox`；不推荐长期依赖 |
+
+Python 脚本只使用标准库，不需要 `pip install` 任何包。
+
+### Termux 一次装完
+
+```bash
+pkg update && pkg upgrade -y
+pkg install -y git dart python ffmpeg android-tools termux-api
+
+# 可选：跑前端回归测试
+pkg install -y nodejs
+```
+
+`ffmpeg` 包正常会同时提供 `ffmpeg` / `ffplay` / `ffprobe`。如果 `ffplay -version` 提示找不到命令，再补装：
+
+```bash
+pkg install -y ffplay
+```
+
+### ADBKeyboard（中文 / emoji 输入）
+
+ADB 自带的 `input text` 只能稳定输入 ASCII；中文、日文、emoji 需要 ADBKeyboard 作为输入法接收广播。项目里的 `auto.py` / `doubao_auto.py` 会优先走 ADBKeyboard，失败再回退剪贴板或逐个 keyevent。
+
+> 下面的 `adb install` / `ime` 命令要求 adb 已连上本机（见下一节「ADB 无线调试」）；还没连上时，直接在手机浏览器下载 APK 安装，再手动到「设置 → 系统 → 语言和输入法」启用 ADBKeyboard。
+
+1. 下载并安装 APK（也可以在手机浏览器里下载后点击安装）：
+
+```bash
+curl -L -o ~/ADBKeyboard.apk \
+  https://raw.githubusercontent.com/senzhk/ADBKeyBoard/master/ADBKeyboard.apk
+adb install -r ~/ADBKeyboard.apk
+```
+
+2. 在手机上启用并切换输入法：
+
+```bash
+adb shell ime enable com.android.adbkeyboard/.AdbIME
+adb shell ime set com.android.adbkeyboard/.AdbIME
+```
+
+3. 验证：
+
+```bash
+adb shell ime list -s | grep com.android.adbkeyboard
+```
+
+看到 `com.android.adbkeyboard/.AdbIME` 即可。项目脚本执行自动化时会保存并恢复原输入法；也可以手动在「设置 → 系统 → 语言和输入法」切回常用键盘。
+
+### ADB 无线调试
+
+屏幕共享和自动化需要本机 adb 以 `uid=2000(shell)` 连接：
+
+```bash
+adb connect 127.0.0.1:5555
+adb devices
+adb -s 127.0.0.1:5555 shell id   # 应包含 uid=2000(shell)
+```
+
+Android 11+ 先在「开发者选项 → 无线调试」里配对；`adb connect` 失败时，用无线调试页显示的配对端口执行 `adb pair 127.0.0.1:<配对端口>`，再 `adb connect 127.0.0.1:5555`。项目自带 `./adb_up.sh`，可做一次检查与重连。
+
+### Termux:API
+
+1. 从 F-Droid 安装 **Termux:API**（必须与 Termux 同签名、同来源）。
+2. 安装命令行工具：
+
+```bash
+pkg install termux-api
+```
+
+3. 验证：
+
+```bash
+termux-wake-lock
+termux-media-player info
+```
+
+后台通话/朗读依赖 `termux-wake-lock`；后端 TTS 优先用 `termux-media-player`，没有它才用 ffplay。
+
+### 桌面环境
+
+Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、ADBKeyboard、Termux:API 仅在 Android 的屏幕共享、自动化和后台保活场景需要。启动时把 `DSH_BASE` 指向仓库目录即可。
+
 ## ⏸ 部分功能暂停开发（2026-12-03）
 
 多语言语音 / 音视频通话仍暂停新功能开发；**同声传译 AST 2.0 已恢复主动维护**，本轮完成上游会话无缝续接、日语目标语种、音视频字幕透明化、媒体音量与后台音频保活改造。
@@ -29,7 +129,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 - **原因**：浏览器只对**媒体元素**（`<audio>` / `<video>`，含 MediaStream、配 Media Session）承诺后台播放；`AudioContext.destination` 直出 PCM 没有任何后台保证，页面隐藏后上下文会被挂起甚至冻结。原来的「静音锚点」也救不了：`gain = 0.0000001`（-140 dBFS）转 16bit 正好量化成 0，振荡器 40 Hz 手机扬声器根本放不出——Chrome 判定「有没有在发声」看的是实际信号能量，全零等于静音，不享受后台豁免。
 - **为什么不改回媒体元素**：`dsc-realtime-video.js` 里记过一条教训——`MediaStreamDestination → <audio>` 两条时钟互相漂移，会持续滋滋/爆音。为了后台出声把已经修好的杂音问题放回去，不划算。
-- **方案 A（已落地）**：页面隐藏时，把上行 24k PCM **交给 Termux 侧播放器出声**（`ffplay`，没有则 `sox play`），浏览器只收文字/字幕；回到前台立刻收回播放权，恢复页面内播放。进程级播放不受浏览器后台策略约束，锁屏、切 App、息屏都能继续说话。
+- **方案 A（已落地）**：页面隐藏时，把上行 24k PCM **交给 Termux 侧播放器出声**（`ffplay`；没有则进程内 AAudio；再没有则 `sox play`），浏览器只收文字/字幕；回到前台立刻收回播放权，恢复页面内播放。进程级播放不受浏览器后台策略约束，锁屏、切 App、息屏都能继续说话。
 - **交接协议**（自定义控制帧，不转发上游）：浏览器 → `{type:'kewe.playback',mode:'local'|'remote'}`；服务端 → `{type:'kewe.playback',mode,ok,code,message}`。本地播放期间服务端只把 `response.output_audio.delta` 喂给播放器、**不再下发浏览器**（否则两端同时出声＝回声）；同时每轮第一块音频回一条 `{type:'kewe.playback.audio'}`，让前端确知「本轮确实由本机出声」，从而跳过 Edge 兜底——不依赖上游是否发送 `output_audio.started`。
 - **不假装成功**：找不到播放器返回 `local_playback_unavailable` 并提示 `pkg install ffmpeg`（或 `pkg install sox`）；播放器中途退出返回 `local_playback_stopped` 并把播放权交还浏览器，前端照旧弹「音频播放失败」。页面仍在后台时对「启动成功后意外退出」最多自动重启 3 次（回到前台重置额度），不会无限重试，也不会用假音频顶替。
 - **不会叠音**：后台本地播放期间，语音通话记录 `localAudioStarted`，`sayNow()` 跳过 Edge TTS 兜底，避免服务端播放器与浏览器 Edge 同时读同一句。
@@ -47,16 +147,16 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 字幕仍在增长，说明上游 WebSocket、Dart 主进程都活着，死的只是「出声」这一段。
 
-- **根因**：Termux 里的 `sox play` / `ffplay` 输出最终都走 PulseAudio。PulseAudio 是 Termux 拉起的**独立子进程**；浏览器/通话切后台后，Android 会按后台进程/音频焦点策略回收或断开它。SoX 把「PulseAudio 连接被终止」当成写设备失败，打印 `Connection terminated: Operation not permitted` 后正常退出（所以 `code=0`）。Dart 主进程不受影响，于是出现「一直有字幕、没有声音」。
-- **修复（通话 / 音视频通话）**：新增 `lib/src/android_aaudio.dart`，后台本地播放优先改用 NDK 的 **AAudio** 在 Dart 进程内直接建输出流：
-  - 不依赖 PulseAudio / sox / ffplay，没有额外子进程可被回收；
+- **根因**：`sox play` 的输出走 Termux 的 PulseAudio。PulseAudio 是 Termux 拉起的**独立子进程**；浏览器/通话切后台后，Android 会按后台进程/音频焦点策略回收或断开它。SoX 把「PulseAudio 连接被终止」当成写设备失败，打印 `Connection terminated: Operation not permitted` 后正常退出（所以 `code=0`）。Dart 主进程不受影响，于是出现「一直有字幕、没有声音」。
+- **修复顺序（2026-12-05 晚更新）**：后台本地播放改为 **ffplay → AAudio → sox**。ffplay 走 SDL / OpenSL ES，不依赖 PulseAudio，优先使用；没有 ffplay 时才用新增的进程内 **AAudio**；sox 只做最后兜底。AAudio 的细节：
+  - 不依赖 PulseAudio，没有额外子进程可被回收；
   - 上行 24k 单声道 PCM 在进程内 2 倍重采样到 48k（`duplexUpsample24kTo48k`）；
   - 只用 `AAudioStream_write(timeout=0)` 非阻塞写，250ms 队列上限，满了丢最旧帧，绝不卡住 WebSocket；
-  - 建流失败、采样率不是 48k、写入报错都会**如实回退**到原来的 ffplay/sox，不会假装成功；
-  - `KEWE_AAUDIO=0` 可关闭；`KEWE_CALL_PLAYER` 自定义播放器仍优先于 AAudio。
+  - 建流失败、采样率不是 48k、写入报错都会**如实回退**到 ffplay/sox，不会假装成功；
+  - `KEWE_AAUDIO=0` 可关闭；`KEWE_CALL_PLAYER` 自定义播放器仍最先；有 ffplay 时 ffplay 优先于 AAudio。
 - **修复（语音朗读）**：`backend_tts.dart` 的后端朗读改为**优先 `termux-media-player`**（Termux:API 的 Android MediaPlayer），`ffplay` 降为第二选择。这样即使 ffplay 存在，也不会再因为 PulseAudio 被回收而中断朗读。
 - **同声传译**：沿用页面隐藏 `<audio>` 媒体流 + WebRTC 回环 + 8 秒音频上下文心跳，不经过 PulseAudio 子进程，本轮不改协议；通话/同传的 Termux wake lock 保持不变。
-- **验证**：`tool/aaudio_player_test.dart` 用 Linux `libaaudio.so` 桩跑通建流/写入/停止 12 项（先 `gcc -shared -fPIC -O2 -o /tmp/aaudio-stub/libaaudio.so tool/aaudio_stub.c`，再 `LD_LIBRARY_PATH=/tmp/aaudio-stub KEWE_AAUDIO_TEST=1 dart run tool/aaudio_player_test.dart`）；`tool/duplex_player_test.dart` 扩到 57 项（含 AAudio 探测、24k→48k、回退顺序、朗读优先 MediaPlayer）；全量 9 个 Dart 回归与 `dart analyze` 全绿。
+- **验证**：`tool/aaudio_player_test.dart` 用 Linux `libaaudio.so` 桩跑通建流/写入/停止 12 项（先 `gcc -shared -fPIC -O2 -o /tmp/aaudio-stub/libaaudio.so tool/aaudio_stub.c`，再 `LD_LIBRARY_PATH=/tmp/aaudio-stub KEWE_AAUDIO_TEST=1 dart run tool/aaudio_player_test.dart`）；`tool/duplex_player_test.dart` 扩到 60 项（含 ffplay/AAudio 回退顺序、24k→48k、外部播放器增益、朗读优先 MediaPlayer）；全量 9 个 Dart 回归与 `dart analyze` 全绿。
 
 ## 本次修复（2026-12-05：外部提示词注入改为一条一文件）
 
@@ -342,15 +442,30 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 技术栈
 
-- Dart SDK：`>=3.0.0 <4.0.0`
-- 后端：`dart:io` HTTP 服务，无第三方 Pub 依赖
-- 前端：原生 HTML / CSS / JavaScript，无 npm 构建步骤
-- 自动化与测试：Python 3、Node.js、Bash
-- 主要运行环境：Android Termux；也可在具备 Dart SDK 的桌面环境运行
+- **Dart SDK**：`>=3.0.0 <4.0.0`，后端只用 `dart:io`，无第三方 Pub 依赖
+- **Python 3**：`auto.py` / `doubao_auto.py` 的 ADB 自动化脚本（只用标准库）
+- **FFmpeg / ffplay**：屏幕共享编码、后台通话播放、TTS 备用播放
+- **ADB（android-tools）**：本机无线调试、屏幕共享、自动化点击/输入
+- **ADBKeyboard**：向其他 App 注入中文/日文/emoji（Android 输入法）
+- **Termux:API**：`termux-wake-lock`、`termux-media-player`
+- **前端**：原生 HTML / CSS / JavaScript，无 npm 构建步骤
+- **测试**：Node.js（`tool/*_test.js`）、Dart（`tool/*_test.dart`）、Bash
+- **主要运行环境**：Android Termux；也可在具备 Dart SDK 的桌面环境运行
 
 ## 快速开始
 
-### 1. 获取源码
+> 先按上面的「环境要求与安装」把 Dart、Python、ffmpeg/ffplay、ADB（以及 Android 上的 Termux:API / ADBKeyboard）装好；只执行下面的 `dart pub get` 不够。
+
+### 1. 检查依赖
+
+```bash
+dart --version          # 3.x
+python3 --version       # Python 3
+ffplay -version         # ffmpeg 包自带；没有就 pkg install ffplay
+adb version             # 屏幕共享/自动化需要
+```
+
+### 2. 获取源码
 
 ```bash
 git clone https://github.com/RKHJ-XNWU/Kewe
@@ -358,15 +473,15 @@ mv Kewe kewe
 cd kewe
 ```
 
-### 2. 安装依赖
+### 3. 生成 Dart 包配置
 
 ```bash
 dart pub get
 ```
 
-项目没有第三方 Pub 包依赖，该步骤用于生成 Dart 工具所需的包配置。
+项目没有第三方 Pub 包依赖，该步骤只用于生成 Dart 工具所需的包配置。
 
-### 3. 启动服务
+### 4. 启动服务
 
 在 Termux 的 `~/kewe` 目录中，默认基础路径与源码一致：
 
@@ -388,7 +503,7 @@ http://127.0.0.1:9999/
 
 默认配置中的 `DSH_BASE` 为 `/data/data/com.termux/files/home/kewe`。在 Linux、macOS 或其他目录运行时，必须将 `DSH_BASE` 指向实际仓库目录，否则静态文件和数据目录不会落在预期位置。
 
-### 4. AOT 编译（可选）
+### 5. AOT 编译（可选）
 
 ```bash
 dart compile exe bin/main.dart -o app
@@ -601,6 +716,31 @@ kewe/
   tools/                        # 可复现验证与字典维护工具
   adb_up.sh / auto.py           # 自动化相关脚本
   pubspec.yaml                  # Dart 项目配置
+```
+
+## GitHub 仓库 About 建议
+
+仓库右上角 **About** 直接复制下面内容即可。
+
+- **Description（简介）**：
+
+```text
+Kewe（聚维）— Android Termux 本地大模型工作台。Dart 后端 + 原生 Web，支持 DeepSeek / 豆包实时语音、音视频通话、同声传译与 ADB 自动化。
+```
+
+- **Website**：没有独立官网就留空；不要填 `http://127.0.0.1:9999`。
+- **Topics**（GitHub 会自动转成标签）：
+
+```text
+dart, termux, android, llm, deepseek, doubao, volcengine, realtime-audio, speech-recognition, simultaneous-interpretation, adb, automation, self-hosted, vanilla-js
+```
+
+- 勾选 **Include in the home page**，让简介显示在仓库首页。
+
+需要英文简介时用：
+
+```text
+Kewe (聚维) — a local-first LLM workbench for Android Termux. Dart backend + vanilla web UI, with DeepSeek/Doubao realtime voice, video calls, live interpretation, and ADB automation.
 ```
 
 ## 故障排查
