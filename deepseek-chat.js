@@ -8682,13 +8682,18 @@
                     sources.push(src);
                 }
                 var totalDur = at - t0;
+                var wallStart = Date.now() + 60;   // 与 t0 的 60ms 起步对齐
                 // 记录整段音频的实时进度：切后台时按这个比例从正文中间续读，
                 // 而不是把已经念完的前半段再从头念一遍。
+                // 有些 WebView 在 visibilitychange 前就把 AudioContext 挂起，
+                // currentTime 会停住；这里同时用墙钟时间兜底，保证进度不为 0。
                 _bgTts.progress = function () {
                     try {
-                        var now = actx.currentTime - t0;
                         if (totalDur <= 0) return 0;
-                        return Math.max(0, Math.min(1, now / totalDur));
+                        var ctxRatio = (actx.currentTime - t0) / totalDur;
+                        var wallRatio = (Date.now() - wallStart) / (totalDur * 1000);
+                        var ratio = Math.max(ctxRatio, wallRatio);
+                        return Math.max(0, Math.min(1, ratio));
                     } catch (eP) {
                         return 0;
                     }
@@ -8730,9 +8735,14 @@
                         await new Promise(function (resolve, reject) {
                             var audio = new Audio(url);
                             state.currentAudio = audio;
+                            var wallStart = Date.now();
                             _bgTts.progress = function () {
                                 try {
-                                    return audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+                                    var d = audio.duration;
+                                    if (!(d > 0)) return 0;
+                                    var r = Math.max(audio.currentTime / d,
+                                        (Date.now() - wallStart) / (d * 1000));
+                                    return Math.max(0, Math.min(1, r));
                                 } catch (eP) { return 0; }
                             };
                             var done = false;
@@ -8770,9 +8780,14 @@
                 await new Promise(function (resolve, reject) {
                     var audio = new Audio(url2);
                     state.currentAudio = audio;
+                    var wallStart = Date.now();
                     _bgTts.progress = function () {
                         try {
-                            return audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+                            var d = audio.duration;
+                            if (!(d > 0)) return 0;
+                            var r = Math.max(audio.currentTime / d,
+                                (Date.now() - wallStart) / (d * 1000));
+                            return Math.max(0, Math.min(1, r));
                         } catch (eP) { return 0; }
                     };
                     var done = false;

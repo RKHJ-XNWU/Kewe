@@ -4856,7 +4856,7 @@ var EDGE_VOICE_POOL = {
     //        （音频被自动播放策略静默拦截、mp3 分片追加失败导致无声），
     //        现按要求回退到最稳妥的落盘播放，行为可预期、出错能看见。
     // ------------------------------------------------------------
-    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null };
+    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0 };
 
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
@@ -4898,6 +4898,7 @@ var EDGE_VOICE_POOL = {
         TRANS_AUDIO.audio = null;
         TRANS_AUDIO.backend = false;
         TRANS_AUDIO.restore = null;
+        TRANS_AUDIO.startedAt = 0;
     }
 
     /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
@@ -4940,6 +4941,11 @@ var EDGE_VOICE_POOL = {
         try {
             var dur = Number(st.audio.duration);
             if (dur > 0) {
+                // 页面隐藏时 currentTime 可能被浏览器冻住；用墙钟补一次，
+                // 取较大值，避免进度变成 0 又从整段开头读。
+                if (st.startedAt > 0) {
+                    cur = Math.max(cur, (Date.now() - st.startedAt) / 1000);
+                }
                 remaining = transRemainingAt(st.text, cur / dur);
             }
         } catch (eP) {}
@@ -5017,7 +5023,8 @@ var EDGE_VOICE_POOL = {
             TRANS_AUDIO.voice = useVoice;
             TRANS_AUDIO.backend = false;
             TRANS_AUDIO.restore = restore;
-            audio.onended = function () { TRANS_AUDIO.audio = null; restore(); };
+            TRANS_AUDIO.startedAt = Date.now();
+            audio.onended = function () { TRANS_AUDIO.audio = null; TRANS_AUDIO.startedAt = 0; restore(); };
             audio.onerror = function () { toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error'); restore(); };
             audio.play().catch(function () {
                 toast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
