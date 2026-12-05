@@ -95,7 +95,7 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
 });
 
 test('video audio avoids clipping and mic bleed', () => {
-    assert(/playBaseGain:\s*1\.35/.test(js), 'video gain must not overdrive TTS');
+    assert(/playBaseGain:\s*2\.0/.test(js), 'video gain must not overdrive TTS');
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');
     assert(/micSink\.gain\.value = 0/.test(js), 'mic sink must be zero gain');
     assert(!/V\.proc\.connect\(V\.ac\.destination\)/.test(js), 'mic must never monitor to speakers');

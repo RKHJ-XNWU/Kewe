@@ -841,7 +841,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
     tag: 'video-${identityHashCode(client)}',
     // 前台视频通话 KewePcm 用 baseGain=2.8，后台播放器必须对齐；
     // 上游模型人声电平偏低，1.35 实测仍然很小。
-    gain: 1.35,
+    gain: 2.0,
     notify: (reason) {
       sendClient(<String, dynamic>{
         'type': 'kewe.playback',

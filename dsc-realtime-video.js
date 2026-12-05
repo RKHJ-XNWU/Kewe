@@ -91,7 +91,7 @@
         playComp: null,
         playDest: null,
         playEl: null,
-        playBaseGain: 1.35,
+        playBaseGain: 2.0,
         sources: [],
         nextTime: 0,
         gotAudio: false,
