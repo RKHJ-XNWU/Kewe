@@ -31,6 +31,11 @@
     var STOP_FADE_MS = 30;
     var JUMP_DELTA = 0.012;       // 块首与上一块末样本差超过此值即视为跳变
     var LIMITER = { threshold: -2.5, knee: 0, ratio: 20, attack: 0.002, release: 0.12 };
+    // 实时人声自适应增益：固定底增益仍不足以覆盖小声说话/远场输入。
+    // 只在“本块峰值 × 底增益”明显低于满刻度时补，最多补 2.5 倍；
+    // 同一句话内保持峰值包络，句间静音超过 450ms 才重新起算，避免抽气式忽大忽小。
+    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.90, maxBoost: 2.5,
+                holdMs: 450 };
 
     function bytesFromB64(b64) {
         var bin = global.atob ? global.atob(b64) : Buffer.from(b64, 'base64').toString('binary');
@@ -63,6 +68,55 @@
             f32[j] = new Float32Array(new Int32Array([w]).buffer)[0];
         }
         return { data: f32, bits: 32 };
+    }
+
+    /// 句级自适应增益：只补弱人声，不压正常/偏大的句子。
+    function applyAgc(pipe, ch) {
+        var n = ch.length;
+        if (!n) return 1;
+        var peak = 0;
+        var sum = 0;
+        for (var i = 0; i < n; i++) {
+            var v = ch[i] < 0 ? -ch[i] : ch[i];
+            if (v > peak) peak = v;
+            sum += ch[i] * ch[i];
+        }
+        var rms = Math.sqrt(sum / n);
+        var voiced = rms >= AGC.minRms && peak >= AGC.minPeak;
+        var now = Date.now();
+        if (!voiced) {
+            // 静音/底噪不放大；停顿足够长后重置，下一句从新峰值重新定增益。
+            if (now - (pipe.agcLast || 0) > AGC.holdMs) {
+                pipe.agcPeak = 0;
+                pipe.agcGain = 1;
+                pipe.agcActive = false;
+            }
+            return 1;
+        }
+        if (!pipe.agcActive || now - (pipe.agcLast || 0) > AGC.holdMs) {
+            pipe.agcPeak = peak;
+            pipe.agcActive = true;
+        } else if (peak > pipe.agcPeak) {
+            pipe.agcPeak = peak;
+        } else {
+            pipe.agcPeak = pipe.agcPeak * 0.995 + peak * 0.005;
+        }
+        pipe.agcLast = now;
+        var postPeak = pipe.agcPeak * (Number(pipe.baseGain) || 1);
+        var target = 1;
+        if (postPeak > 0 && postPeak < AGC.targetPeak) {
+            target = AGC.targetPeak / postPeak;
+            if (target > AGC.maxBoost) target = AGC.maxBoost;
+            if (target < 1) target = 1;
+        }
+        var k = target > pipe.agcGain ? 0.45 : 0.12;
+        pipe.agcGain += (target - pipe.agcGain) * k;
+        if (pipe.agcGain > AGC.maxBoost) pipe.agcGain = AGC.maxBoost;
+        if (pipe.agcGain < 1) pipe.agcGain = 1;
+        if (pipe.agcGain !== 1) {
+            for (var j = 0; j < n; j++) ch[j] *= pipe.agcGain;
+        }
+        return pipe.agcGain;
     }
 
     function fadeIn(ch, ms, rate) {
@@ -106,8 +160,12 @@
             prevEnd: 0,
             lastTail: null,
             sources: [],
-            stats: { underruns: 0, seams: 0, tails: 0, frames: 0, bytes: 0 },
-            rateNote: ''
+            stats: { underruns: 0, seams: 0, tails: 0, frames: 0, bytes: 0, agc: 0 },
+            rateNote: '',
+            agcGain: 1,
+            agcPeak: 0,
+            agcLast: 0,
+            agcActive: false
         };
         return pipe;
     }
@@ -141,6 +199,8 @@
         }
         var ch = buf.getChannelData(0);
         ch.set(dec.data);
+        var agc = applyAgc(pipe, ch);
+        if (agc > 1.01) pipe.stats.agc++;
         if (!pipe.rateNote) {
             pipe.rateNote = srcRate + ' → ' + ctxRate + '（AudioBuffer 声明 · 浏览器多相）';
             try {
@@ -312,7 +372,7 @@
             DEFAULT_RATE: DEFAULT_RATE, BASE_LEAD: BASE_LEAD, MAX_LEAD: MAX_LEAD,
             MAX_PAD_SEC: MAX_PAD_SEC,
             FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: JUMP_DELTA,
-            LIMITER: LIMITER
+            LIMITER: LIMITER, AGC: AGC
         }
     };
 })(typeof window !== 'undefined' ? window : globalThis);

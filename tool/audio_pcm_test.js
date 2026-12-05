@@ -208,6 +208,27 @@ for (let hour = 1; hour <= 8; hour++) {
 }
 ok(fail8 === 0, '8 小时逐小时切后台，播放始终不中断（失败 ' + fail8 + ' 次）');
 
+// ---------- 自适应人声增益：弱句补，强句不补，静音不补 ----------
+const cAgc = makeCtx(48000);
+const pAgc = Pcm.create(cAgc, { baseGain: 8 });
+started = [];
+const quiet = b64Of(i16Bytes(new Array(480).fill(0.02)));
+ok(Pcm.push(pAgc, quiet, { rate: 24000, bits: 16 }), '弱句仍可播放');
+const quietBuf = started[started.length - 1].buf.getChannelData(0);
+ok(quietBuf[300] > 0.02, '弱句被自适应增益拉高（' + quietBuf[300].toFixed(3) + '）');
+ok(pAgc.stats.agc > 0, '自适应增益命中计数');
+const cLoud = makeCtx(48000);
+const pLoud = Pcm.create(cLoud, { baseGain: 8 });
+started = [];
+Pcm.push(pLoud, b64Of(i16Bytes(new Array(480).fill(0.5))), { rate: 24000, bits: 16 });
+const loudBuf = started[started.length - 1].buf.getChannelData(0);
+ok(Math.abs(loudBuf[300] - 0.5) < 0.03, '正常响度句不被额外放大（' + loudBuf[300].toFixed(3) + '）');
+const cSil = makeCtx(48000);
+const pSil = Pcm.create(cSil, { baseGain: 8 });
+started = [];
+Pcm.push(pSil, b64Of(i16Bytes(new Array(480).fill(0))), { rate: 24000, bits: 16 });
+ok(pSil.stats.agc === 0, '静音不触发自适应增益');
+
 // ---------- 通话脚本确实走这条管线 ----------
 const duplex = fs.readFileSync(path.join(root, 'dsc-duplex.js'), 'utf8');
 const video = fs.readFileSync(path.join(root, 'dsc-realtime-video.js'), 'utf8');
