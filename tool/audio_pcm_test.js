@@ -92,7 +92,7 @@ for (let i = 0; i < 6; i++) {
     ctx.currentTime += 0.020;
     ok(Pcm.push(pipe, chunk, { rate: 24000, bits: 16 }), 'push 成功 #' + i);
 }
-const mains = started.filter(x => Math.abs(x.buf.duration - 0.02) < 1e-9);
+const mains = started.filter(x => x.buf.sampleRate === 24000);
 ok(mains.length === 6, '6 次 push 产生 6 个音频块（静音补齐块另计）');
 for (let i = 1; i < mains.length; i++) {
     const start = mains[i].t;
@@ -140,8 +140,73 @@ const backlog = pr.sources.length;
 ok(backlog > 0, 'reset 前存在积压块');
 const dropped = Pcm.reset(pr);
 ok(dropped === backlog, 'reset 丢弃全部积压块');
-ok(pr.nextTime === 0 && pr.prevEnd === 0 && pr.sources.length === 0, 'reset 后时间轴归零');
+ok(pr.prevEnd === 0 && pr.sources.length === 0, 'reset 后积压队列清空');
+ok(Math.abs(pr.nextTime - pr.ctx.currentTime) < 1e-9,
+   'reset 后时间轴对齐当前播放时钟，绝不归零（归零会让长通话补静音按通话总时长膨胀）');
 ok(pr.ctx !== null, 'reset 不销毁上下文，麦克风/WebSocket 不受影响');
+
+// ---------- 长通话回归：90 分钟处打断，补静音不得随通话时长膨胀 ----------
+// 旧实现 stop() 把 nextTime 归零，下一帧按 (now+20ms-0) 申请静音块：
+// 90 分钟 = 2.6 亿样本 ≈ 989 MB，createBuffer 抛错后每一帧都失败 →
+// 字幕继续、声音永久消失（用户反馈的「打一个半小时后只出字不说话」）。
+const cl = makeCtx(48000);
+const pl = Pcm.create(cl, { baseGain: 1 });
+cl.currentTime = 90 * 60;                 // 通话已进行 90 分钟
+let maxBufLen = 0;
+const origCreate = cl.createBuffer;
+cl.createBuffer = function (ch, len, sr) {
+    if (len > maxBufLen) maxBufLen = len;
+    return origCreate.call(cl, ch, len, sr);
+};
+Pcm.stop(pl, 0);                          // 90 分钟处被打断（barge-in / 切后台）
+ok(pl.nextTime > 0, 'stop 后 nextTime 仍是绝对播放时钟，不归零');
+ok(Pcm.push(pl, chunk, { rate: 24000, bits: 16 }), '90 分钟处打断后仍能继续出声');
+ok(maxBufLen <= cl.sampleRate * Pcm.constants.MAX_PAD_SEC + 1,
+   '补静音块 ≤ 0.5s（实测 ' + maxBufLen + ' 样本），不随通话时长膨胀');
+ok(Math.abs(pl.nextTime - cl.currentTime) < 0.05, '时间轴继续贴着播放时钟推进');
+
+// 8 小时通话同样不膨胀
+const c8 = makeCtx(48000);
+const p8 = Pcm.create(c8, {});
+c8.currentTime = 8 * 3600;
+let maxBufLen8 = 0;
+const origCreate8 = c8.createBuffer;
+c8.createBuffer = function (ch, len, sr) {
+    if (len > maxBufLen8) maxBufLen8 = len;
+    return origCreate8.call(c8, ch, len, sr);
+};
+Pcm.stop(p8, 0);
+ok(Pcm.push(p8, chunk, { rate: 24000, bits: 16 }), '8 小时处打断后仍能继续出声');
+ok(maxBufLen8 <= c8.sampleRate * Pcm.constants.MAX_PAD_SEC + 1,
+   '8 小时通话补静音块仍 ≤ 0.5s（实测 ' + maxBufLen8 + ' 样本）');
+
+// 全时长模拟：90 分钟里每分钟打断一次、每小时切一次后台，必须持续出声
+const cs = makeCtx(48000);
+const ps = Pcm.create(cs, {});
+let failCount = 0;
+for (let minute = 1; minute <= 90; minute++) {
+    cs.currentTime = minute * 60;
+    if (minute % 10 === 0) Pcm.reset(ps); else Pcm.stop(ps, 0);   // 切后台 / 用户打断
+    for (let k = 0; k < 10; k++) {
+        if (!Pcm.push(ps, chunk, { rate: 24000, bits: 16 })) failCount++;
+        cs.currentTime += 0.02;
+    }
+}
+ok(failCount === 0, '90 分钟逐分钟打断 + 切后台，播放始终不中断（失败 ' + failCount + ' 次）');
+
+// 8 小时：每小时切一次后台
+const c8s = makeCtx(48000);
+const p8s = Pcm.create(c8s, {});
+let fail8 = 0;
+for (let hour = 1; hour <= 8; hour++) {
+    c8s.currentTime = hour * 3600;
+    Pcm.reset(p8s);
+    for (let k = 0; k < 50; k++) {
+        if (!Pcm.push(p8s, chunk, { rate: 24000, bits: 16 })) fail8++;
+        c8s.currentTime += 0.02;
+    }
+}
+ok(fail8 === 0, '8 小时逐小时切后台，播放始终不中断（失败 ' + fail8 + ' 次）');
 
 // ---------- 通话脚本确实走这条管线 ----------
 const duplex = fs.readFileSync(path.join(root, 'dsc-duplex.js'), 'utf8');

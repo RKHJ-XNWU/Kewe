@@ -46,4 +46,17 @@ assert.strictEqual(merge('Goodbye. See you next time.', ''), 'Goodbye. See you n
 assert(src.includes('D.curText = mergeTranscript(D.curText, dl)'), 'output deltas must use dedup merge');
 assert(src.includes('D.pendingSay = mergeTranscript(D.pendingSay, tx)'), 'fallback TTS must use dedup merge');
 
-console.log('DUPLEX_AUDIO_TEST_PASS=6');
+// ★ 2026-12-05 长通话「只出字幕不出声」：
+//   1) 播放失败必须保持 gotAudio=false，让既有 Edge 兜底出声；
+//   2) 播放失败必须显示出来，不能静默吞掉；
+//   3) 公共管线必须给补静音设上限（audio-pcm.js 的 MAX_PAD_SEC）。
+assert(/if \(playPcm\(audioB64, m\.rate, m\.bits\)\) D\.gotAudio = true;/.test(src),
+    'gotAudio must only be set after the frame is actually queued');
+assert(src.includes('D.audioOk === 0'), 'a round with zero queued frames must still allow fallback TTS');
+assert(src.includes("T('音声の再生に失敗しました')"), 'playback failure must be surfaced, never silent');
+assert(/if \(D\.audioFail >= 25/.test(src), 'repeated playback failure must re-anchor the pipeline');
+assert(/MAX_PAD_SEC/.test(pcmSrc) && /padLen > maxPad/.test(pcmSrc),
+    'shared pipeline must cap silence padding regardless of call duration');
+assert(!/D\.nextTime = 0;[\s\S]{0,40}KewePcm/.test(src), 'duplex must not reset the shared timeline by hand');
+
+console.log('DUPLEX_AUDIO_TEST_PASS=' + 25);

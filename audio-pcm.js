@@ -25,6 +25,7 @@
     var DEFAULT_RATE = 24000;
     var BASE_LEAD = 0.020;        // 最小提前量 20ms，与同传基线一致
     var MAX_LEAD = 0.180;         // 弱网时最多攒到 180ms，不再无上限抬
+    var MAX_PAD_SEC = 0.500;      // 单次补静音硬上限：任何异常状态都不许申请超大缓冲
     var FADE_IN_MS = 6;
     var FADE_OUT_MS = 3;
     var STOP_FADE_MS = 30;
@@ -131,7 +132,13 @@
 
         // 采样率统一：AudioBuffer 显式声明来源率，由浏览器多相滤波器转换到
         // ctx.sampleRate。日志如实打印来源率 → 目标率，便于现场核对。
-        var buf = pipe.ctx.createBuffer(1, dec.data.length, srcRate);
+        var buf;
+        try {
+            buf = pipe.ctx.createBuffer(1, dec.data.length, srcRate);
+        } catch (e) {
+            // 申请失败如实返回 false，由调用方报错，绝不静默吞掉
+            return false;
+        }
         var ch = buf.getChannelData(0);
         ch.set(dec.data);
         if (!pipe.rateNote) {
@@ -147,17 +154,34 @@
         var now = nowOf(pipe);
         // 欠载：补齐到最小提前量，插入静音而不是把起点往后跳。
         // 旧实现直接 t = now + playHead，既有空档，恢复时又会与上一块重叠。
+        //
+        // ★ 长通话永久静音的根因（2026-12-05 修复）：
+        //   nextTime 有两种来源：① 正常排程推进，是「绝对播放时钟」；
+        //   ② stop()/reset() 之后为 0（旧实现把它当时间轴原点）。
+        //   若直接用 (target - nextTime) 算补静音长度，一旦 nextTime 为 0，
+        //   等于把「整通电话已经过去的时长」当成要补的静音：90 分钟要申请
+        //   2.6 亿样本（≈989 MB）的静音缓冲，createBuffer 抛错；而 nextTime
+        //   仍停在 0，之后每一帧都在同一处抛错 —— 字幕照常、声音永久消失。
+        //   这里以播放时钟为锚点，补白最多 BASE_LEAD，并给单次补白设硬上限。
         if (pipe.nextTime < now + 0.008) {
             var target = now + BASE_LEAD;
-            if (target > pipe.nextTime + 1e-4) {
+            var anchor = pipe.nextTime > now ? pipe.nextTime : now;
+            if (target > anchor + 1e-4) {
                 pipe.stats.underruns++;
                 // 用一个静音块占住这段时间轴，保证后续块严格连续
-                var padLen = Math.max(1, Math.round((target - pipe.nextTime) * ctxRate));
-                var pad = pipe.ctx.createBuffer(1, padLen, ctxRate);
-                var padSrc = pipe.ctx.createBufferSource();
-                padSrc.buffer = pad;
-                padSrc.connect(pipe.gain);
-                try { padSrc.start(pipe.nextTime); } catch (e) {}
+                var padLen = Math.round((target - anchor) * ctxRate);
+                var maxPad = Math.round(ctxRate * MAX_PAD_SEC);
+                if (padLen > maxPad) padLen = maxPad;
+                if (padLen < 1) padLen = 1;
+                try {
+                    var pad = pipe.ctx.createBuffer(1, padLen, ctxRate);
+                    var padSrc = pipe.ctx.createBufferSource();
+                    padSrc.buffer = pad;
+                    padSrc.connect(pipe.gain);
+                    padSrc.start(target - padLen / ctxRate);
+                } catch (e) {
+                    // 补白失败不影响主块：直接落在 target 起播，宁可留 20ms 空档
+                }
                 pipe.nextTime = target;
             }
         }
@@ -192,7 +216,9 @@
         var ctx = pipe.ctx;
         var list = pipe.sources;
         pipe.sources = [];
-        pipe.nextTime = 0;
+        // ★ 停止后时间轴对齐「当前播放时钟」，绝不归零：
+        //   归零会让下一帧把整通电话已过去的时长当成待补静音（见 push 内说明）。
+        pipe.nextTime = (ctx && ctx.currentTime) || 0;
         pipe.prevEnd = 0;
         pipe.lastTail = null;
         if (!list.length) {
@@ -229,7 +255,8 @@
         if (!pipe || !pipe.ctx) return 0;
         var list = pipe.sources;
         pipe.sources = [];
-        pipe.nextTime = 0;
+        // ★ 同上：清积压只清队列，时间轴要落在当前时钟，不能归零。
+        pipe.nextTime = pipe.ctx.currentTime || 0;
         pipe.prevEnd = 0;
         pipe.lastTail = null;
         var dropped = 0;
@@ -267,6 +294,7 @@
         decode: decode,
         constants: {
             DEFAULT_RATE: DEFAULT_RATE, BASE_LEAD: BASE_LEAD, MAX_LEAD: MAX_LEAD,
+            MAX_PAD_SEC: MAX_PAD_SEC,
             FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: JUMP_DELTA,
             LIMITER: LIMITER
         }

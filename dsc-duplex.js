@@ -39,6 +39,12 @@
         // 本轮是否收到过豆包原生音频（output_audio.delta）。
         // 收到过就用豆包 vivi 音色；没收到则回落到 Edge TTS 兜底，避免 AI 全程哑巴。
         gotAudio: false,
+        // 本轮真正排进播放器的音频块数 / 失败块数。
+        // 「收到 delta」不等于「真的能听见」：解码或排程失败必须让 gotAudio
+        // 保持 false，兜底 TTS 才有机会出声（长通话静音修复 2026-12-05）。
+        audioOk: 0,
+        audioFail: 0,
+        pcmMissing: false,
         stream: null,
         ctx: null,
         bgAnchor: null,
@@ -290,19 +296,55 @@
     function ensurePlayGraph() {
         var ctx = D.playCtx;
         if (!ctx || D.play) return;
-        if (typeof window === 'undefined' || !window.KewePcm) return;
+        if (typeof window === 'undefined' || !window.KewePcm) {
+            // 公共播放管线没加载：必须显式报错，不能静默变成哑巴
+            if (!D.pcmMissing) {
+                D.pcmMissing = true;
+                uiBubble('sys', T('音声の再生に失敗しました'));
+            }
+            return;
+        }
         D.play = window.KewePcm.create(ctx, { baseGain: 1.12 });
         D.playGain = D.play.gain;
         D.playComp = D.play.comp;
     }
 
+    // 播放失败必须让用户看见（不允许把声音报错提示删掉），同一问题 8 秒最多一条
+    var audioErrAt = 0;
+    var lastAudioErr = '';
+    function noteAudioFailure() {
+        var now = Date.now();
+        if (D.audioFail < 3 || now - audioErrAt < 8000) return;
+        audioErrAt = now;
+        try { console.warn('[DUPLEX] 音频播放失败 ' + D.audioFail + ' 块：' + lastAudioErr); } catch (e) {}
+        uiBubble('sys', T('音声の再生に失敗しました'));
+    }
+
     function playPcm(b64, rate, bits) {
-        if (!D.playCtx) return;
+        if (!D.playCtx) return false;
         ensurePlayGraph();
-        if (!D.play) return;
-        if (!window.KewePcm.push(D.play, b64, { rate: rate, bits: bits })) return;
+        if (!D.play) return false;
+        var ok = false;
+        try {
+            ok = window.KewePcm.push(D.play, b64, { rate: rate, bits: bits });
+        } catch (e) {
+            lastAudioErr = String((e && e.message) || e);
+            ok = false;
+        }
+        if (!ok) {
+            D.audioFail++;
+            noteAudioFailure();
+            // 连续失败：把管线时间轴重新对齐到当前时钟，避免一处异常永久卡死
+            if (D.audioFail >= 25 && window.KewePcm.reset) {
+                try { window.KewePcm.reset(D.play); } catch (e2) {}
+                D.audioFail = 0;
+            }
+            return false;
+        }
+        D.audioOk++;
         var sent = window.KewePcm.playUntil(D.play);
         if (sent > D.playUntilWall) D.playUntilWall = sent;
+        return true;
     }
 
     // 停止播放：默认 30ms 淡出，避免打断瞬间的爆音
@@ -344,6 +386,8 @@
         D.dropAll = true;
         D.pendingSay = '';
         D.gotAudio = false;
+        D.audioOk = 0;
+        D.audioFail = 0;
         if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
         if (D.activeRid) D.staleRid = D.activeRid;
         D.activeRid = null;
@@ -381,7 +425,7 @@
             D.lastBubbleText = shown;
         }
         for (var i = 0; i < list.length; i++) {
-            playPcm(list[i].b64, list[i].rate, list[i].bits);
+            if (playPcm(list[i].b64, list[i].rate, list[i].bits)) D.gotAudio = true;
         }
     }
 
@@ -402,11 +446,15 @@
         // 有原生音频就用豆包 vivi 音色（已由 playPcm 播放），这里只做兜底：
         // 只有「整轮都没收到任何音频」时才把文本交给上层用 Edge TTS 朗读，
         // 避免豆包音色与 Edge 音色叠加读两遍。
-        if (sayText && !D.gotAudio && window.dscDuplex &&
+        if (sayText && (!D.gotAudio || D.audioOk === 0) && window.dscDuplex &&
             typeof window.dscDuplex.onText === 'function') {
+            // 「收到过 delta」不等于「真的出声了」：一块音频都没排进播放器时，
+            // 仍交给上层用 Edge TTS 兜底，保证有字幕就有声音。
             try { window.dscDuplex.onText(sayText); } catch (e) {}
         }
         D.gotAudio = false;
+        D.audioOk = 0;
+        D.audioFail = 0;
     }
 
     /// 延时兜底：2.5 秒内没等到 response.done，就自己读一次
@@ -550,9 +598,13 @@
             var audioB64 = m.delta || m.audio || '';
             if (!audioB64) return;
             if (D.dropAll) return;                       // 已判抢答：残留音频全部丢弃
-            D.gotAudio = true;
-            if (D.holdTimer) { pushHold(audioB64, m.rate, m.bits); return; }  // 观察窗内先压住
-            playPcm(audioB64, m.rate, m.bits);
+            if (D.holdTimer) {                           // 观察窗内先压住
+                pushHold(audioB64, m.rate, m.bits);
+                D.gotAudio = true;
+                D.audioOk++;
+                return;
+            }
+            if (playPcm(audioB64, m.rate, m.bits)) D.gotAudio = true;
             return;
         }
         if (t === 'response.output_audio.done') {
@@ -845,6 +897,8 @@
     function stop() {
         D.pendingSay = '';
         D.gotAudio = false;   // 断开连接：丢弃未朗读的旧句子
+        D.audioOk = 0;
+        D.audioFail = 0;
         if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
         if (D.ws) {
             try { send({ type: 'session.close' }); } catch (e) {}
@@ -873,6 +927,8 @@
     function cancel() {
         D.pendingSay = '';
         D.gotAudio = false;   // 打断：未朗读的旧句子一并作废
+        D.audioOk = 0;
+        D.audioFail = 0;
         if (D.sayTimer) { clearTimeout(D.sayTimer); D.sayTimer = null; }
         // ★ 把当前 response 标记为作废，打断后迟到的旧音频/旧文字一律丢弃
         if (D.activeRid) D.staleRid = D.activeRid;
