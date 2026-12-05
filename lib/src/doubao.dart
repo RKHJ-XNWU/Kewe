@@ -2896,11 +2896,10 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   int pitchRate = 0,
   bool subtitles = true,
   bool watermark = false,
-  String model = DB_SEED_AUDIO_MODEL,
 }) async {
   var text = prompt.trim();
   if (text.isEmpty) {
-    throw Exception('台词不能为空：Seed Audio 1.5 不支持纯音乐，提示词里必须写明具体台词');
+    throw Exception('提示词不能为空');
   }
   if (text.length > 10000) text = text.substring(0, 10000);
   final img = imageDataUrl.trim();
@@ -2914,6 +2913,15 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   }
   if (refs.length > 6) {
     throw Exception('参考音频最多 6 段');
+  }
+  for (final a in refs) {
+    final isHttp = a.startsWith('http://') || a.startsWith('https://');
+    final isData = a.startsWith('data:audio/');
+    if (!isHttp && !isData) {
+      throw Exception('参考音频必须是音频文件或可访问的 URL');
+    }
+    // 15MB 原始字节经 base64 约 20MB 字符，超限直接拒绝，避免请求体被打爆
+    if (a.length > 20000000) throw Exception('单个参考音频不能超过 15MB');
   }
 
   final content = <Map<String, dynamic>>[
@@ -2941,8 +2949,9 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
       ? sampleRate
       : 44100;
 
+  // 只允许 Seed Audio 1.5：传入的 model 一律忽略，禁止静默回退到 1.0 或其他音频模型
   final body = <String, dynamic>{
-    'model': model,
+    'model': DB_SEED_AUDIO_MODEL,
     'content': content,
     'output_format': fmt,
     'audio_config': <String, dynamic>{

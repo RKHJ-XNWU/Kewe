@@ -44,7 +44,7 @@
         .dsc-model-tab.active { background: #ffffff; color: #4f46e5; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
         .dsc-model-empty { padding: 18px 8px; text-align: center; font-size: 0.8rem; color: #9ca3af; }
     </style>
-    <link rel="stylesheet" href="kewe-ui.css?v=20261205-menufix1">
+    <link rel="stylesheet" href="kewe-ui.css?v=20261205-menufix2">
     <link rel="stylesheet" href="kewe-empire.css?v=20261126-ustack1">
     <script src="kewe-auth.js?v=20261203-i18nfull3"></script>
 </head>
@@ -252,7 +252,7 @@
         <div class="dsc-modal-overlay" id="dscSeedAudioOverlay">
             <div class="dsc-modal" style="max-width:520px;">
                 <div class="dsc-modal-title">🎙️ Seed Audio 1.5</div>
-                <div class="dsc-modal-sub" style="margin-bottom:10px;">Seed Audio 1.5 は純音楽を生成できません。台詞を必ず含めてください</div>
+                <div class="dsc-modal-sub" style="margin-bottom:10px;">1回の生成は最大6分です</div>
                 <div class="dsc-field">
                     <textarea id="dscSeedPrompt" rows="5" placeholder="台詞を含む提示詞を入力（例：若い女性が…「こんにちは」）" style="resize:vertical;min-height:110px;"></textarea>
                 </div>
@@ -265,6 +265,14 @@
                     <button type="button" class="dsc-btn ghost" id="dscSeedImageClear" style="display:none;">🗑️ 画像を削除</button>
                 </div>
                 <img id="dscSeedImagePreview" class="dsc-seed-preview" alt="" style="display:none;">
+                <div class="dsc-seed-row">
+                    <label class="dsc-btn ghost dsc-seed-file">
+                        🎧 音声を選択
+                        <input type="file" id="dscSeedAudioFile" accept="audio/*" multiple hidden>
+                    </label>
+                    <span id="dscSeedAudioHint" class="dsc-seed-name">参考音声（任意・最大6件）</span>
+                </div>
+                <div id="dscSeedAudioList" class="dsc-seed-audio-list"></div>
                 <div class="dsc-seed-row">
                     <label class="dsc-seed-label">形式
                         <select id="dscSeedFormat" class="dsc-seed-select">
@@ -1081,7 +1089,7 @@
 <script src="dsc-vocab.js?v=20261203-i18nfull3"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-doubao.js?v=20261203-callfix1"></script>
-<script src="dsc-seed-audio.js?v=20261205-seedaudio1"></script>
+<script src="dsc-seed-audio.js?v=20261205-seedaudio3"></script>
 <script src="audio-pcm.js?v=20261205-voicesink1"></script>
 <script src="kewe-voice-out.js?v=20261205-safetop1"></script>
 <script src="dsc-realtime-video.js?v=20261204-audiopipe3"></script>

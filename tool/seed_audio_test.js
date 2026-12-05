@@ -21,9 +21,11 @@ const css = read('kewe-ui.css');
 has(dart, "DB_SEED_AUDIO_MODEL = 'doubao-seed-audio-1-5-261128'", '模型 ID 固定为 1.5');
 has(dart, '/contents/generations', '走方舟内容生成端点');
 has(dart, "'role': 'reference_image'", '图片以 reference_image 传入');
-has(dart, '台词不能为空', '空提示词拒绝');
+has(dart, '提示词不能为空', '空提示词拒绝');
 has(dart, '纯音乐', '错误信息说明不支持纯音乐');
 has(dart, '参考图片不能与参考音频同时传入', '图片与参考音频互斥');
+has(dart, '单个参考音频不能超过 15MB', '参考音频体积上限');
+has(dart, "'model': DB_SEED_AUDIO_MODEL", '模型强制 1.5，禁止回退 1.0');
 ok(/refs\.length\s*>\s*6/.test(dart), '参考音频最多 6 段');
 has(dart, "{'wav', 'mp3', 'pcm', 'ogg_opus'}.contains(outputFormat)", '输出格式白名单');
 has(dart, '[8000, 16000, 24000, 32000, 44100, 48000].contains(sampleRate)', '采样率白名单');
@@ -40,6 +42,9 @@ has(html, 'id="dscSeedAudioBtn"', '菜单项存在');
 has(html, 'id="dscSeedAudioOverlay"', '弹窗存在');
 has(html, 'id="dscSeedPrompt"', '提示词输入框');
 has(html, 'id="dscSeedImageFile"', '参考图选择');
+has(html, 'id="dscSeedAudioFile"', '参考音声选择');
+has(html, 'id="dscSeedAudioList"', '参考音声列表');
+ok(/最大6分/.test(html), '界面标注单次最多 6 分钟');
 has(html, 'id="dscSeedGo"', '生成按钮');
 has(html, /dsc-seed-audio\.js\?v=/.test(html), '脚本带版本号引入');
 
@@ -50,6 +55,12 @@ ok(/ratio < 0\.4/.test(js) && /ratio > 2\.5/.test(js), '图片比例裁到 0.4~2
 ok(/1600/.test(js), '图片最长边压到 1600');
 ok(/accept="image\/\*"/.test(html), '文件选择限制为图片');
 has(js, 'data.audioUrl', '渲染返回的音频 URL');
+has(js, 'MAX_AUDIO_FILES = 6', '音频最多 6 段');
+has(js, 'MAX_AUDIO_BYTES = 15 * 1024 * 1024', '单段 15MB 上限');
+has(js, 'MAX_AUDIO_SEC = 30', '单段 30 秒上限');
+has(js, 'MAX_TOTAL_SEC = 180', '合计 180 秒上限');
+has(js, "audios: state.audios.map", '参考音频随请求上传');
+has(js, '画像と音声は同時に指定できません', '图片与音频互斥提示');
 ok(js.includes("seed-audio.' + (data.format || 'mp3')"), '下载保留扩展名');
 has(css, '.dsc-seed-preview', '预览样式');
 has(css, '.dsc-seed-status.error', '错误态样式');
@@ -60,7 +71,8 @@ for (const l of langs) {
   const s = read('i18n/locales/' + l + '.js');
   ok(s.split('\n').some(x => x.trim().startsWith('生成結果|')), l + ' 含「生成結果」');
   ok(s.split('\n').some(x => x.trim().startsWith('台詞を入力してください|')), l + ' 含「台詞を入力してください」');
-  ok(s.split('\n').some(x => x.trim().startsWith('Seed Audio 1.5 は純音楽を生成できません')), l + ' 含纯音乐限制提示');
+  ok(s.split('\n').some(x => x.trim().startsWith('参考音声（任意・最大6件）|')), l + ' 含参考音声文案');
+  ok(s.split('\n').some(x => x.trim().startsWith('1回の生成は最大6分です|')), l + ' 含 6 分钟提示');
 }
 
 if (bad.length) {

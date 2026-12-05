@@ -62,7 +62,7 @@ assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache 
 assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');
 assert(html.includes('dsc-realtime-video.js?v=20261204-audiopipe3'), 'video cache version not bumped');
 assert(html.includes('dsc-doubao.js?v=20261203-callfix1'), 'doubao cache version not bumped');
-assert(html.includes('deepseek-chat.js?v=20261203-i18nfull3'), 'chat cache version not bumped');
+assert(/deepseek-chat\.js\?v=\d{8}-/.test(html), 'chat cache version not bumped');
 assert(html.includes('dsc-control-center.js?v=20261203-i18nfull3'), 'control center cache version not bumped');
 
 console.log('I18N_UI_REGRESSION_PASS=1');

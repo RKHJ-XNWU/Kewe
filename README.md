@@ -85,11 +85,14 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 本次新增（2026-12-05 第 4 轮：Seed Audio 1.5 音频生成）
 
-- **接入方舟新模型**：火山方舟音频生成 1.5（`doubao-seed-audio-1-5-261128`），走 `POST /api/v3/contents/generations`，不再走旧版 OpenSpeech。后端新增 `dbSeedAudioGenerate()` 与路由 `/api/doubao/seed-audio`；API Key 读方舟配置，`apiKey` 为空时回退 `audioGenApiKey`。
-- **支持参考图生音频（TI2A）**：图片以 `role: reference_image` 进入 `content[]`，前端先把图片裁到上游允许的宽高比 0.4–2.5、最长边压到 1600px 再转 JPEG 上传，避免 10MB / 比例不合格被 400。图片与参考音频互斥（上游硬约束），二者同时传会被后端直接拒绝。
-- **如实落地两条硬限制**：提示词去掉空白后为空即报「台词不能为空：不支持纯音乐」；模型只按写明的台词出声，不会自动补台词，界面上方常驻提示，不做「纯音乐」按钮。
-- **可选参数**：`output_format`（mp3/wav/pcm/ogg_opus，非法值回落 mp3）、`audio_config`（采样率白名单、语速 −50~100、音量 −50~100、音调 −12~12，越界自动夹取）、`include: subtitles.srt`（pcm 不带字幕）。生成结果落本地音频库并返回 `/api/ds-files/download?id=…`，字幕为次要产物，拉取失败不影响出声。
-- **入口与多语言**：顶栏 ⋯ 菜单新增「Seed Audio 1.5」，弹窗含提示词、参考图预览/删除、格式、语速、结果播放器、下载与字幕；六语词条同步补齐（`i18n_dict_test` 2332 项、`i18n_locales_test` 1608 项通过）。新增 `tool/seed_audio_test.js` 49 项静态断言，全部 JS/Dart 测试与 `dart analyze` 通过。
+- **接入方舟新模型**：火山方舟音频生成 1.5（`doubao-seed-audio-1-5-261128`），走 `POST /api/v3/contents/generations`，不再走旧版 OpenSpeech。后端新增 `dbSeedAudioGenerate()` 与路由 `/api/doubao/seed-audio`。
+- **只走 1.5，禁止回退**：`model` 在函数内部写死为 `DB_SEED_AUDIO_MODEL`，入参已删除，调用方无法传 1.0 或其他音频模型；不存在任何降级/重试到别的模型的路径，额度只记音频生成 1.5。API Key 读方舟配置，`apiKey` 为空时回退 `audioGenApiKey`。
+- **三种输入形态**：纯提示词、提示词 + 参考图（`role: reference_image`）、提示词 + 参考音频（`role: reference_audio`，1~6 段）。图片与音频互斥，前端加入一侧会清空另一侧并提示 3 秒，后端也会直接拒绝同时传入。
+- **参考图预处理**：裁到宽高比 0.4–2.5、最长边压到 1600px 再转 JPEG，避开 10MB / 比例不合格导致的 400。
+- **参考音频约束**：单段 2~30 秒、≤15MB，最多 6 段，合计 ≤180 秒；前端读到时长后再上传，超限逐条提示。单次生成上限 6 分钟，弹窗常驻提示。
+- **提示词限制只保留模型侧**：前端不再拦截「纯音乐」类提示词，也不再用横幅提示；提示词原样发给 1.5，若上游因缺少台词拒绝，错误原文回显。模型不会自动补台词，这一点由服务端决定，客户端无法改写。
+- **可选参数**：`output_format`（mp3/wav/pcm/ogg_opus，非法值回落 mp3）、`audio_config`（采样率白名单、语速 −50~100、音量 −50~100、音调 −12~12，越界自动夹取）、`include: subtitles.srt`（pcm 不带字幕）。生成结果落本地音频库并返回 `/api/ds-files/download?id=…`。
+- **入口与多语言**：顶栏 ⋯ 菜单「Seed Audio 1.5」，弹窗含提示词、参考图、参考音频列表、格式、语速、结果播放器、下载与字幕；六语 UI 词条同步补齐（`i18n_dict_test` 2343 项、`i18n_locales_test` 1619 项通过）。`tool/seed_audio_test.js` 66 项静态断言，全部 JS/Dart 测试与 `dart analyze` 通过。
 
 ## 多语言能力边界（2026-12-03 核对）
 

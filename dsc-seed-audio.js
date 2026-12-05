@@ -1,22 +1,29 @@
 /* ============================================================
  * dsc-seed-audio.js —— Seed Audio 1.5（方舟音频生成）前端
  * ------------------------------------------------------------
- * 与旧版 1.0 的 OpenSpeech 不同：这里走方舟 Content Generation API，
- * 由后端 /api/doubao/seed-audio 统一鉴权与落盘。
+ * 只走 1.5：后端把 model 固定为 doubao-seed-audio-1-5-261128，
+ * 任何回退到 1.0 / 其他音频模型的路径都不存在，额度只记音频生成 1.5。
  *
- * 支持「提示词」与「提示词 + 参考图片」两种输入（图片与参考音频互斥，
- * 页面只开放图片）。图片在本地裁到上游允许的宽高比并压到 1600px 内，
- * 避免 10MB / 比例不合格被上游直接拒绝。
+ * 输入形态（上游互斥）：
+ *   · 提示词
+ *   · 提示词 + 参考图片（role=reference_image）
+ *   · 提示词 + 参考音频（role=reference_audio，1~6 段）
+ * 图片与音频不能同时传；前端加入一侧时会清掉另一侧并提示。
  *
- * 限制（上游硬约束，前端如实提示，不假装能生成）：
- *   · 不支持纯音乐，提示词里必须写明台词；
- *   · 模型只按写明的台词出声，不会自动补台词。
+ * 约束：单段音频 2~30 秒、≤15MB、最多 6 段、合计 ≤180 秒；
+ *       单次生成时长上限 6 分钟。
  * ============================================================ */
 (function (global) {
     'use strict';
 
     var API = '/api/doubao/seed-audio';
-    var state = { image: '', busy: false };
+    var MAX_AUDIO_FILES = 6;
+    var MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+    var MIN_AUDIO_SEC = 2;
+    var MAX_AUDIO_SEC = 30;
+    var MAX_TOTAL_SEC = 180;
+
+    var state = { image: '', audios: [], busy: false };
 
     function $(id) { return document.getElementById(id); }
     function tr(s) {
@@ -24,6 +31,16 @@
             if (global.I18N && global.I18N.t) return global.I18N.t.apply(null, arguments);
         } catch (e) {}
         return s;
+    }
+    var warnTimer = 0;
+    // 互斥提醒：显示 3 秒后自动消失，避免被后续成功状态立刻抹掉
+    function warn(msg) {
+        setStatus(msg, 'error');
+        try { clearTimeout(warnTimer); } catch (e) {}
+        warnTimer = setTimeout(function () {
+            var el = $('dscSeedStatus');
+            if (el && el.classList.contains('error')) setStatus('');
+        }, 3000);
     }
     function setStatus(msg, kind) {
         var el = $('dscSeedStatus');
@@ -88,6 +105,111 @@
         if (c) c.style.display = 'none';
     }
 
+    function clearAudios() {
+        state.audios = [];
+        var f = $('dscSeedAudioFile');
+        if (f) f.value = '';
+        renderAudios();
+    }
+
+    function totalSeconds() {
+        return state.audios.reduce(function (n, a) { return n + (a.dur || 0); }, 0);
+    }
+
+    function renderAudios() {
+        var box = $('dscSeedAudioList');
+        if (!box) return;
+        box.innerHTML = '';
+        state.audios.forEach(function (a, idx) {
+            var row = document.createElement('div');
+            row.className = 'dsc-seed-audio-item';
+            var name = document.createElement('span');
+            name.className = 'dsc-seed-audio-name';
+            name.textContent = a.name + ' · ' + a.dur.toFixed(1) + 's';
+            var del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'dsc-seed-audio-del';
+            del.textContent = tr('音声を削除');
+            del.addEventListener('click', function () {
+                state.audios.splice(idx, 1);
+                renderAudios();
+            });
+            row.appendChild(name);
+            row.appendChild(del);
+            box.appendChild(row);
+        });
+        var hint = $('dscSeedAudioHint');
+        if (hint) {
+            hint.textContent = state.audios.length
+                ? state.audios.length + '/6 · ' + totalSeconds().toFixed(1) + 's'
+                : tr('参考音声（任意・最大6件）');
+        }
+    }
+
+    function readDuration(file) {
+        return new Promise(function (resolve) {
+            var url = URL.createObjectURL(file);
+            var au = new Audio();
+            au.preload = 'metadata';
+            au.onloadedmetadata = function () {
+                var d = au.duration;
+                URL.revokeObjectURL(url);
+                resolve(isFinite(d) ? d : 0);
+            };
+            au.onerror = function () { URL.revokeObjectURL(url); resolve(0); };
+            au.src = url;
+        });
+    }
+
+    function readDataUrl(file) {
+        return new Promise(function (resolve, reject) {
+            var fr = new FileReader();
+            fr.onload = function () { resolve(String(fr.result || '')); };
+            fr.onerror = function () { reject(new Error('read failed')); };
+            fr.readAsDataURL(file);
+        });
+    }
+
+    async function addAudioFiles(files) {
+        var list = Array.prototype.slice.call(files || []);
+        if (!list.length) return;
+        var warned = false;
+        if (state.image) {
+            clearImage();
+            warned = true;
+        }
+        for (var i = 0; i < list.length; i++) {
+            if (state.audios.length >= MAX_AUDIO_FILES) {
+                setStatus(tr('音声は最大6件まで'), 'error');
+                break;
+            }
+            var f = list[i];
+            if (f.size > MAX_AUDIO_BYTES) {
+                setStatus(tr('ファイルが大きすぎます（15MBまで）'), 'error');
+                continue;
+            }
+            if (!warned) setStatus(tr('音声を読み込み中…'));
+            var dur = await readDuration(f);
+            if (!(dur >= MIN_AUDIO_SEC && dur <= MAX_AUDIO_SEC)) {
+                setStatus(tr('音声の長さは2〜30秒にしてください'), 'error');
+                continue;
+            }
+            if (totalSeconds() + dur > MAX_TOTAL_SEC) {
+                setStatus(tr('合計180秒までです'), 'error');
+                break;
+            }
+            try {
+                var data = await readDataUrl(f);
+                state.audios.push({ name: f.name, dur: dur, data: data });
+            } catch (e) {
+                setStatus(tr('音声の再生に失敗しました'), 'error');
+            }
+        }
+        renderAudios();
+        if (warned) warn(tr('画像と音声は同時に指定できません'));
+        else if (state.audios.length) setStatus('');
+    }
+
     function open() {
         var ov = $('dscSeedAudioOverlay');
         if (!ov) return;
@@ -104,7 +226,7 @@
         if (state.busy) return;
         var prompt = ($('dscSeedPrompt') && $('dscSeedPrompt').value || '').trim();
         if (!prompt) {
-            setStatus(tr('台詞を入力してください'), 'error');
+            setStatus(tr('プロンプトを入力してください'), 'error');
             return;
         }
         state.busy = true;
@@ -121,6 +243,7 @@
                 body: JSON.stringify({
                     prompt: prompt,
                     image: state.image,
+                    audios: state.audios.map(function (a) { return a.data; }),
                     outputFormat: ($('dscSeedFormat') && $('dscSeedFormat').value) || 'mp3',
                     sampleRate: 44100,
                     speechRate: parseInt(($('dscSeedRate') && $('dscSeedRate').value) || '0', 10) || 0,
@@ -159,26 +282,35 @@
 
     function bind() {
         var btn = $('dscSeedAudioBtn');
-        if (btn) btn.addEventListener('click', function () {
-            try {
-                var m = $('dscMoreMenu');
-                if (m) m.classList.remove('open');
-                var mb = $('dscMoreBtn');
-                if (mb) mb.classList.remove('active');
-            } catch (e) {}
-            open();
-        });
+        if (btn) {
+            btn.setAttribute('title', tr('Seed Audio 1.5 音声生成'));
+            btn.addEventListener('click', function () {
+                try {
+                    var m = $('dscMoreMenu');
+                    if (m) m.classList.remove('open');
+                    var mb = $('dscMoreBtn');
+                    if (mb) mb.classList.remove('active');
+                } catch (e) {}
+                open();
+            });
+        }
         var ov = $('dscSeedAudioOverlay');
         if (ov) ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
         var cb = $('dscSeedClose');
         if (cb) cb.addEventListener('click', close);
         var go = $('dscSeedGo');
         if (go) go.addEventListener('click', generate);
+
         var fi = $('dscSeedImageFile');
         if (fi) fi.addEventListener('change', function () {
             var f = fi.files && fi.files[0];
             if (!f) return;
             setStatus(tr('画像を処理中…'));
+            var warned = false;
+            if (state.audios.length) {
+                clearAudios();
+                warned = true;
+            }
             prepareImage(f, function (data, w, h) {
                 if (!data) { clearImage(); setStatus(tr('音声の再生に失敗しました'), 'error'); return; }
                 state.image = data;
@@ -188,11 +320,17 @@
                 if (n) n.textContent = w + '×' + h;
                 var c = $('dscSeedImageClear');
                 if (c) c.style.display = '';
-                setStatus('');
+                if (warned) warn(tr('画像と音声は同時に指定できません'));
+                else if (!state.audios.length) setStatus('');
             });
         });
         var ic = $('dscSeedImageClear');
         if (ic) ic.addEventListener('click', clearImage);
+
+        var af = $('dscSeedAudioFile');
+        if (af) af.addEventListener('change', function () {
+            addAudioFiles(af.files);
+        });
     }
 
     if (document.readyState === 'loading') {

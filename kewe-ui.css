@@ -1335,3 +1335,10 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
 .dsc-seed-subs { max-height: 160px; overflow: auto; font-size: 0.7rem; line-height: 1.5; background: #f8fafc; border-radius: 8px; padding: 8px; white-space: pre-wrap; }
 
 #dscSeedDownload { text-decoration: none; }
+
+/* Seed Audio 1.5 参考音声列表 */
+.dsc-seed-audio-list { margin: 4px 0 6px; }
+.dsc-seed-audio-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin-bottom: 4px; border: 1px solid #e5e7eb; border-radius: 9px; background: #f8fafc; }
+.dsc-seed-audio-name { font-size: 0.74rem; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsc-seed-audio-del { flex: 0 0 auto; border: none; background: transparent; color: #b91c1c; font-size: 0.72rem; cursor: pointer; padding: 2px 4px; }
+.dsc-seed-audio-del:hover { text-decoration: underline; }

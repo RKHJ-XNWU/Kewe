@@ -1612,4 +1612,16 @@ I18N.add('fr',`
     生成結果|Résultat
     字幕|Sous-titres
     Seed Audio 1.5 は純音楽を生成できません。台詞を必ず含めてください|Seed Audio 1.5 ne génère pas de musique pure ; le prompt doit contenir des répliques
+    参考音声（任意・最大6件）|Audio de référence (facultatif, 6 max)
+    音声を選択|Choisir l'audio
+    音声を削除|Supprimer l'audio
+    画像と音声は同時に指定できません|Image et audio ne peuvent pas être combinés
+    音声の長さは2〜30秒にしてください|L'audio doit durer entre 2 et 30 secondes
+    音声は最大6件まで|6 fichiers audio maximum
+    ファイルが大きすぎます（15MBまで）|Fichier trop volumineux (15 Mo max)
+    合計180秒までです|Durée totale jusqu'à 180 secondes
+    1回の生成は最大6分です|Chaque génération peut durer jusqu'à 6 minutes
+    プロンプトを入力してください|Veuillez saisir un prompt
+    音声を読み込み中…|Lecture de l'audio…
+    Seed Audio 1.5 音声生成|Génération audio Seed Audio 1.5
 `);
