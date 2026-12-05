@@ -1601,4 +1601,15 @@ I18N.add('en',`
     用語集「{0}」を削除しますか？|Delete glossary "{0}"?
     ⚠️ 用語集が存在しません|⚠️ Glossary does not exist
     用語集を削除しました|Glossary deleted
+    台詞を含む提示詞を入力（例：若い女性が…「こんにちは」）|Enter a prompt that includes the dialogue (e.g. a young woman… "Hello")
+    参考画像（任意）|Reference image (optional)
+    音声を生成|Generate audio
+    生成中…|Generating…
+    画像を処理中…|Processing image…
+    台詞を入力してください|Please enter the dialogue
+    形式|Format
+    語速|Speed
+    生成結果|Result
+    字幕|Subtitles
+    Seed Audio 1.5 は純音楽を生成できません。台詞を必ず含めてください|Seed Audio 1.5 cannot generate pure music; the prompt must contain dialogue
 `);

@@ -2877,6 +2877,205 @@ Future<void> handleDbTtsStop(HttpRequest req) async {
   }
 }
 
+/// Seed Audio 1.5（方舟音频生成）。与 1.0 的 OpenSpeech 不同：
+/// 走 Content Generation API，模型 ID doubao-seed-audio-1-5-261128，
+/// 支持「文本 / 文本+参考图 / 文本+参考音频」三类互斥任务。
+/// 限制：不支持纯音乐，提示词里必须写明台词，否则上游直接报错。
+const String DB_SEED_AUDIO_MODEL = 'doubao-seed-audio-1-5-261128';
+
+/// 调一次 Seed Audio 1.5，把生成结果落盘并返回可播放地址。
+/// [imageDataUrl] 形如 `data:image/png;base64,...`（图片与音频/视频互斥）。
+Future<Map<String, dynamic>> dbSeedAudioGenerate({
+  required String prompt,
+  String imageDataUrl = '',
+  List<String> referenceAudios = const <String>[],
+  String outputFormat = 'mp3',
+  int sampleRate = 44100,
+  int speechRate = 0,
+  int loudnessRate = 0,
+  int pitchRate = 0,
+  bool subtitles = true,
+  bool watermark = false,
+  String model = DB_SEED_AUDIO_MODEL,
+}) async {
+  var text = prompt.trim();
+  if (text.isEmpty) {
+    throw Exception('台词不能为空：Seed Audio 1.5 不支持纯音乐，提示词里必须写明具体台词');
+  }
+  if (text.length > 10000) text = text.substring(0, 10000);
+  final img = imageDataUrl.trim();
+  final refs = referenceAudios
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList(growable: false);
+  // 上游硬约束：图片不能和音频/视频同时传入
+  if (img.isNotEmpty && refs.isNotEmpty) {
+    throw Exception('参考图片不能与参考音频同时传入');
+  }
+  if (refs.length > 6) {
+    throw Exception('参考音频最多 6 段');
+  }
+
+  final content = <Map<String, dynamic>>[
+    <String, dynamic>{'type': 'text', 'text': text},
+  ];
+  if (img.isNotEmpty) {
+    content.add(<String, dynamic>{
+      'type': 'image_url',
+      'image_url': <String, dynamic>{'url': img},
+      'role': 'reference_image',
+    });
+  }
+  for (final a in refs) {
+    content.add(<String, dynamic>{
+      'type': 'audio_url',
+      'audio_url': <String, dynamic>{'url': a},
+      'role': 'reference_audio',
+    });
+  }
+
+  final fmt = <String>{'wav', 'mp3', 'pcm', 'ogg_opus'}.contains(outputFormat)
+      ? outputFormat
+      : 'mp3';
+  final rate = <int>[8000, 16000, 24000, 32000, 44100, 48000].contains(sampleRate)
+      ? sampleRate
+      : 44100;
+
+  final body = <String, dynamic>{
+    'model': model,
+    'content': content,
+    'output_format': fmt,
+    'audio_config': <String, dynamic>{
+      'sample_rate': rate,
+      'speech_rate': speechRate.clamp(-50, 100),
+      'loudness_rate': loudnessRate.clamp(-50, 100),
+      'pitch_rate': pitchRate.clamp(-12, 12),
+    },
+    'watermark': watermark,
+  };
+  if (subtitles && fmt != 'pcm') {
+    body['include'] = <String>['subtitles.srt'];
+  }
+
+  final cfg = getDbConfig();
+  final key = cfg.apiKey.trim().isNotEmpty
+      ? cfg.apiKey.trim()
+      : cfg.audioGenApiKey.trim();
+  if (key.isEmpty) throw Exception('未配置方舟 API Key');
+
+  final res = await _httpRaw(
+    'POST',
+    '${dbBaseUrl(cfg)}/contents/generations',
+    headers: _jsonHeaders(key),
+    body: utf8.encode(jsonEncode(body)),
+    timeout: const Duration(minutes: 10),
+  );
+  if (res.code != 200) {
+    throw Exception('Seed Audio 生成失败：${_errFromBytes(res.bytes)}');
+  }
+  final j = asMap(jsonDecode(utf8.decode(res.bytes, allowMalformed: true)));
+  final contentOut = asMap(j['content']);
+  final audios = contentOut['audios'];
+  String remoteUrl = '';
+  if (audios is List && audios.isNotEmpty) {
+    remoteUrl = mStr(asMap(audios.first), 'url');
+  }
+  if (remoteUrl.isEmpty) throw Exception('Seed Audio 未返回音频地址');
+
+  final dl = await _httpRaw('GET', remoteUrl,
+      timeout: const Duration(minutes: 3));
+  if (dl.code != 200 || dl.bytes.length < 200) {
+    throw Exception('生成音频下载失败（HTTP ${dl.code}）');
+  }
+  final mime = switch (fmt) {
+    'wav' => 'audio/wav',
+    'ogg_opus' => 'audio/ogg',
+    'pcm' => 'audio/pcm',
+    _ => 'audio/mpeg',
+  };
+  final meta = saveDbBlob(
+    dl.bytes,
+    'seed_audio_${fmtStamp14(DateTime.now())}.$fmt',
+    mime,
+    'audio',
+    source: 'seed-audio-1.5',
+    prompt: truncateRunes(text, 120),
+  );
+
+  // 字幕是次要产物：拿不到不影响出声，失败就留空
+  var srt = '';
+  final subs = contentOut['subtitles'];
+  if (subs is List) {
+    for (final s in subs) {
+      final sm = asMap(s);
+      if (mStr(sm, 'format') == 'srt') {
+        final u = mStr(sm, 'url');
+        if (u.isNotEmpty) {
+          try {
+            final sr = await _httpRaw('GET', u,
+                timeout: const Duration(seconds: 20));
+            if (sr.code == 200) {
+              srt = utf8.decode(sr.bytes, allowMalformed: true);
+            }
+          } catch (_) {}
+        }
+        break;
+      }
+    }
+  }
+
+  final usage = asMap(j['usage']);
+  return <String, dynamic>{
+    'success': true,
+    'file': _fileJson(meta),
+    'audioUrl': meta == null ? '' : '/api/ds-files/download?id=${meta.id}',
+    'format': fmt,
+    'durationMs': intArgDefault(usage, 'duration_ms', 0),
+    'srt': srt,
+  };
+}
+
+Future<void> handleDbSeedAudio(HttpRequest req) async {
+  final res = req.response;
+  if (req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  Map<String, dynamic> body;
+  try {
+    body = await readJsonBody(req);
+  } catch (_) {
+    await dsJSONErr(res, 400, '无效的请求体');
+    return;
+  }
+  try {
+    final audios = <String>[];
+    final rawAudios = body['audios'];
+    if (rawAudios is List) {
+      for (final a in rawAudios) {
+        final s = '$a'.trim();
+        if (s.isNotEmpty) audios.add(s);
+      }
+    }
+    final out = await dbSeedAudioGenerate(
+      prompt: mStr(body, 'prompt'),
+      imageDataUrl: mStr(body, 'image'),
+      referenceAudios: audios,
+      outputFormat: trimOr(mStr(body, 'outputFormat'), 'mp3'),
+      sampleRate: intArgDefault(body, 'sampleRate', 44100),
+      speechRate: intArgDefault(body, 'speechRate', 0),
+      loudnessRate: intArgDefault(body, 'loudnessRate', 0),
+      pitchRate: intArgDefault(body, 'pitchRate', 0),
+      subtitles: body['subtitles'] != false,
+      watermark: body['watermark'] == true,
+    );
+    await dsJSONOk(res, 200, out);
+  } catch (e) {
+    logp('❌ Seed Audio 生成错误: $e');
+    await dsJSONErr(res, 502, dbErrText(e));
+  }
+}
+
 Future<void> handleDbPodcast(HttpRequest req) async {  final res = req.response;
   if (req.method != 'POST') {
     await dsJSONErr(res, 405, 'Method not allowed');

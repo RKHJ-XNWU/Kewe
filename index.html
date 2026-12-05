@@ -102,6 +102,7 @@
                     <button class="dsc-more-item" id="dscGlobalSearchBtn" title="セッション検索"><span class="ic">🔍</span><span class="tx">セッション検索</span></button>
                     <button class="dsc-more-item" id="dscCosplayBtn" title="ロールプレイ"><span class="ic">🎭</span><span class="tx">ロールプレイ</span></button>
                     <button class="dsc-more-item" id="dscAnnounceBtn" title="お知らせ管理"><span class="ic">📢</span><span class="tx">お知らせ管理</span></button>
+                    <button class="dsc-more-item" id="dscSeedAudioBtn" title="Seed Audio 1.5 音声生成"><span class="ic">🎙️</span><span class="tx">Seed Audio 1.5</span></button>
                 </div>
             </div>
             <button class="dsc-icon-btn dsc-close-gone" id="dscCloseBtn" title="閉じる">✕</button>
@@ -246,6 +247,58 @@
 
         <div class="dsc-toast-wrap" id="dscToastWrap"></div>
 
+
+        <!-- Seed Audio 1.5 音声生成 -->
+        <div class="dsc-modal-overlay" id="dscSeedAudioOverlay">
+            <div class="dsc-modal" style="max-width:520px;">
+                <div class="dsc-modal-title">🎙️ Seed Audio 1.5</div>
+                <div class="dsc-modal-sub" style="margin-bottom:10px;">Seed Audio 1.5 は純音楽を生成できません。台詞を必ず含めてください</div>
+                <div class="dsc-field">
+                    <textarea id="dscSeedPrompt" rows="5" placeholder="台詞を含む提示詞を入力（例：若い女性が…「こんにちは」）" style="resize:vertical;min-height:110px;"></textarea>
+                </div>
+                <div class="dsc-seed-row">
+                    <label class="dsc-btn ghost dsc-seed-file">
+                        📷 画像を選択
+                        <input type="file" id="dscSeedImageFile" accept="image/*" hidden>
+                    </label>
+                    <span id="dscSeedImageName" class="dsc-seed-name">参考画像（任意）</span>
+                    <button type="button" class="dsc-btn ghost" id="dscSeedImageClear" style="display:none;">🗑️ 画像を削除</button>
+                </div>
+                <img id="dscSeedImagePreview" class="dsc-seed-preview" alt="" style="display:none;">
+                <div class="dsc-seed-row">
+                    <label class="dsc-seed-label">形式
+                        <select id="dscSeedFormat" class="dsc-seed-select">
+                            <option value="mp3">mp3</option>
+                            <option value="wav">wav</option>
+                        </select>
+                    </label>
+                    <label class="dsc-seed-label">語速
+                        <select id="dscSeedRate" class="dsc-seed-select">
+                            <option value="-20">-20</option>
+                            <option value="0" selected>0</option>
+                            <option value="20">+20</option>
+                            <option value="50">+50</option>
+                        </select>
+                    </label>
+                </div>
+                <div id="dscSeedStatus" class="dsc-seed-status"></div>
+                <div id="dscSeedResult" class="dsc-seed-result" style="display:none;">
+                    <div class="dsc-seed-result-title">生成結果</div>
+                    <audio id="dscSeedAudio" controls style="width:100%;"></audio>
+                    <div class="dsc-seed-row" style="margin-top:8px;">
+                        <a id="dscSeedDownload" class="dsc-btn ghost" download>ダウンロード</a>
+                    </div>
+                    <details id="dscSeedSubsBox" style="display:none;margin-top:8px;">
+                        <summary>字幕</summary>
+                        <pre id="dscSeedSubs" class="dsc-seed-subs"></pre>
+                    </details>
+                </div>
+                <div class="dsc-modal-footer">
+                    <button class="dsc-btn ghost" id="dscSeedClose">閉じる</button>
+                    <button class="dsc-btn primary" id="dscSeedGo">🎵 音声を生成</button>
+                </div>
+            </div>
+        </div>
         <!-- 設定ダイアログ -->
         <div class="dsc-modal-overlay" id="dscSettingsOverlay">
             <div class="dsc-modal dsc-settings-modal">
@@ -1028,6 +1081,7 @@
 <script src="dsc-vocab.js?v=20261203-i18nfull3"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-doubao.js?v=20261203-callfix1"></script>
+<script src="dsc-seed-audio.js?v=20261205-seedaudio1"></script>
 <script src="audio-pcm.js?v=20261205-voicesink1"></script>
 <script src="kewe-voice-out.js?v=20261205-safetop1"></script>
 <script src="dsc-realtime-video.js?v=20261204-audiopipe3"></script>

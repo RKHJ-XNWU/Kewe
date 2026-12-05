@@ -83,6 +83,14 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **主聊天朗读切后台仍被掐**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext 缓冲直出，页面一隐藏就被挂起，和 Edge TTS 的 `<audio>` 是两套链路。现在 `playTTSChunks` 记录本轮原文与语种，`visibilitychange` 一进后台就把整段文本 POST 到 `/api/doubao/tts/speak`，由 Termux 侧合成播放；停止/切换消息/关闭应用同步 `/api/doubao/tts/stop`，并用 `ttsGen` 代际号防止把上一轮已停的内容重读。
 - **音色映射**：后台朗读按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
 
+## 本次新增（2026-12-05 第 4 轮：Seed Audio 1.5 音频生成）
+
+- **接入方舟新模型**：火山方舟音频生成 1.5（`doubao-seed-audio-1-5-261128`），走 `POST /api/v3/contents/generations`，不再走旧版 OpenSpeech。后端新增 `dbSeedAudioGenerate()` 与路由 `/api/doubao/seed-audio`；API Key 读方舟配置，`apiKey` 为空时回退 `audioGenApiKey`。
+- **支持参考图生音频（TI2A）**：图片以 `role: reference_image` 进入 `content[]`，前端先把图片裁到上游允许的宽高比 0.4–2.5、最长边压到 1600px 再转 JPEG 上传，避免 10MB / 比例不合格被 400。图片与参考音频互斥（上游硬约束），二者同时传会被后端直接拒绝。
+- **如实落地两条硬限制**：提示词去掉空白后为空即报「台词不能为空：不支持纯音乐」；模型只按写明的台词出声，不会自动补台词，界面上方常驻提示，不做「纯音乐」按钮。
+- **可选参数**：`output_format`（mp3/wav/pcm/ogg_opus，非法值回落 mp3）、`audio_config`（采样率白名单、语速 −50~100、音量 −50~100、音调 −12~12，越界自动夹取）、`include: subtitles.srt`（pcm 不带字幕）。生成结果落本地音频库并返回 `/api/ds-files/download?id=…`，字幕为次要产物，拉取失败不影响出声。
+- **入口与多语言**：顶栏 ⋯ 菜单新增「Seed Audio 1.5」，弹窗含提示词、参考图预览/删除、格式、语速、结果播放器、下载与字幕；六语词条同步补齐（`i18n_dict_test` 2332 项、`i18n_locales_test` 1608 项通过）。新增 `tool/seed_audio_test.js` 49 项静态断言，全部 JS/Dart 测试与 `dart analyze` 通过。
+
 ## 多语言能力边界（2026-12-03 核对）
 
 - **界面 / 交互语言：六语 100% 覆盖**：简体中文、日本語、English、한국어、Русский、Français。登录页、主界面、设置、模型选择、附件、公告、论坛、单词本、豆包通话/同传面板全部走同一套词条；当前完整词典 2308 条，六语键集合一致、无汉字/假名残留（en/ko/ru/fr；登录页品牌「KEWE / 聚维」除外）。登录页已支持 `?lang=` 首屏直达，不会先闪中文/日文。回归：`node tool/i18n_dict_test.js`（2308 条）+ `node tool/i18n_ui_regression_test.js` 均通过。

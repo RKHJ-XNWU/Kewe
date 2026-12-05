@@ -1601,4 +1601,15 @@ I18N.add('fr',`
     用語集「{0}」を削除しますか？|Supprimer le glossaire « {0} » ?
     ⚠️ 用語集が存在しません|⚠️ Le glossaire n'existe pas
     用語集を削除しました|Glossaire supprimé
+    台詞を含む提示詞を入力（例：若い女性が…「こんにちは」）|Saisissez un prompt contenant les répliques (ex. une jeune femme… « Bonjour »)
+    参考画像（任意）|Image de référence (facultatif)
+    音声を生成|Générer l'audio
+    生成中…|Génération…
+    画像を処理中…|Traitement de l'image…
+    台詞を入力してください|Veuillez saisir les répliques
+    形式|Format
+    語速|Vitesse
+    生成結果|Résultat
+    字幕|Sous-titres
+    Seed Audio 1.5 は純音楽を生成できません。台詞を必ず含めてください|Seed Audio 1.5 ne génère pas de musique pure ; le prompt doit contenir des répliques
 `);
