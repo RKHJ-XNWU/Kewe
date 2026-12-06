@@ -99,7 +99,11 @@ function load(env) {
     ok(ready === true, 'SDP 交换成功 ready=true');
     ok(env.FakePC.instances.length === 2, '两个 PeerConnection 组成回环');
     ok(env.FakePC.instances[0].track === track, '发送端挂上了音频轨');
+    ok(typeof out.resume === 'function' && typeof out.el.onpause === 'function',
+       '隐藏 audio 暴露 resume 且监听 pause');
+    ok(out.resume() === true, '运行中 resume 返回 true');
     out.close();
+    ok(out.resume() === false, 'close 后 resume 返回 false');
     ok(env.appended.length === 0, 'close() 移除元素');
     ok(env.FakePC.instances.every((p) => p.closed), 'close() 关闭两条 PeerConnection');
   }
@@ -219,9 +223,9 @@ function load(env) {
     ok(!/requestLocalPlayback\(true\)/.test(dup), '语音通话不再交给后端播放');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     ok(html.includes('kewe-voice-out.js'), '页面已加载回环模块');
-    ok(html.includes('dsc-duplex.js?v=20261205-loud6'), '语音通话脚本版本已刷新');
-    ok(html.includes('dsc-interpret.js?v=20261206-fix7'), '同传脚本版本已刷新');
-    ok(html.includes('dsc-realtime-video.js?v=20261206-fix7'), '视频通话脚本版本已刷新');
+    ok(html.includes('dsc-duplex.js?v=20261206-callstable1'), '语音通话脚本版本已刷新');
+    ok(html.includes('dsc-interpret.js?v=20261206-callstable1'), '同传脚本版本已刷新');
+    ok(html.includes('dsc-realtime-video.js?v=20261206-callstable1'), '视频通话脚本版本已刷新');
     const css = fs.readFileSync(path.join(__dirname, '..', 'kewe-ui.css'), 'utf8');
     const base = /#deepseekChatApp \.dsc-topbar \{[^}]*\}/.exec(css);
     ok(!!base && !/safe-area-inset-top/.test(base[0]), '顶栏基础规则不再叠视口安全区');

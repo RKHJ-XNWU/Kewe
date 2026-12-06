@@ -141,6 +141,8 @@
         wakeLock: null,
         micWatchdog: null,
         micBusy: false,
+        micLastAt: 0,
+        micMuteAt: 0,
         // ★ 防抢答（2026-12-03）：本地人声判定 + 新一轮回复的观察窗。
         //   服务端判停只认静音时长，用户读长句/唱歌时的句中停顿会被误判成
         //   “说完了”，于是话没说完豆包就开口。这里用本地麦克风能量做二次确认：
@@ -946,6 +948,8 @@
             return;
         }
         V.micStream = mic;
+        V.micLastAt = Date.now();
+        bindMicTrack(mic);
         try { initAudio(mic); } catch (e) {
             V.connecting = false;
             vcToast(tr('micFail', e && e.message ? e.message : e), 'error');
@@ -1087,19 +1091,64 @@
         V.micWatchdog = null;
     }
 
-    async function ensureMicAlive() {
-        if (V.micBusy) return;
-        var live = false;
+    function bindMicTrack(stream) {
+        if (!stream || !stream.getAudioTracks) return;
         try {
-            live = !!(V.micStream && V.micStream.getAudioTracks().some(function (t) {
-                return t.readyState === 'live';
-            }));
+            stream.getAudioTracks().forEach(function (t) {
+                var syncMute = function () { V.micMuteAt = t.muted ? Date.now() : 0; };
+                syncMute();
+                t.addEventListener('ended', function () {
+                    if (V.micStream === stream) ensureMicAlive();
+                });
+                t.addEventListener('mute', function () {
+                    syncMute();
+                    if (V.micStream === stream) setTimeout(ensureMicAlive, 500);
+                });
+                t.addEventListener('unmute', function () {
+                    syncMute();
+                    if (V.micStream === stream) resumeAudio();
+                });
+            });
         } catch (e) {}
-        if (live) {
+    }
+
+    function rebuildMicGraph(stream) {
+        if (!V.ac || V.ac.state === 'closed') {
+            initAudio(stream);
+            return;
+        }
+        try { if (V.src) V.src.disconnect(); } catch (e) {}
+        try {
+            if (V.proc) {
+                V.proc.onaudioprocess = null;
+                V.proc.disconnect();
+            }
+        } catch (e) {}
+        try { if (V.micSink) V.micSink.disconnect(); } catch (e) {}
+        V.src = V.ac.createMediaStreamSource(stream);
+        V.proc = V.ac.createScriptProcessor(2048, 1, 1);
+        V.proc.onaudioprocess = onAudioProcess;
+        V.src.connect(V.proc);
+        V.micSink = V.ac.createGain();
+        V.micSink.gain.value = 0.0001;
+        V.proc.connect(V.micSink);
+        V.micSink.connect(V.ac.destination);
+    }
+
+    async function ensureMicAlive() {
+        if ((!V.active && !V.connecting) || V.micBusy) return;
+        var track = null;
+        try { track = V.micStream && V.micStream.getAudioTracks && V.micStream.getAudioTracks()[0]; } catch (e) {}
+        // 静音时刻意没有 onaudioprocess，不能把“无回调”当成掉麦；
+        // 只要 track 还 live 且没有被系统静音就保留。
+        var recent = !V.micOn || (V.micLastAt && Date.now() - V.micLastAt < 4000);
+        var ctxOk = !!(V.ac && V.ac.state !== 'closed' && V.src && V.proc);
+        var mutedTooLong = !!(track && track.muted && V.micMuteAt &&
+            Date.now() - V.micMuteAt > 1200);
+        if (track && track.readyState === 'live' && !mutedTooLong && ctxOk && recent) {
             resumeAudio();
             return;
         }
-        if (!V.active && !V.connecting) return;
         V.micBusy = true;
         try {
             var mic = await navigator.mediaDevices.getUserMedia({
@@ -1112,17 +1161,19 @@
                 },
                 video: false
             });
+            if (!V.active && !V.connecting) {
+                try { mic.getTracks().forEach(function (t) { t.stop(); }); } catch (eStop) {}
+                return;
+            }
             var old = V.micStream;
             V.micStream = mic;
-            if (V.ac && V.proc) {
-                try { if (V.src) V.src.disconnect(); } catch (e) {}
-                V.src = V.ac.createMediaStreamSource(mic);
-                V.src.connect(V.proc);
-                if (V.ac.state === 'suspended') V.ac.resume();
-            } else {
-                initAudio(mic);
-            }
-            try { if (old) old.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+            V.micLastAt = Date.now();
+            try { mic.getAudioTracks().forEach(function (t) { t.enabled = V.micOn; }); } catch (eMute) {}
+            bindMicTrack(mic);
+            if (V.ac && V.ac.state !== 'closed' && V.proc) rebuildMicGraph(mic);
+            else initAudio(mic);
+            try { if (old) old.getTracks().forEach(function (t) { t.stop(); }); } catch (eOld) {}
+            resumeAudio();
             setCenterStatus(tr('listening'));
         } catch (e) {
             setCenterStatus(tr('micFail', e && e.message ? e.message : e));
@@ -1187,7 +1238,9 @@
         // ScriptProcessor 只负责取数，输出必须是静音负载；直接接 destination
         // 在部分 Android WebView 上会把麦克风干声漏回扬声器，听起来像电流/啸叫。
         var micSink = V.ac.createGain();
-        micSink.gain.value = 0;
+        // 不能精确为 0：安卓 Chromium 会优化掉恒静音分支，采集回调随后停止。
+        // 1e-4 ≈ -80dBFS，听不见，但能保证音频图持续拉取 ScriptProcessor。
+        micSink.gain.value = 0.0001;
         V.proc.connect(micSink);
         micSink.connect(V.ac.destination);
         V.micSink = micSink;
@@ -1248,6 +1301,8 @@
     function resumeAudio() {
         try { if (V.ac && V.ac.state === 'suspended' && V.ac.resume) V.ac.resume(); } catch (e) {}
         try { if (V.playCtx && V.playCtx.state === 'suspended' && V.playCtx.resume) V.playCtx.resume(); } catch (e) {}
+        // 回环 <audio> 可能被 Android 单独 pause；AudioContext 正常不代表有声。
+        try { if (V.voiceOut && V.voiceOut.resume) V.voiceOut.resume(); } catch (e) {}
         resolveVideoPlayOut();
         resumeBgAnchor();
     }
@@ -1335,6 +1390,7 @@
 
     function onAudioProcess(ev) {
         if (!V.active || !V.micOn) return;
+        V.micLastAt = Date.now();
         if (V.skipFrames > 0) { V.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, V.inRate, IN_RATE);
@@ -3405,8 +3461,10 @@
             } catch (e1) {}
             if (!document.hidden) {
                 requestWakeLock();
-                ensureMicAlive();
             }
+            // 后台同样检查麦克风轨：部分 Android WebView 切后台会结束
+            // track 或置为 muted，等回前台再补就晚了。
+            ensureMicAlive();
             // 通话音频固定由前端播放；切前后台都让后端保持 remote，
             // 避免 Termux 播放器被系统杀死后不断报错。
             requestLocalPlayback(false);

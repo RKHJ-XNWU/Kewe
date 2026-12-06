@@ -99,7 +99,7 @@ test('video audio avoids clipping and mic bleed', () => {
     assert(js.includes('KeweVoiceOut.create'), 'video call must use the voice-call audio stream');
     assert(!/requestLocalPlayback\(true\)/.test(js), 'video call must never hand playback to Termux');
     assert(js.includes('var micSink = V.ac.createGain()'), 'mic processor needs a silent sink');
-    assert(/micSink\.gain\.value = 0/.test(js), 'mic sink must be zero gain');
+    assert(/micSink\.gain\.value = 0\.0001/.test(js), 'mic sink must be near-zero, not exact zero');
     assert(!/V\.proc\.connect\(V\.ac\.destination\)/.test(js), 'mic must never monitor to speakers');
     // ★ 2026-12-03 唱歌杂音修复：4:1 压缩器会把持续音乐压出嗡动杂音，
     //   改为只削峰值的限峰器（-2.5dB / 20:1），动态保留、峰值不溢出。

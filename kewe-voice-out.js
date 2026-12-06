@@ -135,6 +135,52 @@
         var failed = false;
         var gotTrack = false;
         var trackTimer = null;
+        var lastResumeAt = 0;
+        var resumeTimer = null;
+
+        function scheduleResume(delay) {
+            if (closed || resumeTimer) return;
+            try {
+                resumeTimer = global.setTimeout(function () {
+                    resumeTimer = null;
+                    tryPlay(false);
+                }, Math.max(20, delay || 200));
+            } catch (x) {}
+        }
+
+        // 隐藏 <audio> 在 Android 上会被音频焦点/后台策略单独暂停：
+        // WebRTC 回环和 AudioContext 都还活着，但这个元素一停，整通 AI
+        // 声音就断了。必须能主动 resume，并在 pause/stalled 时自动拉回。
+        function tryPlay(strict) {
+            if (closed) return;
+            var now = Date.now();
+            if (!strict && now - lastResumeAt < 200) {
+                scheduleResume(220 - (now - lastResumeAt));
+                return;
+            }
+            lastResumeAt = now;
+            try {
+                var p = el.play();
+                if (p && p.catch) {
+                    // 首次 ontrack 的播放被拒 = 自动播放策略/音频焦点失败，
+                    // 必须触发调用方回退；后续自动 resume 失败只静默重试，
+                    // 不能因为一次后台暂停就把整条回环拆掉。
+                    p.catch(function () {
+                        if (!strict && !closed) scheduleResume(500);
+                        else if (strict) fail();
+                    });
+                }
+            } catch (x) {
+                if (strict) fail();
+                else scheduleResume(500);
+            }
+        }
+
+        // 不要用 addEventListener：旧 WebView 的 <audio> 事件绑定差异较大，
+        // 直接挂属性在所有 Chromium/WebView 都生效。
+        el.onpause = function () { if (!closed) { try { global.setTimeout(tryPlay, 80); } catch (x) {} } };
+        el.onstalled = function () { if (!closed) { try { global.setTimeout(tryPlay, 120); } catch (x) {} } };
+        el.onended = function () { if (!closed) { try { global.setTimeout(tryPlay, 80); } catch (x) {} } };
 
         function fail() {
             if (failed || closed) return;
@@ -160,13 +206,25 @@
             var s = (e.streams && e.streams[0]) || new global.MediaStream([e.track]);
             try {
                 el.srcObject = s;
-                var p = el.play();
-                if (p && p.catch) p.catch(fail);
-                else if (!p) fail();
+                tryPlay(true);
             } catch (x) { fail(); }
         };
+        var discTimer = null;
         pc2.onconnectionstatechange = function () {
-            if (pc2.connectionState === 'failed' || pc2.connectionState === 'closed') fail();
+            var st = pc2.connectionState;
+            if (st === 'failed' || st === 'closed') { fail(); return; }
+            if (st === 'disconnected') {
+                if (discTimer) return;
+                discTimer = global.setTimeout(function () {
+                    discTimer = null;
+                    if (!closed && pc2.connectionState !== 'connected') fail();
+                }, 1500);
+                return;
+            }
+            if (st === 'connected') {
+                if (discTimer) { try { global.clearTimeout(discTimer); } catch (x) {} discTimer = null; }
+                tryPlay();
+            }
         };
 
         tracks.forEach(function (t) { try { pc1.addTrack(t, stream); } catch (x) {} });
@@ -174,6 +232,8 @@
         function close(stopTracks) {
             if (!closed) {
                 closed = true;
+                if (discTimer) { try { global.clearTimeout(discTimer); } catch (x) {} discTimer = null; }
+                if (resumeTimer) { try { global.clearTimeout(resumeTimer); } catch (x) {} resumeTimer = null; }
                 try { el.pause(); } catch (x) {}
                 try { el.srcObject = null; } catch (x) {}
                 try { if (el.parentNode) el.parentNode.removeChild(el); } catch (x) {}
@@ -220,6 +280,7 @@
                 if (!speakerOk) {
                     try { console.warn('[VOICE-OUT] 外放锁定失败，保留默认通话音频输出'); } catch (x) {}
                 }
+                tryPlay();
                 return true;
             })
             .catch(function (e) {
@@ -228,7 +289,11 @@
                 return false;
             });
 
-        return { el: el, ready: ready, close: close, isClosed: function () { return closed; } };
+        return {
+            el: el, ready: ready, close: close,
+            resume: function () { tryPlay(); return !closed; },
+            isClosed: function () { return closed; }
+        };
     }
 
     global.KeweVoiceOut = {

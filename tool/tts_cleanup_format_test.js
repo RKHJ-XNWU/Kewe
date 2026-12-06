@@ -80,8 +80,8 @@ has(backup, 'startBackupTmpJanitor', '备份临时目录运行期巡检');
 has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 
 const html = read('index.html');
-has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
-has(html, 'kewe-voice-out.js?v=20261205-loud6', '通话回环缓存已刷新');
+has(html, 'audio-pcm.js?v=20261206-callstable1', '音频管线缓存已刷新');
+has(html, 'kewe-voice-out.js?v=20261206-callstable1', '通话回环缓存已刷新');
 has(html, 'dsc-doubao.js?v=20261206-fix7', '翻译/音频生成脚本缓存已刷新');
 has(html, 'deepseek-chat.js?v=20261206-noautofill1', '消息朗读脚本缓存已刷新');
 has(read('dsc-duplex.js'), 'forceSpeaker: false', '语音通话先保证默认出声，不强制切外放');

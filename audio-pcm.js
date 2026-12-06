@@ -24,7 +24,11 @@
 
     var DEFAULT_RATE = 24000;
     var BASE_LEAD = 0.020;        // 最小提前量 20ms，与同传基线一致
+    var INITIAL_LEAD = 0.060;     // 起播预缓冲：先垫 60ms，吸收移动网络抖动
     var MAX_LEAD = 0.180;         // 弱网时最多攒到 180ms，不再无上限抬
+    var LEAD_STEP = 0.020;        // 每次真实欠载增加 20ms 预缓冲
+    var LEAD_DECAY = 0.0005;      // 稳定后每块回退 0.5ms，逐步恢复低延迟
+    var LEAD_DECAY_AFTER = 2500;  // 连续 2.5 秒不欠载才允许回退
     var MAX_PAD_SEC = 0.500;      // 单次补静音硬上限：任何异常状态都不许申请超大缓冲
     var FADE_IN_MS = 6;
     var FADE_OUT_MS = 3;
@@ -159,6 +163,10 @@
             nextTime: 0,
             prevEnd: 0,
             lastTail: null,
+            lead: INITIAL_LEAD,
+            fresh: true,
+            lastUnderrunAt: 0,
+            lastDecayAt: 0,
             sources: [],
             stats: { underruns: 0, seams: 0, tails: 0, frames: 0, bytes: 0, agc: 0 },
             rateNote: '',
@@ -175,9 +183,20 @@
     }
 
     /// 真实播放时长窗口（墙钟毫秒），供上层做回声门控。
+    /// AudioContext.currentTime 是渲染时钟；声音真正到扬声器还要经过
+    /// 系统输出缓冲（outputLatency/baseLatency）。不补这一段，回声门控
+    /// 会提前结束，AI 自己的外放会被当成用户说话，触发抢答/取消。
+    function outputLatency(pipe) {
+        var ctx = pipe && pipe.ctx;
+        if (!ctx) return 0;
+        var v = Number(ctx.outputLatency);
+        if (!(v >= 0)) v = Number(ctx.baseLatency);
+        return (v >= 0 && isFinite(v)) ? v : 0;
+    }
+
     function playUntil(pipe) {
         var left = Math.max(0, pipe.nextTime - nowOf(pipe));
-        return Date.now() + left * 1000;
+        return Date.now() + left * 1000 + outputLatency(pipe) * 1000;
     }
 
     function push(pipe, b64, meta) {
@@ -224,10 +243,21 @@
         //   仍停在 0，之后每一帧都在同一处抛错 —— 字幕照常、声音永久消失。
         //   这里以播放时钟为锚点，补白最多 BASE_LEAD，并给单次补白设硬上限。
         if (pipe.nextTime < now + 0.008) {
-            var target = now + BASE_LEAD;
+            // 真实欠载（不是首次起播）：上一块已经排到 currentTime 之前。
+            // 先抬高自适应预缓冲，再把时间轴补到 now+lead；下次网络抖动
+            // 有更大余量，不会每 20ms 掉一块。
+            // stop()/reset() 是主动清队列，不是网络欠载：下一次 push
+            // 必须重新起播，不能把这段人为空档算成抖动，否则预缓冲会
+            // 每轮回复都涨 20ms，最后整通电话多出 180ms 延迟。
+            var late = !pipe.fresh && pipe.nextTime >= 0 && (now - pipe.nextTime) > 0.004;
+            if (late) {
+                pipe.stats.underruns++;
+                pipe.lastUnderrunAt = Date.now();
+                pipe.lead = Math.min(MAX_LEAD, (pipe.lead || INITIAL_LEAD) + LEAD_STEP);
+            }
+            var target = now + (pipe.lead || INITIAL_LEAD);
             var anchor = pipe.nextTime > now ? pipe.nextTime : now;
             if (target > anchor + 1e-4) {
-                pipe.stats.underruns++;
                 // 用一个静音块占住这段时间轴，保证后续块严格连续
                 var padLen = Math.round((target - anchor) * ctxRate);
                 var maxPad = Math.round(ctxRate * MAX_PAD_SEC);
@@ -244,7 +274,14 @@
                 }
                 pipe.nextTime = target;
             }
+        } else if (pipe.lead > BASE_LEAD && pipe.lastUnderrunAt &&
+                   Date.now() - pipe.lastUnderrunAt > LEAD_DECAY_AFTER &&
+                   Date.now() - pipe.lastDecayAt > 500) {
+            // 连续稳定一段时间后缓慢回退预缓冲，避免长期多出 180ms 延迟。
+            pipe.lastDecayAt = Date.now();
+            pipe.lead = Math.max(BASE_LEAD, pipe.lead - LEAD_DECAY);
         }
+        pipe.fresh = false;
         var start = pipe.nextTime;
         var gap = start - (pipe.prevEnd || 0);
         var jump = (pipe.lastTail === null) ||
@@ -279,6 +316,7 @@
         // ★ 停止后时间轴对齐「当前播放时钟」，绝不归零：
         //   归零会让下一帧把整通电话已过去的时长当成待补静音（见 push 内说明）。
         pipe.nextTime = (ctx && ctx.currentTime) || 0;
+        pipe.fresh = true;
         pipe.prevEnd = 0;
         pipe.lastTail = null;
         if (!list.length) {
@@ -317,6 +355,7 @@
         pipe.sources = [];
         // ★ 同上：清积压只清队列，时间轴要落在当前时钟，不能归零。
         pipe.nextTime = pipe.ctx.currentTime || 0;
+        pipe.fresh = true;
         pipe.prevEnd = 0;
         pipe.lastTail = null;
         var dropped = 0;
@@ -370,6 +409,7 @@
         decode: decode,
         constants: {
             DEFAULT_RATE: DEFAULT_RATE, BASE_LEAD: BASE_LEAD, MAX_LEAD: MAX_LEAD,
+            INITIAL_LEAD: INITIAL_LEAD, LEAD_STEP: LEAD_STEP,
             MAX_PAD_SEC: MAX_PAD_SEC,
             FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: JUMP_DELTA,
             LIMITER: LIMITER, AGC: AGC

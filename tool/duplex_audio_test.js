@@ -9,7 +9,7 @@ const assert = require('assert');
 const vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '..', 'dsc-duplex.js'), 'utf8');
 assert(src.includes('D.micSink'), 'duplex mic sink must exist');
-assert(/D\.micSink\.gain\.value = 0/.test(src), 'duplex mic sink must be zero gain');
+assert(/D\.micSink\.gain\.value = 0\.0001/.test(src), 'duplex mic sink must be near-zero, not exact zero');
 assert(!/D\.proc\.connect\(D\.ctx\.destination\)/.test(src), 'duplex mic must never monitor to speakers');
 assert(src.includes('ensurePlayGraph'), 'duplex playback graph must exist');
 // ★ 2026-12-03：-8dB / 3:1 压缩器在唱歌时会把音乐反复压起压落（杂音），

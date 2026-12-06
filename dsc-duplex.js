@@ -57,6 +57,11 @@
         localAudioRetry: 0,
         stream: null,
         ctx: null,
+        lastAudioAt: 0,
+        micMuteAt: 0,
+        micBusy: false,
+        micWatchdog: null,
+        bgPulse: null,
         bgAnchor: null,
         src: null,
         proc: null,
@@ -285,6 +290,7 @@
 
     function onAudioProcess(ev) {
         if (!D.active || !D.micOn) return;
+        D.lastAudioAt = Date.now();
         // 打断后的回声窗口：丢弃指定帧数，避免 AI 回声被服务端误判
         if (D.skipFrames > 0) { D.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
@@ -813,7 +819,10 @@
             // 直接接 destination 会在部分 Android WebView 把麦克风干声
             // 漏回扬声器，听感就是持续电流声/啸叫。
             D.micSink = D.ctx.createGain();
-            D.micSink.gain.value = 0;
+            // 不能设成精确 0：Chromium 会把“输出恒为静音”的分支优化掉，
+            // onaudioprocess 在首包后停止触发，表现就是 AI 说两句就再也听不到。
+            // 1e-4 约 -80dBFS，人耳不可闻，但足以让音频图持续拉取采集节点。
+            D.micSink.gain.value = 0.0001;
             D.proc.connect(D.micSink);
             D.micSink.connect(D.ctx.destination);
             D.playCtx = new AC();
@@ -826,6 +835,9 @@
             keepAlive(D.playCtx);
             resumeAudio();
             startBgAnchor();
+            bindMicTrack(D.stream);
+            startMicWatchdog();
+            startBgPulse();
         } catch (e) {
             uiBubble('sys', T('音声処理の初期化に失敗しました：{0}', e.message || e));
             cleanup();
@@ -923,7 +935,128 @@
     function resumeAudio() {
         try { if (D.ctx && D.ctx.state === 'suspended' && D.ctx.resume) D.ctx.resume(); } catch (e) {}
         try { if (D.playCtx && D.playCtx.state === 'suspended' && D.playCtx.resume) D.playCtx.resume(); } catch (e) {}
+        // 隐藏的 WebRTC 回环 <audio> 会被 Android 单独暂停：AudioContext
+        // 还在 running，但元素不播，整通 AI 声音就断。每次恢复音频都把它拉回。
+        try { if (D.voiceOut && D.voiceOut.resume) D.voiceOut.resume(); } catch (e) {}
         resumeBgAnchor();
+    }
+
+    // ------------------------------------------------------------
+    // 麦克风保活
+    // ------------------------------------------------------------
+    function bindMicTrack(stream) {
+        if (!stream || !stream.getAudioTracks) return;
+        try {
+            stream.getAudioTracks().forEach(function (t) {
+                var syncMute = function () { D.micMuteAt = t.muted ? Date.now() : 0; };
+                syncMute();
+                t.addEventListener('ended', function () {
+                    if (D.stream === stream) ensureMicAlive();
+                });
+                t.addEventListener('mute', function () {
+                    syncMute();
+                    if (D.stream === stream) setTimeout(ensureMicAlive, 500);
+                });
+                t.addEventListener('unmute', function () {
+                    syncMute();
+                    if (D.stream === stream) resumeAudio();
+                });
+            });
+        } catch (e) {}
+    }
+
+    function createMicGraph(stream) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!D.ctx || D.ctx.state === 'closed') {
+            D.ctx = new AC();
+            D.inRate = D.ctx.sampleRate || 48000;
+            keepAlive(D.ctx);
+        }
+        var oldStream = D.stream;
+        var oldSrc = D.src;
+        var oldProc = D.proc;
+        var oldSink = D.micSink;
+        try { if (oldProc) { oldProc.onaudioprocess = null; oldProc.disconnect(); } } catch (e) {}
+        try { if (oldSrc) oldSrc.disconnect(); } catch (e) {}
+        try { if (oldSink) oldSink.disconnect(); } catch (e) {}
+        D.src = D.ctx.createMediaStreamSource(stream);
+        D.proc = D.ctx.createScriptProcessor(2048, 1, 1);
+        D.proc.onaudioprocess = onAudioProcess;
+        D.src.connect(D.proc);
+        D.micSink = D.ctx.createGain();
+        D.micSink.gain.value = 0.0001;
+        D.proc.connect(D.micSink);
+        D.micSink.connect(D.ctx.destination);
+        D.stream = stream;
+        D.lastAudioAt = Date.now();
+        try { stream.getAudioTracks().forEach(function (t) { t.enabled = D.micOn; }); } catch (eMute) {}
+        bindMicTrack(stream);
+        try { if (oldStream && oldStream !== stream) oldStream.getTracks().forEach(function (t) { t.stop(); }); } catch (eOld) {}
+    }
+
+    function startMicWatchdog() {
+        stopMicWatchdog();
+        D.micWatchdog = setInterval(function () {
+            if (!D.active && !D.connecting) return;
+            ensureMicAlive();
+        }, 2500);
+    }
+
+    function stopMicWatchdog() {
+        if (D.micWatchdog) clearInterval(D.micWatchdog);
+        D.micWatchdog = null;
+    }
+
+    async function ensureMicAlive() {
+        if ((!D.active && !D.connecting) || D.micBusy) return;
+        var track = null;
+        try { track = D.stream && D.stream.getAudioTracks && D.stream.getAudioTracks()[0]; } catch (e) {}
+        var recent = !D.micOn || (D.lastAudioAt && Date.now() - D.lastAudioAt < 4000);
+        var ctxOk = !!(D.ctx && D.ctx.state !== 'closed' && D.src && D.proc);
+        // muted 是安卓切后台/音频焦点被抢时最常见的状态：readyState 仍是
+        // live，回调也可能继续给静音，只有 muted 能如实说明“麦克风没进来”。
+        var mutedTooLong = !!(track && track.muted && D.micMuteAt &&
+            Date.now() - D.micMuteAt > 1200);
+        if (track && track.readyState === 'live' && !mutedTooLong && ctxOk && recent) {
+            resumeAudio();
+            return;
+        }
+        D.micBusy = true;
+        try {
+            var stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: false,
+                    channelCount: 1
+                }
+            });
+            if (!D.active && !D.connecting) {
+                try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (eStop) {}
+                return;
+            }
+            createMicGraph(stream);
+            resumeAudio();
+            uiStatus(T('聞き取り中…'), 'listening');
+        } catch (e) {
+            uiStatus(T('マイク使用不可'), '');
+        } finally {
+            D.micBusy = false;
+        }
+    }
+
+    function startBgPulse() {
+        if (D.bgPulse) return;
+        D.bgPulse = setInterval(function () {
+            if (!D.active && !D.connecting) return;
+            resumeAudio();
+            ensureMicAlive();
+        }, 8000);
+    }
+
+    function stopBgPulse() {
+        if (D.bgPulse) clearInterval(D.bgPulse);
+        D.bgPulse = null;
     }
 
     // 隐藏的 <audio> 播放几乎无声的 MediaStream：Android Chrome 不会把
@@ -975,6 +1108,8 @@
     }
 
     function cleanup() {
+        stopMicWatchdog();
+        stopBgPulse();
         stopBgAnchor();
         try { if (D.proc) { D.proc.onaudioprocess = null; D.proc.disconnect(); } } catch (e) {}
         D.proc = null;
@@ -1268,20 +1403,29 @@
     // 后端 Termux 播放器在后台会被系统杀死，留着这条路径只会制造
     // “一边报错一边继续读”的假象；页面切后台也保持前端音频链路。
     document.addEventListener('visibilitychange', function () {
-        if (!D.active) return;
+        if (!D.active && !D.connecting) return;
         // 切后台/回前台都清一次下行积压：后台期间解码照常推进，
         // 音频输出被系统挂起，回来时积压块会同时开播，听感就是杂音爆音。
         try {
             if (D.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(D.play);
         } catch (e0) {}
         resumeAudio();
+        // 后台也要检查：部分 WebView 在后台直接把 track 置为 muted/ended，
+        // 等回前台再补就晚了，AI 已经收不到这一整段话。
+        ensureMicAlive();
         // 通话音频固定由前端播放；切前后台都让后端保持 remote，
         // 避免 Termux 播放器被系统杀死后不断报错。
         if (!document.hidden) D.localAudioRetry = 0;
         requestLocalPlayback(false);
     });
     window.addEventListener('pageshow', function () {
-        if (D.active) resumeAudio();
+        if (D.active) { resumeAudio(); ensureMicAlive(); }
+    });
+    window.addEventListener('focus', function () {
+        if (D.active) { resumeAudio(); ensureMicAlive(); }
+    });
+    document.addEventListener('resume', function () {
+        if (D.active) { resumeAudio(); ensureMicAlive(); }
     });
 
     window.dscRtc = {

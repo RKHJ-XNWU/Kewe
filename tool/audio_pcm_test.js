@@ -110,7 +110,9 @@ const before = pipe.stats.underruns;
 ok(Pcm.push(pipe, chunk, { rate: 24000, bits: 16 }), '欠载后 push 仍成功');
 ok(pipe.stats.underruns === before + 1, '欠载被计数');
 const first = started[started.length - 1];
-ok(first.t >= ctx.currentTime + Pcm.constants.BASE_LEAD - 1e-6, '起播点落在 now+20ms，不再贴脸硬塞');
+ok(first.t >= ctx.currentTime + Pcm.constants.INITIAL_LEAD - 1e-6,
+   '起播点落在 now+初始预缓冲（60ms），不再贴脸硬塞');
+ok(pipe.lead > Pcm.constants.INITIAL_LEAD, '真实欠载后预缓冲自动抬高');
 ok(pipe.nextTime > first.t, '时间轴继续推进，没有停住');
 
 // ---------- 块尾淡出：末样本必须收敛到 0 ----------
@@ -163,7 +165,8 @@ ok(pl.nextTime > 0, 'stop 后 nextTime 仍是绝对播放时钟，不归零');
 ok(Pcm.push(pl, chunk, { rate: 24000, bits: 16 }), '90 分钟处打断后仍能继续出声');
 ok(maxBufLen <= cl.sampleRate * Pcm.constants.MAX_PAD_SEC + 1,
    '补静音块 ≤ 0.5s（实测 ' + maxBufLen + ' 样本），不随通话时长膨胀');
-ok(Math.abs(pl.nextTime - cl.currentTime) < 0.05, '时间轴继续贴着播放时钟推进');
+ok(Math.abs(pl.nextTime - cl.currentTime) <= Pcm.constants.MAX_LEAD + 0.03,
+   '时间轴继续贴着播放时钟推进，且预缓冲不超过上限');
 
 // 8 小时通话同样不膨胀
 const c8 = makeCtx(48000);
@@ -228,6 +231,18 @@ const pSil = Pcm.create(cSil, { baseGain: 8 });
 started = [];
 Pcm.push(pSil, b64Of(i16Bytes(new Array(480).fill(0))), { rate: 24000, bits: 16 });
 ok(pSil.stats.agc === 0, '静音不触发自适应增益');
+
+// ---------- 回声门控必须计入系统输出延迟 ----------
+const cLat = makeCtx(48000);
+cLat.currentTime = 1.0;
+cLat.outputLatency = 0.12;
+const pLat = Pcm.create(cLat, {});
+pLat.nextTime = 1.05;
+const tLat = Date.now();
+const untilLat = Pcm.playUntil(pLat);
+const latDelta = untilLat - tLat;
+ok(latDelta >= 165 && latDelta <= 190,
+   'playUntil = 剩余 50ms + 输出延迟 120ms（实测 ' + latDelta + 'ms）');
 
 // ---------- 通话脚本确实走这条管线 ----------
 const duplex = fs.readFileSync(path.join(root, 'dsc-duplex.js'), 'utf8');

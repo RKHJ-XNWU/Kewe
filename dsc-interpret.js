@@ -37,6 +37,11 @@
         ready: false,
         active: false,
         nextTime: 0,
+        // 自适应预缓冲：20ms 太薄，移动网络抖动会造成连续空档。
+        // 起播 60ms，欠载一次加 20ms，最多 180ms；稳定后缓慢回退。
+        playLead: 0.060,
+        lastUnderrunAt: 0,
+        lastDecayAt: 0,
         // 译文播报的墙钟终点（Date.now() 口径）。
         // 不用 AudioContext.currentTime：上下文被系统挂起时 currentTime 会停走，
         // 一旦用它判定，上行会被永久静音，用户就"突然没人听见"了。
@@ -115,6 +120,7 @@
         watchdog: null,
         rebuildBusy: false,
         lastAudioAt: 0,
+        micMuteAt: 0,
         pendingChunks: [],
         pendingFlushTimer: null,
         // 两种软件回声模式都保留持续人声，阈值与确认时长不同。
@@ -1210,6 +1216,14 @@
         if (kind === 'source') V.srcPendingNew = true; else V.tgtPendingNew = true;
     }
 
+    function outputLatency() {
+        var ctx = V.playCtx;
+        if (!ctx) return 0;
+        var v = Number(ctx.outputLatency);
+        if (!(v >= 0)) v = Number(ctx.baseLatency);
+        return (v >= 0 && isFinite(v)) ? v : 0;
+    }
+
     function playbackRateFor(backlog) {
         // 只调速、不删音频：积压越大越不能靠清空队列“解决”，否则整句不读。
         // ★ 上限从 1.35 降到 1.14：1.35 会把译文音调明显抬高（电音感、
@@ -1294,7 +1308,23 @@
             // 已接收的译文一帧也不能因为积压而删除：轻度/中度积压通过
             // 1.05～1.14 倍速平滑追回，保证长句和后续句子都会完整播报。
             var backlog = Math.max(0, V.nextTime - now);
-            if (V.nextTime < now + 0.02) V.nextTime = now + 0.02;
+            if (V.nextTime < now + 0.02) {
+                // 真实欠载：上一块已经排到当前时钟之前。先抬高预缓冲，
+                // 再把起播点放到 now+lead，给下一批网络包留吸收空间。
+                var late = V.nextTime > 0 && (now - V.nextTime) > 0.004;
+                if (late) {
+                    V.lastUnderrunAt = Date.now();
+                    V.playLead = Math.min(0.180, (V.playLead || 0.060) + 0.020);
+                }
+                V.nextTime = now + (V.playLead || 0.060);
+                backlog = Math.max(0, V.nextTime - now);
+            } else if (V.playLead > 0.020 && V.lastUnderrunAt &&
+                       Date.now() - V.lastUnderrunAt > 2500 &&
+                       Date.now() - V.lastDecayAt > 500) {
+                // 稳定后每次回退 0.5ms，避免整通多出 180ms 延迟。
+                V.lastDecayAt = Date.now();
+                V.playLead = Math.max(0.020, V.playLead - 0.0005);
+            }
             var playRate = playbackRateFor(backlog);
             // 接缝保护：块首与上一块末样本不连续、或中间有空档时做 6ms 淡入，
             // 消除阶跃带来的咔哒/滋滋；每块末尾再做 3ms 淡出，尾部不截断。
@@ -1322,7 +1352,8 @@
             try { src.start(V.nextTime); } catch (e) { return; }
             V.nextTime += buf.duration / playRate;
             // 记录「喇叭还会响多久」（墙钟），供采集端做回声判定。
-            var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000;
+            var wall = Date.now() + Math.max(0, V.nextTime - now) * 1000 +
+                outputLatency() * 1000;
             if (wall > V.playUntilWall) V.playUntilWall = wall;
             V.sources.push(src);
             // ★ 不再 shift().stop()：那会直接掐掉还没播完的译文（漏译）。
@@ -1342,6 +1373,9 @@
         var list = V.sources;
         V.sources = [];
         V.nextTime = 0;
+        V.playLead = 0.060;
+        V.lastUnderrunAt = 0;
+        V.lastDecayAt = 0;
         V.playUntilWall = 0;
         V.duckOn = false;
         V.duckUntil = 0;
@@ -1381,11 +1415,14 @@
         if (!V.playCtx || V.playCtx.state !== 'running') return;
         var left = Math.max(0, V.nextTime - V.playCtx.currentTime);
         if (left > 0 && V.sources.length) {
-            V.playUntilWall = Date.now() + left * 1000;
+            V.playUntilWall = Date.now() + left * 1000 + outputLatency() * 1000;
         }
     }
 
     function resolvePlayOut() {
+        // 回环 <audio> 与直连 <audio> 是两条独立的媒体元素：Android 可能
+        // 只暂停其中一条。只恢复 playEl 不够，voiceOut 也必须一起拉回。
+        try { if (V.voiceOut && V.voiceOut.resume) V.voiceOut.resume(); } catch (e0) {}
         if (!V.playEl) return;
         try {
             var p = V.playEl.play();
@@ -1802,7 +1839,9 @@
                     V.lastAudioAt = 0;
                 };
                 var sink = ac.createGain();
-                sink.gain.value = 0;
+                // 精确 0 会被 Chromium 判成静音分支优化掉；-80dBFS 不可闻，
+                // 但能让 Worklet 持续被音频图拉取。
+                sink.gain.value = 0.0001;
                 V.src.connect(node);
                 node.connect(sink);
                 sink.connect(ac.destination);
@@ -1824,7 +1863,8 @@
             // 与 AudioWorklet 路径一致：只接零增益负载，避免旧 WebView
             // 把麦克风干声漏进扬声器形成电流/啸叫。
             var scriptSink = ac.createGain();
-            scriptSink.gain.value = 0;
+            // 同上：非精确 0，避免采集回调被当成静音分支跳过。
+            scriptSink.gain.value = 0.0001;
             proc.connect(scriptSink);
             scriptSink.connect(ac.destination);
             V.proc = proc;
@@ -1837,6 +1877,9 @@
             stopBgAnchor();
             V.playCtx = new AC({ latencyHint: 'interactive' });
             V.nextTime = 0;
+            V.playLead = 0.060;
+            V.lastUnderrunAt = 0;
+            V.lastDecayAt = 0;
             V.playGain = null;
             V.playComp = null;
             V.playDest = null;
@@ -2148,11 +2191,35 @@
         }, delay);
     }
 
+    function bindMicTrack(stream) {
+        if (!stream || !stream.getAudioTracks) return;
+        try {
+            stream.getAudioTracks().forEach(function (t) {
+                var syncMute = function () { V.micMuteAt = t.muted ? Date.now() : 0; };
+                syncMute();
+                t.addEventListener('mute', function () {
+                    syncMute();
+                    if (V.stream === stream) setTimeout(ensureAudio, 500);
+                });
+                t.addEventListener('unmute', function () {
+                    syncMute();
+                    if (V.stream === stream) resumeCtx();
+                });
+                t.addEventListener('ended', function () {
+                    if (V.stream === stream) ensureAudio();
+                });
+            });
+        } catch (e) {}
+    }
+
     async function ensureAudio() {
         if (!V.active || V.stopping || V.rebuildBusy) return;
         var track = V.stream && V.stream.getAudioTracks && V.stream.getAudioTracks()[0];
+        var mutedTooLong = !!(track && track.muted && V.micMuteAt &&
+            Date.now() - V.micMuteAt > 1200);
         var need = !V.ac || V.ac.state === 'closed' || !V.stream || !track ||
-            track.readyState === 'ended' || !V.proc || V.captureKind === 'error';
+            track.readyState === 'ended' || mutedTooLong ||
+            !V.proc || V.captureKind === 'error';
         // 挂起的上下文先尝试恢复（比重建便宜），恢复后回调自然回流。
         if (V.ac && V.ac.state === 'suspended') resumeCtx();
         // ★ 音频回调停滞检测：安卓 Chrome 后台/焦点切换后 ScriptProcessor 可能
@@ -2179,6 +2246,7 @@
             try { if (oldStream) oldStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
             try { if (oldAc && oldAc.close) oldAc.close(); } catch (e) {}
             await setupAudio(stream);
+            bindMicTrack(stream);
             setStatus(T('麦克风已恢复，继续同传'), 'ok');
         } catch (e) {
             setStatus(T('麦克风恢复失败，继续重试：{0}', e.message || e), 'err');
@@ -2268,6 +2336,7 @@
                 }
             });
             await setupAudio(stream);
+            bindMicTrack(stream);
         } catch (e) {
             setStatus(T('无法使用麦克风：{0}', e.message || e), 'err');
             cleanup();
