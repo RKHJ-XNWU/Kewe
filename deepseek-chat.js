@@ -3128,7 +3128,7 @@
 
     function clearSessionSearch() {
         var ss = $('dscSessionSearch');
-        if (ss) ss.value = '';
+        if (ss) ss.textContent = '';
         state.searchQuery = '';
         var sc = $('dscSessionSearchClear');
         if (sc) sc.classList.remove('visible');
@@ -3138,18 +3138,6 @@
         var rt = $('dscRegexToggle');
         if (rt) rt.classList.remove('active');
         renderSessions();
-    }
-
-    // Edge/OPPO 的密码管理器会把登录用户名自动填到页面上第一个文本输入框，
-    // 恰好就是会话搜索框；一打开浏览器就变成“按账号名过滤”，看起来像列表没渲染。
-    // 页面启动后清掉自动填充值，但用户已经点进搜索框时不动它。
-    var sessionSearchTouched = false;
-    function resetAutofilledSessionSearch() {
-        var ss = $('dscSessionSearch');
-        if (!ss) return;
-        if (sessionSearchTouched) return;
-        if (!ss.value.trim()) return;
-        clearSessionSearch();
     }
 
     function updateBatchUI() {
@@ -9582,11 +9570,9 @@
 
         var ss = $('dscSessionSearch');
         if (ss) {
-            // 只有用户真正点过/敲过搜索框才保留查询，浏览器自动填充不算。
-            ss.addEventListener('pointerdown', function () { sessionSearchTouched = true; }, { passive: true });
-            ss.addEventListener('keydown', function () { sessionSearchTouched = true; });
+            // contenteditable 不参与表单填充，浏览器密码管理器不会把账号名写进来。
             ss.addEventListener('input', function () {
-                state.searchQuery = ss.value.trim();
+                state.searchQuery = (ss.textContent || '').replace(/\s+/g, ' ').trim();
                 var rc = $('dscRegexCheckbox');
                 state.useRegex = rc ? rc.checked : false;
                 var rt = $('dscRegexToggle');
@@ -9595,6 +9581,28 @@
                 if (sc) sc.classList.toggle('visible', state.searchQuery.length > 0);
                 renderSessions();
             });
+            ss.addEventListener('paste', function (e) {
+                e.preventDefault();
+                var text = '';
+                try { text = (e.clipboardData || window.clipboardData).getData('text/plain') || ''; } catch (e2) {}
+                text = text.replace(/\s+/g, ' ').trim();
+                if (text) {
+                    var okPaste = false;
+                    try { okPaste = document.execCommand('insertText', false, text); } catch (e3) {}
+                    if (!okPaste) {
+                        ss.textContent = (ss.textContent || '') + text;
+                        try { ss.dispatchEvent(new Event('input', { bubbles: true })); } catch (e4) {}
+                    }
+                }
+            });
+            ss.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') e.preventDefault();
+                if (e.key === 'Escape') { clearSessionSearch(); ss.blur(); }
+            });
+            try {
+                ss.setAttribute('data-placeholder', dscT('セッションを検索...'));
+                ss.setAttribute('aria-label', dscT('セッションを検索...'));
+            } catch (ePh) {}
         }
         bind('dscSessionSearchClear', 'click', clearSessionSearch);
         bind('dscSessionEmptyClear', 'click', clearSessionSearch);
@@ -9605,17 +9613,6 @@
                 var rt = $('dscRegexToggle');
                 if (rt) rt.classList.toggle('active', state.useRegex);
                 renderSessions();
-            });
-        }
-
-        // 浏览器自动填充/表单恢复可能晚于脚本初始化，分几个时点清理。
-        setTimeout(resetAutofilledSessionSearch, 0);
-        setTimeout(resetAutofilledSessionSearch, 350);
-        setTimeout(resetAutofilledSessionSearch, 1200);
-        setTimeout(resetAutofilledSessionSearch, 3000);
-        if (typeof window.addEventListener === 'function') {
-            window.addEventListener('pageshow', function () {
-                setTimeout(resetAutofilledSessionSearch, 50);
             });
         }
 

@@ -43,6 +43,7 @@
         '.dsc-stream-bubble',
         '#dscInput',
         '.dsc-s-title',        // セッション名（ユーザー生成コンテンツ）
+        '.dsc-session-search-input', // ユーザーが入力中の検索語（翻訳で書き換えない）
         '.dsc-s-time',         // 時刻表示
         '.dsc-msg-time',       // メッセージ時刻
         '.dsc-think-body',     // AI の思考ログ

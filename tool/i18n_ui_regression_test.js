@@ -62,6 +62,10 @@ assert(doubao.includes('label: dscLangName(x[0])'), 'duplex language options not
 const chat = fs.readFileSync(path.join(root, 'deepseek-chat.js'), 'utf8');
 assert(chat.includes('function dscLocalizeError') && chat.includes("type === 'error' ? dscLocalizeError(msg)"),
     'error toast localization guard missing');
+assert(chat.includes('(ss.textContent || \'\').replace(/\\s+/g') && !chat.includes('ss.value'),
+    'session search must read contenteditable text, not input value');
+const i18n = fs.readFileSync(path.join(root, 'i18n/i18n.js'), 'utf8');
+assert(i18n.includes('.dsc-session-search-input'), 'i18n must skip user typing in session search');
 
 // 2026-12-06 第 4 轮：Edge/OPPO 切换账号后，localStorage 会话快照必须按 userId 隔离；
 // 后端返回空会话时必须清掉旧账号的消息，不能继续把上一账号的聊天留在屏幕上。
@@ -75,8 +79,6 @@ for (const text of [
     'function dscRemoveSnap',
     'dscSessionEmptyClear',
     'dscSessionEmptyAccount',
-    'resetAutofilledSessionSearch',
-    'sessionSearchTouched',
     'clearSessionSearch',
     'try { renderSessions(); } catch (e) {}'
 ]) {
@@ -93,8 +95,8 @@ for (const text of [
 }
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-assert(html.includes('autocomplete="new-password"') && html.includes('data-lpignore="true"'),
-    'session search must opt out of browser autofill');
+assert(html.includes('id="dscSessionSearch" class="dsc-session-search-input" contenteditable="true"'),
+    'session search must be contenteditable so Edge cannot autofill it');
 assert(html.includes('kewe-auth.js?v=20261206-account1'), 'auth cache version not bumped');
 assert(html.includes('i18n/locales/en.js?v=20261206-i18n4'), 'locale cache version not bumped');
 assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache version not bumped');

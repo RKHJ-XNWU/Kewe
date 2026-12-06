@@ -43,6 +43,20 @@
 .dsc-sidebar-search { padding: 10px 10px 8px; border-bottom: 1px solid #ececf1; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .dsc-search-wrap { position: relative; display: flex; align-items: center; }
 .dsc-search-wrap input { width: 100%; padding: 8px 30px 8px 12px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff; color: #1f2937; font-size: 0.82rem; outline: none; font-family: inherit; box-sizing: border-box; }
+/* 会话搜索用 contenteditable，而不是表单输入：Edge/OPPO 的密码管理器
+   不会把它识别成登录框，也就不会自动填入当前账号名。 */
+.dsc-session-search-input {
+    width: 100%; min-height: 36px; padding: 8px 30px 8px 12px;
+    border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff;
+    color: #1f2937; font-size: 0.82rem; line-height: 1.35;
+    outline: none; font-family: inherit; box-sizing: border-box;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    cursor: text; user-select: text; -webkit-user-select: text;
+}
+.dsc-session-search-input:empty::before {
+    content: attr(data-placeholder); color: #9ca3af; pointer-events: none;
+}
+.dsc-session-search-input:focus { border-color: #4f46e5; background: #ffffff; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.08); }
 .dsc-search-wrap input:focus { border-color: #4f46e5; background: #ffffff; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.08); }
 .dsc-search-icon { position: absolute; left: 10px; color: #9ca3af; font-size: 0.8rem; pointer-events: none; }
 .dsc-search-clear { position: absolute; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: none; background: #e5e7eb; color: #6b7280; font-size: 0.7rem; cursor: pointer; display: none; align-items: center; justify-content: center; }
@@ -619,7 +633,7 @@
     .dsc-topbar { gap: 6px; padding: 8px 10px; }
     .dsc-input-wrap textarea { font-size: 16px; }
     .dsc-field input, .dsc-field select, .dsc-field textarea { font-size: 16px; }
-    .dsc-search-wrap input { font-size: 16px; }
+    .dsc-search-wrap input, .dsc-session-search-input { font-size: 16px; }
     .dsc-messages { padding: 16px 12px 8px; gap: 16px; }
     .dsc-think-header { font-size: 0.74rem; padding: 8px 12px; }
     .dsc-think-body { font-size: 0.78rem; }
