@@ -88,7 +88,7 @@ test('captions are transparent overlays instead of video-blocking cards', () => 
     assert(/background:\s*transparent/.test(one), 'caption bubble must have no background');
     assert(/backdrop-filter:\s*none/.test(one), 'caption bubble must not blur the video');
     assert(/text-shadow:/.test(one), 'caption text needs a shadow to stay readable');
-    assert(/max-height:\s*min\(24vh, 220px\)/.test(sub), 'caption block must stop at a screen-safe height');
+    assert(/max-height:\s*calc\(100dvh - 190px\)/.test(sub), 'caption block must expand to the full available height');
     const scrim = css.slice(css.indexOf('.dsc-vc-scrim {'), css.indexOf('.dsc-vc-camoff {'));
     assert(/linear-gradient\(180deg, rgba\(0,0,0,\.18\)/.test(scrim),
         'top scrim must stay light so captions do not look like a black card');

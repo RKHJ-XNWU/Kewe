@@ -342,10 +342,11 @@ function load(env) {
     ok(shareFn.indexOf('browserScreenSupported()') < shareFn.indexOf('startAdbScreenShare()'),
       'Android 优先尝试浏览器 getDisplayMedia，再回退 ADB');
 
-    ok(video.includes('id="dscVcSubExpand"'), '视频通话有字幕展开按钮');
-    ok(video.includes('function setSubsExpanded'), '视频通话有字幕展开状态控制');
-    ok(video.includes('function autoExpandSubsIfNeeded'), '视频通话长字幕会自动展开');
-    ok(vcss.includes('.dsc-vc-subs.expanded'), '视频通话字幕展开样式存在');
+    ok(!video.includes('id="dscVcSubExpand"'), '视频通话不再有手动展开字幕按钮');
+    ok(!video.includes('subsExpanded'), '视频通话不再有字幕展开状态');
+    ok(/\.dsc-vc-subs \{[^}]*max-height:\s*calc\(100dvh - 190px\)/.test(vcss),
+      '视频通话字幕默认按可用高度完整展开');
+    ok(!vcss.includes('.dsc-vc-subs.expanded'), '视频通话不再有单独展开样式');
     ok(!doubao.includes("subToggle.id = 'dscDbCallSubExpand'"), '语音通话不再有手动展开字幕按钮');
     ok(!doubao.includes('function setCallSubExpanded'), '语音通话不再有收起字幕状态');
     ok(dcss.includes('.dsc-db-call-log') && !dcss.includes('.dsc-db-call-log.expanded'),

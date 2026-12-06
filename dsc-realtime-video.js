@@ -124,11 +124,6 @@
         textFinal: '',
         lastAssistantText: '',
         expandedSeqs: {},
-        // 字幕是否全屏展开：默认只占画面顶部一小块，点顶部按钮后
-        // 放开 24vh 的上限，长句和跨轮字幕可以完整查看。
-        subsExpanded: false,
-        // 用户手动收起后，自动展开不再抢回；下一次通话重置。
-        subsUserCollapsed: false,
         histOpen: false,
         histRecords: [],
         histSelected: {},
@@ -185,7 +180,6 @@
             history: '通话记录', close: '关闭', connecting: '正在连接…', connected: '已连接',
             listening: '正在聆听…', speaking: '豆包正在说话…', muted: '已静音',
             expand: '展开', collapse: '收起',
-            subsExpand: '展开字幕', subsCollapse: '收起字幕',
             mic: '静音', unmute: '取消静音', camera: '摄像头', cameraOff: '摄像头已关闭',
             flashlight: '手电筒', flashlightOff: '关闭',
             torchUnsupported: '当前设备或浏览器不支持手电筒',
@@ -230,7 +224,6 @@
             history: '通話履歴', close: '閉じる', connecting: '接続中…', connected: '接続済み',
             listening: '聞き取り中…', speaking: '豆包が話しています…', muted: 'ミュート中',
             expand: '展開', collapse: '閉じる',
-            subsExpand: '字幕を展開', subsCollapse: '字幕を閉じる',
             mic: 'ミュート', unmute: 'ミュート解除', camera: 'カメラ', cameraOff: 'カメラはオフです',
             flashlight: 'ライト', flashlightOff: 'オフ',
             torchUnsupported: 'この端末またはブラウザはライトに対応していません',
@@ -275,7 +268,6 @@
             history: 'Call history', close: 'Close', connecting: 'Connecting…', connected: 'Connected',
             listening: 'Listening…', speaking: 'Doubao is speaking…', muted: 'Muted',
             expand: 'Expand', collapse: 'Collapse',
-            subsExpand: 'Expand subtitles', subsCollapse: 'Collapse subtitles',
             mic: 'Mute', unmute: 'Unmute', camera: 'Camera', cameraOff: 'Camera is off',
             flashlight: 'Flashlight', flashlightOff: 'Off',
             torchUnsupported: 'This device or browser does not support the flashlight',
@@ -320,7 +312,6 @@
             history: '통화 기록', close: '닫기', connecting: '연결 중…', connected: '연결됨',
             listening: '듣는 중…', speaking: '豆包가 말하고 있습니다…', muted: '음소거됨',
             expand: '펼치기', collapse: '접기',
-            subsExpand: '자막 펼치기', subsCollapse: '자막 접기',
             mic: '음소거', unmute: '음소거 해제', camera: '카메라', cameraOff: '카메라가 꺼져 있습니다',
             flashlight: '손전등', flashlightOff: '끄기',
             torchUnsupported: '이 기기 또는 브라우저는 손전등을 지원하지 않습니다',
@@ -365,7 +356,6 @@
             history: 'История звонков', close: 'Закрыть', connecting: 'Подключение…', connected: 'Подключено',
             listening: 'Слушаю…', speaking: 'Doubao говорит…', muted: 'Микрофон выключен',
             expand: 'Развернуть', collapse: 'Свернуть',
-            subsExpand: 'Развернуть субтитры', subsCollapse: 'Свернуть субтитры',
             mic: 'Без звука', unmute: 'Вкл. звук', camera: 'Камера', cameraOff: 'Камера выключена',
             flashlight: 'Фонарик', flashlightOff: 'Выкл.',
             torchUnsupported: 'Это устройство или браузер не поддерживает фонарик',
@@ -410,7 +400,6 @@
             history: 'Historique des appels', close: 'Fermer', connecting: 'Connexion…', connected: 'Connecté',
             listening: 'Écoute…', speaking: 'Doubao parle…', muted: 'Micro coupé',
             expand: 'Développer', collapse: 'Réduire',
-            subsExpand: 'Développer les sous-titres', subsCollapse: 'Réduire les sous-titres',
             mic: 'Micro', unmute: 'Micro', camera: 'Caméra', cameraOff: 'Caméra désactivée',
             flashlight: 'Torche', flashlightOff: 'Off',
             torchUnsupported: 'Cet appareil ou navigateur ne prend pas en charge la torche',
@@ -546,7 +535,6 @@
             '    <div class="dsc-vc-topright">',
             '      <button class="dsc-vc-round" id="dscVcHistIcon" type="button" title="通话记录">🕘</button>',
             '      <button class="dsc-vc-round pip" id="dscVcPipTop" type="button" title="画中画" aria-label="画中画" aria-pressed="false"><span class="pip-ico">⧉</span></button>',
-            '      <button class="dsc-vc-round sub" id="dscVcSubExpand" type="button" title="展开字幕" aria-label="展开字幕" aria-pressed="false"><span class="sub-ico">↕</span></button>',
             '      <button class="dsc-vc-round" id="dscVcSwitchTop" type="button" title="切换摄像头">🔄</button>',
             '    </div>',
             '  </header>',
@@ -638,13 +626,12 @@
         var sb = $('dscVcSwitchTop');
         if (sb) sb.title = tr('switchCam');
         try { updateVideoPipUi(!!(window.KewePip && KewePip.isActive('video'))); } catch (ePip) {}
-        setSubsExpanded(V.subsExpanded);
         renderVoices();
         updateCameraUi();
         updateMicUi();
         updateTorchUi();
         updateShareUi();
-        // 通话中切换界面语言时，顶部消息栏的“你/豆包”和展开按钮也要跟着变。
+        // 通话中切换界面语言时，顶部消息栏的“你/豆包”也要跟着变。
         if (V.turns && V.turns.length) renderSubs();
     }
 
@@ -825,9 +812,6 @@
         V.turns = [];
         V.seq = 0;
         V.expandedSeqs = {};
-        V.subsExpanded = false;
-        V.subsUserCollapsed = false;
-        setSubsExpanded(false);
         V.micOn = true;
         V.camOn = false;
         V.camFacing = 'environment';
@@ -2917,41 +2901,6 @@
         return row;
     }
 
-    function setSubsExpanded(on) {
-        V.subsExpanded = !!on;
-        var box = $('dscVcSubs');
-        if (box) box.classList.toggle('expanded', V.subsExpanded);
-        var b = $('dscVcSubExpand');
-        if (b) {
-            var label = V.subsExpanded ? tr('subsCollapse') : tr('subsExpand');
-            b.classList.toggle('on', V.subsExpanded);
-            b.title = label;
-            b.setAttribute('aria-label', label);
-            b.setAttribute('aria-pressed', V.subsExpanded ? 'true' : 'false');
-            var ic = b.querySelector('.sub-ico');
-            if (ic) ic.textContent = V.subsExpanded ? '⤡' : '↕';
-        }
-        if (V.subsExpanded) renderSubs();
-    }
-
-    function autoExpandSubsIfNeeded() {
-        if (!V.open || V.subsExpanded || V.subsUserCollapsed) return;
-        var box = $('dscVcSubs');
-        if (!box || !box.children.length) return;
-        // 内容超过 24vh 的紧凑高度就自动放开，不需要用户再点一次。
-        // 短句仍保持紧凑，避免整块深色字幕长期盖住摄像头画面。
-        if (box.scrollHeight > box.clientHeight + 2) {
-            setSubsExpanded(true);
-        }
-    }
-
-    function toggleSubsExpanded() {
-        var next = !V.subsExpanded;
-        // 用户主动收起后，后续字幕不再自动弹开；主动展开则恢复自动。
-        V.subsUserCollapsed = !next;
-        setSubsExpanded(next);
-    }
-
     function renderSubs() {
         var box = $('dscVcSubs');
         if (!box) return;
@@ -2992,7 +2941,6 @@
         for (var k = 0; k < recent.length; k++) if (recent[k].live) { hasLive = true; break; }
         box.classList.toggle('has-live', hasLive);
         box.scrollTop = box.scrollHeight;
-        autoExpandSubsIfNeeded();
     }
 
     // ------------------------------------------------------------
@@ -3432,7 +3380,6 @@
         $('dscVcHistBtn').addEventListener('click', openHistory);
         $('dscVcHistIcon').addEventListener('click', openHistory);
         $('dscVcPipTop').addEventListener('click', toggleVideoPip);
-        $('dscVcSubExpand').addEventListener('click', toggleSubsExpanded);
         $('dscVcHistClose').addEventListener('click', closeHistory);
         $('dscVcHistSheet').addEventListener('click', function (e) {
             if (e.target === $('dscVcHistSheet')) closeHistory();

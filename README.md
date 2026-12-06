@@ -18,7 +18,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 回声门控把 `AudioContext.outputLatency/baseLatency` 计入播放终点，避免 AI 自己的外放被当成用户抢答，导致回复被反复取消。
 - 新增 `tool/call_stability_test.js` 38 项；全量 `tool/*_test.js` 通过。静态资源版本提升到 `20261206-callstable1`。
 - 修复同传“一句话变两行、译文也跟着重复”：上游把同一句拆成“麦克风。小米之家。”后再发一次尾句“小米之家。”时，按句末标点后的完整后缀判定为重复，保留当前行不再另起一行；逗号/空格后的独立短句（Hello, Doubao. → Dou bao.）仍然分句。新增 3 个真机序列回归，`AST_FRONTEND_TESTS_PASS=53`。
-- 语音通话字幕去掉“展开字幕 / 收起字幕”：字幕区默认按内容完整展开，不再限制为 240px 小窗，也不再有手动切换按钮；长对话交给外层通话舞台滚动，AI 回复和用户原文都不会被折叠。静态资源版本提升到 `20261206-callsubs1`，`PIP_TEST_PASS=74`。
+- 语音/视频通话字幕去掉“展开/收起”：语音字幕默认按内容完整展开，不再限制为 240px 小窗，长对话交给外层通话舞台滚动；视频通话删除顶栏 `↕` 按钮和 `24vh` 限高，字幕默认占到上下控件之间，只有超长内容才在容器内滚动。静态资源版本提升到 `20261206-callsubs1` / `20261206-videosubs1`，`PIP_TEST_PASS=74`、`REALTIME_VIDEO_UI_TESTS_PASS=12`。
 
 ## ⚡ 先装这些（30 秒）
 
@@ -296,7 +296,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **同传字幕“慢一句/显示上一句”**：删除 `flushCurrent()` 里“译文行数不能超过原文”的强制合并。旧逻辑在译文行数追平原文字数后，会把下一句全新译文并进上一行；一旦被相似度规则误判成尾部修订，就会出现语音已经读了 `hello`、屏幕还停在上一句。现在原文/译文各自按 `startTime` 分行，允许短暂行数不一致，绝不吞新句。
 - **新句不被旧行吞掉**：`sameSentenceRevision()` 的后缀、前缀包含、子序列规则只在同一 `startTime` 内生效；不同 `startTime` 的新句即使碰巧是上一行的结尾（`Hello, Doubao.` 后的独立 `Hello.`/`Dou bao.`）也独立成行。迟到的同句分片仍通过 `appendToLastLine()` 并回最后一行。
 - **画中画字幕同步**：`astPipLines()` 不再只读 `srcHist/tgtHist`，而是把当前正在说的 `srcText/tgtText` 也算进去；`renderText()` 每收到一条字幕就调用 `KewePip.refresh('ast')`，切后台定时器被冻结时悬浮窗也不会停在上一句。
-- **视频/语音通话字幕自动展开**：视频通话字幕超过 `24vh` 紧凑高度时会自动解除限高，顶栏 `↕` 仍作为手动切换；语音通话已彻底去掉「展开字幕 / 收起字幕」，字幕区默认按内容完整展开，长对话交给外层舞台滚动。六语文案已补齐，320px 窄屏顶栏与四键工具栏实测不溢出。
+- **视频/语音通话字幕默认完整展开**：视频通话删除顶栏 `↕` 按钮和 `24vh` 紧凑限高，字幕区默认占到上下控件之间，只有超长内容才内部滚动；语音通话同样去掉「展开字幕 / 收起字幕」，字幕区按内容完整展开，长对话交给外层舞台滚动。六语文案已补齐，320px 窄屏顶栏与四键工具栏实测不溢出。
 - **OPPO/厂商浏览器 PiP 兼容**：能力检测改为用真实 `<video>` 实例探测，不再强依赖 `document.pictureInPictureEnabled`；同时支持标准 `requestPictureInPicture()` 和 WebKit `webkitSetPresentationMode('picture-in-picture')` 回退。原生关闭监听同时覆盖 `leavepictureinpicture` 与 `webkitpresentationmodechanged`。
 - **Android 屏幕共享不再一刀切 ADB**：优先调用浏览器 `getDisplayMedia()`（OPPO 自带浏览器/Edge 可用时直接原生共享），`video:true` 作为约束不兼容时的第二次尝试；只有 API 不存在或明确不支持时才回退 Termux ADB。`pointerdown` 预热 PiP、`click` 再 `getDisplayMedia` 的手势拆分保持不变，避免抢走屏幕选择器激活。
 - **验证**：`tool/pip_test.js` 74 项、`tool/ast_frontend_test.js` 50 项通过；全量 `tool/*_test.js` 全绿。桌面 Chromium 实测 PiP 打开/关闭/640×360 视频轨、同传当前句进入 PiP、视频与语音字幕展开/收起、320px 布局。Android 真机与 OPPO 自带浏览器的 PiP 生命周期仍需在设备上最终验收。

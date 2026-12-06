@@ -223,13 +223,13 @@ html.dsc-vc-lock body {
 .dsc-vc-subs {
     position: absolute;
     z-index: 6;
-    /* 字幕是视频画面上的“悬浮字幕”，不是聊天卡片：整体贴着顶栏下沿，
-       容器完全透明，不模糊、不铺底、不投影，绝不遮挡摄像头画面。 */
+    /* 字幕是视频画面上的“悬浮字幕”，但不再限高：默认就按内容完整展开，
+       最多占到上下控件之间；只有极端长文才在容器内滚动。 */
     top: calc(56px + env(safe-area-inset-top));
     left: 10px;
     right: 10px;
     bottom: auto;
-    max-height: min(24vh, 220px);
+    max-height: calc(100dvh - 190px);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -247,19 +247,6 @@ html.dsc-vc-lock body {
     scrollbar-width: none;
 }
 .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
-/* 展开字幕：解除 24vh 上限，长句/跨轮字幕一次看全；仍保留顶部与底部控件空间 */
-.dsc-vc-subs.expanded {
-    max-height: calc(100dvh - 190px);
-    padding: 8px 8px 10px;
-    border-radius: 14px;
-    background: rgba(6, 10, 24, .72);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-}
-.dsc-vc-round.sub.on {
-    background: rgba(99, 102, 241, .62);
-    box-shadow: 0 0 0 1px rgba(165, 180, 252, .35) inset;
-}
 .dsc-vc-subs:empty { display: none; }
 .dsc-vc-subs::-webkit-scrollbar { display: none; }
 .dsc-vc-intro {
@@ -777,7 +764,7 @@ html.dsc-vc-lock body {
 .dsc-vc-toast.success { border-color: rgba(16,185,129,.42); color: #a7f3d0; }
 
 @media (max-height: 700px) {
-    .dsc-vc-subs { top: calc(54px + env(safe-area-inset-top)); max-height: 22vh; }
+    .dsc-vc-subs { top: calc(54px + env(safe-area-inset-top)); }
     .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
     .dsc-vc-centerstatus { bottom: calc(132px + env(safe-area-inset-bottom)); }
     .dsc-vc-startorb { width: 66px; height: 66px; font-size: 22px; margin-bottom: 12px; }
@@ -794,7 +781,7 @@ html.dsc-vc-lock body {
     .dsc-vc-sub { font-size: 11.5px; }
 }
 @media (orientation: landscape) {
-    .dsc-vc-subs { top: calc(56px + env(safe-area-inset-top)); max-height: 16vh; bottom: auto; gap: 2px; }
+    .dsc-vc-subs { top: calc(56px + env(safe-area-inset-top)); bottom: auto; gap: 2px; }
     .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
     .dsc-vc-controls {
         grid-template-columns: repeat(6, minmax(0, 50px)) 54px;
