@@ -735,6 +735,7 @@ I18N.add('fr',`
     推論過程とツール呼び出しの記録|Processus de raisonnement et journal des appels
     DeepSeek チャットのみ|Chat DeepSeek uniquement
     セッションがまだありません|Aucune session pour l’instant
+    現在のアカウントにセッションがありません。同じアカウントでログインしているか確認してください。ブラウザを変えた場合は「別のブラウザでログイン」を使ってください|Ce compte n’a aucune session. Vérifiez que vous êtes connecté au même compte ; pour changer de navigateur, utilisez « Se connecter sur un autre navigateur ».
     ファイルがまだありません|Aucun fichier pour l’instant
     キー / SendKey|Clé / SendKey
     Webhook アドレス|Adresse Webhook

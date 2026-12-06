@@ -2828,13 +2828,39 @@
     var DSC_SNAP_SESSIONS = 'dsc_snap_sessions_v1';
     var DSC_SNAP_MSGS = 'dsc_snap_msgs_v1';
     var DSC_SNAP_LAST = 'dsc_snap_lastSession_v1';
+    var DSC_SNAP_USER = 'dsc_snap_user_v1';
     var _snapTimer = null;
 
+    // ★ 快照必须按账号隔离：Edge/OPPO 等浏览器切换账号后，旧账号的
+    //   localStorage 快照曾经会被先画到屏幕上，看起来像“数据全部回来了”，
+    //   随后后端返回新账号的空列表，又变成“数据全没了”。更严重的是，
+    //   旧账号的聊天正文会短暂泄露给新账号。这里给 key 加 userId 后缀，
+    //   并在没有确认账号时完全不读写快照。
+    function dscSnapUserId() {
+        try {
+            if (window.KeweAuth && typeof window.KeweAuth.user === 'function') {
+                var u = window.KeweAuth.user();
+                if (u && u.id) return String(u.id);
+            }
+            return String(localStorage.getItem(DSC_SNAP_USER) || '');
+        } catch (e) { return ''; }
+    }
+    function dscSnapKey(key) {
+        var uid = dscSnapUserId();
+        return uid ? key + ':' + uid : key;
+    }
+    function dscRemoveSnap(key) {
+        try { localStorage.removeItem(dscSnapKey(key)); } catch (e) {}
+    }
     function dscReadSnap(key) {
-        try { var raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+        var uid = dscSnapUserId();
+        if (!uid) return null;
+        try { var raw = localStorage.getItem(dscSnapKey(key)); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
     }
     function dscWriteSnap(key, val) {
-        try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+        var uid = dscSnapUserId();
+        if (!uid) return;
+        try { localStorage.setItem(dscSnapKey(key), JSON.stringify(val)); } catch (e) {}
     }
     function dscSaveSessionsSnap() {
         dscWriteSnap(DSC_SNAP_SESSIONS, { t: Date.now(), sessions: state.sessions });
@@ -2870,6 +2896,7 @@
     }
     // スナップショットで即座に画面表示。戻る true なら内容を描画済み
     function paintFromSnapshot() {
+        if (!dscSnapUserId()) return false;
         var snap = dscReadSnap(DSC_SNAP_SESSIONS);
         if (!snap || !snap.sessions || !snap.sessions.length) return false;
         state.sessions = snap.sessions;
@@ -2894,10 +2921,37 @@
 
     // ================= セッション一覧 =================
     async function loadSessions() {
+        var cachedCount = (state.sessions || []).length;
         try {
-            var res = await fetch('/api/ds-chat/sessions', { cache: 'no-cache' });
+            var res = await fetch('/api/ds-chat/sessions', { cache: 'no-store' });
+            if (res.status === 304) return;
+            if (!res.ok) throw new Error('HTTP ' + res.status);
             var data = await res.json();
             state.sessions = data.sessions || [];
+            // 后端已经明确返回当前账号的会话列表。若当前打开的会话不在列表里，
+            // 必须立刻清掉消息区和旧快照，不能把上一账号的聊天留在屏幕上。
+            var currentExists = !!state.currentSessionId && state.sessions.some(function (x) {
+                return x && x.id === state.currentSessionId;
+            });
+            if (state.currentSessionId && !currentExists) {
+                state.currentSessionId = null;
+                state.messages = [];
+                state.hasMore = false;
+                dscRemoveSnap(DSC_SNAP_MSGS);
+                dscRemoveSnap(DSC_SNAP_LAST);
+                try { renderMessages(); } catch (eClear) {}
+            }
+            if (!state.sessions.length) {
+                state.currentSessionId = null;
+                state.messages = [];
+                state.hasMore = false;
+                dscRemoveSnap(DSC_SNAP_MSGS);
+                dscRemoveSnap(DSC_SNAP_LAST);
+                try { renderMessages(); } catch (eClear2) {}
+                if (cachedCount > 0) {
+                    toast(dscT('現在のアカウントにセッションがありません。同じアカウントでログインしているか確認してください。ブラウザを変えた場合は「別のブラウザでログイン」を使ってください'), 'error');
+                }
+            }
             renderSessions();
             dscSaveSessionsSnap();
         } catch (e) { toast('セッションの読み込みに失敗', 'error'); }

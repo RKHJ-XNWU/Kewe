@@ -63,8 +63,31 @@ const chat = fs.readFileSync(path.join(root, 'deepseek-chat.js'), 'utf8');
 assert(chat.includes('function dscLocalizeError') && chat.includes("type === 'error' ? dscLocalizeError(msg)"),
     'error toast localization guard missing');
 
+// 2026-12-06 第 4 轮：Edge/OPPO 切换账号后，localStorage 会话快照必须按 userId 隔离；
+// 后端返回空会话时必须清掉旧账号的消息，不能继续把上一账号的聊天留在屏幕上。
+for (const text of [
+    'function dscSnapUserId',
+    'function dscSnapKey',
+    'function dscRemoveSnap',
+    "cache: 'no-store'",
+    'currentExists',
+    'dscRemoveSnap(DSC_SNAP_MSGS)',
+    'function dscRemoveSnap'
+]) {
+    assert(chat.includes(text), 'account-scoped snapshot guard missing: ' + text);
+}
+for (const text of [
+    "var SNAP_USER_KEY = 'dsc_snap_user_v1'",
+    'function clearChatSnapshots',
+    'function setSnapshotUser',
+    "id = 'keweAccountInfo'",
+    "getItem(SNAP_USER_KEY)"
+]) {
+    assert(auth.includes(text), 'auth account isolation missing: ' + text);
+}
+
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-assert(html.includes('kewe-auth.js?v=20261206-handoff1'), 'auth cache version not bumped');
+assert(html.includes('kewe-auth.js?v=20261206-account1'), 'auth cache version not bumped');
 assert(html.includes('i18n/locales/en.js?v=20261203-i18n3'), 'locale cache version not bumped');
 assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache version not bumped');
 assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');

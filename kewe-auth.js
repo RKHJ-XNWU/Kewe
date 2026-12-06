@@ -5,12 +5,13 @@
  *   · 浏览器用 PBKDF2-SHA256 把密码派生为 verifier（30,000 次）；
  *   · 网络只发送 verifier，服务端再以随机 salt + HMAC-SHA256 保存；
  *   · 明文密码永远不离开本机，也不进入 localStorage；
- *   · 登录 Cookie 为 HttpOnly + SameSite=Strict，脚本读不到。
+ *   · 登录 Cookie 为 HttpOnly + SameSite=Lax，脚本读不到。
  * ============================================================ */
 (function (global) {
   'use strict';
 
   var LANG_KEY = 'dsc_ui_lang2';
+  var SNAP_USER_KEY = 'dsc_snap_user_v1';
   var SUPPORTED = ['ja', 'zh', 'en', 'ko', 'ru', 'fr'];
   var LANG_META = {
     ja: { flag: '🇯🇵', label: '日本語', code: 'JA' },
@@ -69,6 +70,7 @@
       logoutBusy: '削除中…',
       logoutFail: '削除に失敗しました。もう一度お試しください。',
       signOutMenu: 'ログアウト',
+      currentAccount: '現在のアカウント',
       signOutTitle: 'ログアウト',
       signOutBody: 'この端末のログイン状態だけを終了します。アカウント・チャット・ナレッジ・ファイルはすべて保持され、次回ログインで続きを利用できます。',
       signOutCancel: 'キャンセル',
@@ -133,6 +135,7 @@
       logoutBusy: '正在销毁…',
       logoutFail: '注销失败，请稍后重试。',
       signOutMenu: '退出登录',
+      currentAccount: '当前账号',
       signOutTitle: '退出登录',
       signOutBody: '只结束这台设备的登录状态；账号、聊天、知识库与文件全部保留，重新登录即可继续。',
       signOutCancel: '取消',
@@ -197,6 +200,7 @@
       logoutBusy: 'Destroying…',
       logoutFail: 'Deletion failed. Please try again.',
       signOutMenu: 'Sign out',
+      currentAccount: 'Current account',
       signOutTitle: 'Sign out',
       signOutBody: 'This only ends the session on this device. The account, chats, knowledge and files are all kept; sign in again to continue.',
       signOutCancel: 'Cancel',
@@ -261,6 +265,7 @@
       logoutBusy: '삭제 중…',
       logoutFail: '삭제에 실패했습니다. 다시 시도해 주세요.',
       signOutMenu: '로그아웃',
+      currentAccount: '현재 계정',
       signOutTitle: '로그아웃',
       signOutBody: '이 기기의 로그인 상태만 종료합니다. 계정, 대화, 지식, 파일은 모두 보존되며 다시 로그인하면 이어서 사용할 수 있습니다.',
       signOutCancel: '취소',
@@ -325,6 +330,7 @@
       logoutBusy: 'Удаление…',
       logoutFail: 'Не удалось удалить. Попробуйте снова.',
       signOutMenu: 'Выйти',
+      currentAccount: 'Текущий аккаунт',
       signOutTitle: 'Выйти из аккаунта',
       signOutBody: 'Завершается только сеанс на этом устройстве. Аккаунт, чаты, база знаний и файлы сохраняются — войдите снова, чтобы продолжить.',
       signOutCancel: 'Отмена',
@@ -389,6 +395,7 @@
       logoutBusy: 'Suppression…',
       logoutFail: 'Échec de la suppression. Réessayez.',
       signOutMenu: 'Déconnexion',
+      currentAccount: 'Compte actuel',
       signOutTitle: 'Se déconnecter',
       signOutBody: 'Seule la session sur cet appareil est fermée. Le compte, les discussions, la base de connaissances et les fichiers sont conservés ; reconnectez-vous pour continuer.',
       signOutCancel: 'Annuler',
@@ -1108,7 +1115,13 @@
           if (r.status >= 200 && r.status < 300 && r.data && r.data.ok) {
             state.authenticated = true;
             state.user = r.data.user || null;
-            try { sessionStorage.setItem('kewe_just_authed', '1'); } catch (e) {}
+            try {
+              var prevUser = localStorage.getItem(SNAP_USER_KEY);
+              var nextUser = state.user && state.user.id ? String(state.user.id) : '';
+              if (prevUser && nextUser && prevUser !== nextUser) clearChatSnapshots();
+              setSnapshotUser(state.user);
+              sessionStorage.setItem('kewe_just_authed', '1');
+            } catch (e) {}
             global.location.reload();
             return;
           }
@@ -1297,6 +1310,18 @@
     var menu = document.getElementById('dscMoreMenu');
     if (!menu) return;
 
+    // 当前登录账号必须可见：Edge/OPPO 各自保存 Cookie，用户很容易在
+    // 另一个账号里找原来的数据，却没有任何提示。
+    if (!document.getElementById('keweAccountInfo')) {
+      var info = el('div', 'kewe-account-info');
+      info.id = 'keweAccountInfo';
+      var lab = el('span', 'kewe-account-label', lm('currentAccount'));
+      var uname = el('b', 'kewe-account-name', (state.user && state.user.username) ? state.user.username : '-');
+      info.appendChild(lab);
+      info.appendChild(uname);
+      menu.insertBefore(info, menu.firstChild);
+    }
+
     // 退出登录：只结束会话，账号与数据全部保留。
     if (!document.getElementById('keweSignOutBtn')) {
       var out = el('button', 'dsc-more-item kewe-signout-item');
@@ -1347,6 +1372,26 @@
     }
   }
 
+  function setSnapshotUser(user) {
+    try {
+      if (user && user.id) localStorage.setItem(SNAP_USER_KEY, String(user.id));
+      else localStorage.removeItem(SNAP_USER_KEY);
+    } catch (e) {}
+  }
+
+  function clearChatSnapshots() {
+    // 聊天快照含明文正文；退出登录/切换账号时清掉，避免下一个账号
+    // 在同一浏览器里看到上一个账号的残留会话。
+    try {
+      var doomed = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('dsc_snap_') === 0) doomed.push(k);
+      }
+      for (var j = 0; j < doomed.length; j++) localStorage.removeItem(doomed[j]);
+    } catch (e) {}
+  }
+
   function clearLocalKeepLang(purgeAll) {
     try {
       var keepLang = localStorage.getItem(LANG_KEY);
@@ -1356,6 +1401,8 @@
       if (purgeAll) {
         localStorage.clear();
         if (keepLang) localStorage.setItem(LANG_KEY, keepLang);
+      } else {
+        clearChatSnapshots();
       }
       sessionStorage.clear();
     } catch (e) {}
@@ -1450,7 +1497,8 @@
 
   function redeemHandoff(token) {
     return api('/api/auth/handoff/redeem', { token: token }).then(function (r) {
-      return !!(r.status >= 200 && r.status < 300 && r.data && r.data.ok);
+      if (r.status >= 200 && r.status < 300 && r.data && r.data.ok) return r.data;
+      return null;
     });
   }
 
@@ -1499,11 +1547,13 @@
           if (res.ok && data && data.authenticated) {
             state.authenticated = true;
             state.user = data.user || null;
+            setSnapshotUser(state.user);
             hideGate();
             setTimeout(injectAccountMenu, 50);
             setTimeout(injectAccountMenu, 900);
           } else {
             state.authenticated = false;
+            setSnapshotUser(null);
             showGate();
           }
         });
@@ -1511,6 +1561,7 @@
       .catch(function () {
         state.authReady = true;
         state.authenticated = false;
+        setSnapshotUser(null);
         showGate();
       });
   }
@@ -1524,9 +1575,11 @@
     if (document.body) buildGate();
     var pendingHandoff = handoffTokenFromUrl();
     if (pendingHandoff) {
-      redeemHandoff(pendingHandoff).then(function (ok) {
-        if (ok) {
+      redeemHandoff(pendingHandoff).then(function (data) {
+        if (data) {
           try {
+            clearChatSnapshots();
+            setSnapshotUser(data.user);
             var clean = global.location.pathname + (global.location.hash || '');
             global.history.replaceState(null, '', clean);
           } catch (e) {}

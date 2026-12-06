@@ -735,6 +735,7 @@ I18N.add('en',`
     推論過程とツール呼び出しの記録|Reasoning process and tool call log
     DeepSeek チャットのみ|DeepSeek chat only
     セッションがまだありません|No sessions yet
+    現在のアカウントにセッションがありません。同じアカウントでログインしているか確認してください。ブラウザを変えた場合は「別のブラウザでログイン」を使ってください|This account has no sessions. Check that you signed in with the same account; to switch browsers, use “Sign in on another browser”.
     ファイルがまだありません|No files yet
     キー / SendKey|Key / SendKey
     Webhook アドレス|Webhook address

@@ -252,6 +252,22 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
 - **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
 
+## 本次修复（2026-12-06 第 4 轮：Edge 账号数据未渲染 · 快照串号）
+
+用户反馈 Edge 打开后“账号数据全部没有了”，截图里会话搜索 `admin` 显示“没有匹配的会话”，但聊天区仍残留一条旧消息。根因不是服务器删了数据，而是：
+
+- `localStorage` 会话快照没有按账号隔离，Edge 里上一个账号的快照会先被画到屏幕上；后端随后返回当前账号的空列表，列表虽然清了，但消息区没有清，于是出现“列表空、聊天还在”的假象。
+- 会话搜索框只过滤**会话标题**，输入 `admin` 不会搜索聊天正文；没有标题含 `admin` 的会话时必然显示“没有匹配的会话”，不代表账号数据丢失。
+
+修复：
+
+- `dsc_snap_sessions_v1` / `dsc_snap_msgs_v1` / `dsc_snap_lastSession_v1` 全部追加 `:<userId>` 后缀；未确认账号时完全不读不写快照。
+- `loadSessions()` 改用 `cache:'no-store'`；后端返回空列表或当前会话不在列表时，立即清空消息区、当前会话和对应快照，不再把上一账号的聊天留在屏幕上。
+- 登录、注册、跨浏览器迁移、退出登录时清理快照；账号菜单顶部新增「当前账号」显示，方便确认 Edge 是否登录了另一个账号。
+- 增加六语提示“当前账号没有会话，请确认登录的是同一个账号；换浏览器请用「登录到其他浏览器」”。
+
+验证：全量 `tool/*_test.js` 通过；`i18n_ui_regression_test.js` 新增快照隔离与账号菜单静态断言；`i18n_locales_test.js` 1641 条通过。
+
 ## 本次修复（2026-12-06 第 3 轮：HTTP 画中画误判 · Edge/OPPO 跨浏览器登录）
 
 - **HTTP 局域网画中画被误杀**：根因不是浏览器不支持，而是 `dsc-pip.js` 用 `isSecureContext` 做了一票否决。实测 `http://局域网IP` 页面在 Chromium/Edge 中 `isSecureContext=false`，但 `document.pictureInPictureEnabled=true`、`requestPictureInPicture()` 真实可打开 PiP。现已删除安全上下文门禁。
