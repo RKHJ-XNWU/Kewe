@@ -75,6 +75,8 @@ for (const text of [
     'function dscRemoveSnap',
     'dscSessionEmptyClear',
     'dscSessionEmptyAccount',
+    'resetAutofilledSessionSearch',
+    'sessionSearchTouched',
     'clearSessionSearch',
     'try { renderSessions(); } catch (e) {}'
 ]) {
@@ -91,8 +93,10 @@ for (const text of [
 }
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+assert(html.includes('autocomplete="new-password"') && html.includes('data-lpignore="true"'),
+    'session search must opt out of browser autofill');
 assert(html.includes('kewe-auth.js?v=20261206-account1'), 'auth cache version not bumped');
-assert(html.includes('i18n/locales/en.js?v=20261203-i18n3'), 'locale cache version not bumped');
+assert(html.includes('i18n/locales/en.js?v=20261206-i18n4'), 'locale cache version not bumped');
 assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache version not bumped');
 assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');
 assert(html.includes('dsc-realtime-video.js?v=20261206-fix7'), 'video cache version not bumped');

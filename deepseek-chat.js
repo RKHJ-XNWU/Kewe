@@ -3113,7 +3113,10 @@
                 empty.style.display = 'block';
                 var p = empty.querySelector('p');
                 if (p) p.textContent = dscT(state.searchQuery ? '一致するセッションがありません' : 'セッションがまだありません');
-                if (emptyClear) emptyClear.style.display = state.searchQuery ? 'inline-flex' : 'none';
+                if (emptyClear) {
+                    emptyClear.textContent = dscT('検索をクリアしてすべて表示');
+                    emptyClear.style.display = state.searchQuery ? 'inline-flex' : 'none';
+                }
             }
         } else {
             if (empty) empty.style.display = 'none';
@@ -3129,7 +3132,24 @@
         state.searchQuery = '';
         var sc = $('dscSessionSearchClear');
         if (sc) sc.classList.remove('visible');
+        var rc = $('dscRegexCheckbox');
+        if (rc) rc.checked = false;
+        state.useRegex = false;
+        var rt = $('dscRegexToggle');
+        if (rt) rt.classList.remove('active');
         renderSessions();
+    }
+
+    // Edge/OPPO 的密码管理器会把登录用户名自动填到页面上第一个文本输入框，
+    // 恰好就是会话搜索框；一打开浏览器就变成“按账号名过滤”，看起来像列表没渲染。
+    // 页面启动后清掉自动填充值，但用户已经点进搜索框时不动它。
+    var sessionSearchTouched = false;
+    function resetAutofilledSessionSearch() {
+        var ss = $('dscSessionSearch');
+        if (!ss) return;
+        if (sessionSearchTouched) return;
+        if (!ss.value.trim()) return;
+        clearSessionSearch();
     }
 
     function updateBatchUI() {
@@ -9562,6 +9582,9 @@
 
         var ss = $('dscSessionSearch');
         if (ss) {
+            // 只有用户真正点过/敲过搜索框才保留查询，浏览器自动填充不算。
+            ss.addEventListener('pointerdown', function () { sessionSearchTouched = true; }, { passive: true });
+            ss.addEventListener('keydown', function () { sessionSearchTouched = true; });
             ss.addEventListener('input', function () {
                 state.searchQuery = ss.value.trim();
                 var rc = $('dscRegexCheckbox');
@@ -9582,6 +9605,17 @@
                 var rt = $('dscRegexToggle');
                 if (rt) rt.classList.toggle('active', state.useRegex);
                 renderSessions();
+            });
+        }
+
+        // 浏览器自动填充/表单恢复可能晚于脚本初始化，分几个时点清理。
+        setTimeout(resetAutofilledSessionSearch, 0);
+        setTimeout(resetAutofilledSessionSearch, 350);
+        setTimeout(resetAutofilledSessionSearch, 1200);
+        setTimeout(resetAutofilledSessionSearch, 3000);
+        if (typeof window.addEventListener === 'function') {
+            window.addEventListener('pageshow', function () {
+                setTimeout(resetAutofilledSessionSearch, 50);
             });
         }
 

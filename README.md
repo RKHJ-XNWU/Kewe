@@ -266,6 +266,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - 登录、注册、跨浏览器迁移、退出登录时清理快照；账号菜单顶部新增「当前账号」显示，方便确认 Edge 是否登录了另一个账号。
 - 增加六语提示“当前账号没有会话，请确认登录的是同一个账号；换浏览器请用「登录到其他浏览器」”。
 - 会话搜索为空时新增「清空搜索，显示全部」按钮，并在空状态显示当前账号 `@用户名`；侧栏从 `translateX(-100%)` 打开后延迟强制重绘一次，避免 Edge 移动端 ResizeObserver 不触发时列表空白。
+- 会话搜索框改为 `autocomplete="new-password"` / `data-lpignore="true"`，页面启动、`pageshow` 后分时清理浏览器密码管理器自动填入的账号名；用户主动点过搜索框后不会误清。六语语言包版本统一升到 `20261206-i18n4`，修复中文界面残留日文按钮。
 
 验证：全量 `tool/*_test.js` 通过；`i18n_ui_regression_test.js` 新增快照隔离与账号菜单静态断言；`i18n_locales_test.js` 1641 条通过。
 
