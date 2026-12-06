@@ -605,8 +605,12 @@
 
     function astPipLines() {
         var out = [];
-        var src = astLastLine(V.srcHist);
-        var tgt = astLastLine(V.tgtHist);
+        // 必须把“当前正在说的这一行”也算进去：V.srcHist/V.tgtHist 只保存
+        // 已经收行的句子，最新一句仍在 V.srcText/V.tgtText 里。旧实现只看
+        // history，画中画就会永远慢一句，用户已经听到 hello，悬浮窗还停在
+        // 上一句翻译。
+        var src = astLastLine(String(V.srcHist || '') + String(V.srcText || ''));
+        var tgt = astLastLine(String(V.tgtHist || '') + String(V.tgtText || ''));
         if (src) out.push(T('原文') + '：' + src);
         if (tgt) out.push(T('译文') + '：' + tgt);
         return out;
@@ -763,6 +767,11 @@
             n.scrollTop = n.scrollHeight;
             pinSubtitle(n);
         }
+        // 画中画有自己的 260ms 定时器，但部分手机浏览器切后台后会把定时器
+        // 冻结到 1 秒一次；字幕一到就立即重绘，保证悬浮窗不会停在上一句。
+        try {
+            if (window.KewePip) KewePip.refresh('ast');
+        } catch (ePip) {}
     }
 
     // 归一化：忽略大小写、空白（含全角空格/零宽字符）、标点与连字符。
@@ -811,7 +820,7 @@
         return i;
     }
 
-    function sameSentenceRevision(cur, text) {
+    function sameSentenceRevision(cur, text, allowTail) {
         var nc = normSub(cur);
         var nt = normSub(text);
         if (!nc || !nt) return '';
@@ -825,14 +834,19 @@
         if (cp >= 6 && cp >= Math.max(nc.length, nt.length) * 0.5) {
             return nt.length >= nc.length ? text : cur;
         }
-        if (nt.indexOf(nc) === 0) return text;
-        if (nc.indexOf(nt) === 0) return cur;
-        if (nt.slice(-nc.length) === nc) return text;
-        if (nc.slice(-nt.length) === nt) return cur;
-        // 只差几个虚词/量词的修订：较短的是较长的子序列，且差距很小。
-        if (Math.min(nc.length, nt.length) >= 4) {
-            if (isSubsequence(nt, nc) && nc.length - nt.length <= 4) return cur;
-            if (isSubsequence(nc, nt) && nt.length - nc.length <= 4) return text;
+        if (allowTail !== false && nt.indexOf(nc) === 0) return text;
+        if (allowTail !== false && nc.indexOf(nt) === 0) return cur;
+        // 后缀/子序列只适合同一段音频的“缩句修订”。
+        // 不同 startTime 的新句子绝不能因为碰巧是上一行结尾（如
+        // “Hello, Doubao.” 之后的独立一句 “Dou bao.”）而被吞掉。
+        if (allowTail !== false) {
+            if (nt.slice(-nc.length) === nc) return text;
+            if (nc.slice(-nt.length) === nt) return cur;
+            // 只差几个虚词/量词的修订：较短的是较长的子序列，且差距很小。
+            if (Math.min(nc.length, nt.length) >= 4) {
+                if (isSubsequence(nt, nc) && nc.length - nt.length <= 4) return cur;
+                if (isSubsequence(nc, nt) && nt.length - nc.length <= 4) return text;
+            }
         }
         return '';
     }
@@ -877,16 +891,18 @@
         return 0;
     }
 
-    function mergeText(cur, text) {
+    function mergeText(cur, text, allowTail) {
         cur = String(cur || '');
         text = String(text || '');
         if (!text) return cur;
         if (!cur) return text;
         if (text === cur) return text;
-        var revised = sameSentenceRevision(cur, text);
+        var revised = sameSentenceRevision(cur, text, allowTail);
         if (revised !== '') return revised;
         // 行尾已有同一句的旧版本（错切/重译）：替换掉，不再追加第二遍。
-        var sim = similarTailLength(cur, text);
+        // allowTail === false 表示这是不同 startTime 的新句子，不能因为
+        // 新句碰巧是上一句的结尾就被当成“尾部修订”吞掉。
+        var sim = allowTail === false ? 0 : similarTailLength(cur, text);
         if (sim > 0) {
             var kept = cur.slice(0, cur.length - sim);
             // 别把英文词粘在一起：被替换的尾巴前面是字母/数字时补一个空格。
@@ -896,8 +912,9 @@
         // 官方字幕既有“整句替换”（累计式），也有“增量追加”（差分式），两种都兼容。
         // 累计式：新文本以旧文本开头 → 整体替换。
         if (text.indexOf(cur) === 0) return text;
-        // 旧重发：旧文本以新文本开头 → 保持不变。
-        if (cur.indexOf(text) === 0) return cur;
+        // 旧重发：旧文本以新文本开头 → 保持不变。不同 startTime 的新句
+        // 不能走这条（“Hello, Doubao.” 之后独立说 “Hello” 会被吞掉）。
+        if (allowTail !== false && cur.indexOf(text) === 0) return cur;
         // 差分重叠：新文本开头与旧文本结尾重复（同一段被切成两个半句送来）→ 去重追加。
         var maxK = Math.min(cur.length, text.length, 64);
         for (var k = maxK; k > 0; k--) {
@@ -916,7 +933,7 @@
         if (ncur && ntx && ncur === ntx) return cur;
         // 整句级的重复（占当前行六成以上且已出现过）不再追加；
         // 短片段（“好呀。”“'s wrong?”）仍然追加，避免把真实说出的话吞掉。
-        if (ntx.length >= 2 && ncur.indexOf(ntx) >= 0 &&
+        if (allowTail !== false && ntx.length >= 2 && ncur.indexOf(ntx) >= 0 &&
             ntx.length >= ncur.length * 0.6) return cur;
         // 累计式增长：新文本以当前行开头，是更完整的一版，整行替换。
         if (ncur.length >= 2 && ntx.indexOf(ncur) === 0) return text;
@@ -928,27 +945,32 @@
         return cur + text;
     }
 
-    function pushHistory(kind, text, allowRepeat) {
+    function pushHistory(kind, text, allowRepeat, startTime) {
         text = repairAstText(kind, String(text || '')).trim();
         if (!text) return;
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var last = kind === 'source' ? V.srcLast : V.tgtLast;
+        var lastStart = last && Number.isFinite(last.start) ? last.start : NaN;
+        var sameSeg = !(Number.isFinite(startTime) && Number.isFinite(lastStart)) ||
+            Math.abs(startTime - lastStart) <= 40;
         // 同一句的修订稿（字面不同、归一化后只差断词/个别虚词）已经上屏：
         // 替换最后一行，不能新增一行造成“文字两遍、语音一遍”。
         // 完全相同的原文仍允许重复，那是用户真的说了两遍。
-        var revised = (last && last.text && last.text !== text)
-            ? sameSentenceRevision(last.text, text) : '';
+        var exactRepeat = !!(last && String(last.text || '').trim() === text);
+        var revised = (last && last.text && last.text !== text && !(allowRepeat && exactRepeat))
+            ? sameSentenceRevision(last.text, text, sameSeg) : '';
         if (revised !== '') {
             var body = hist.endsWith('\n') ? hist.slice(0, -1) : hist;
             var idx = body.lastIndexOf('\n');
             hist = (idx >= 0 ? body.slice(0, idx + 1) : '') + revised + '\n';
             var nn = normSub(revised);
+            var keepStart = lastStart;
             if (kind === 'source') {
                 V.srcHist = hist;
-                V.srcLast = { text: revised, norm: nn };
+                V.srcLast = { text: revised, norm: nn, start: keepStart };
             } else {
                 V.tgtHist = hist;
-                V.tgtLast = { text: revised, norm: nn };
+                V.tgtLast = { text: revised, norm: nn, start: keepStart };
             }
             return;
         }
@@ -956,12 +978,13 @@
         if (!allowRepeat && hist.endsWith(text + '\n')) return;
         hist += text + '\n';
         var tn = normSub(text);
+        var lineStart = Number.isFinite(startTime) ? startTime : lastStart;
         if (kind === 'source') {
             V.srcHist = hist;
-            V.srcLast = { text: text, norm: tn };
+            V.srcLast = { text: text, norm: tn, start: lineStart };
         } else {
             V.tgtHist = hist;
-            V.tgtLast = { text: text, norm: tn };
+            V.tgtLast = { text: text, norm: tn, start: lineStart };
         }
     }
 
@@ -984,37 +1007,25 @@
             V.tgtPendingNew = false;
             V.tgtRepeatArmed = false;
         }
-        // ★ 2026-12-04：译文不许比原文多行。
-        // 上游常把一句译文拆成好几片（'s wrong? / 's on?），原来每片各收一行，
-        // 译文行数就超过原文，两栏错位。这里把多出来的译文并回上一行，
-        // 保证「原文一行 ↔ 译文一行」的行数对齐；原文还没收行（0）时不限制。
-        if (kind === 'translation' && cur && cur.trim()) {
-            var srcN = histLines('source');
-            var tgtN = histLines('translation');
-            if (srcN > 0 && tgtN >= srcN) {
-                var body = V.tgtHist.endsWith('\n') ? V.tgtHist.slice(0, -1) : V.tgtHist;
-                var idx = body.lastIndexOf('\n');
-                var head = idx >= 0 ? body.slice(0, idx + 1) : '';
-                var prev = idx >= 0 ? body.slice(idx + 1) : body;
-                var merged = mergeText(prev, cur);
-                V.tgtHist = head + merged + '\n';
-                V.tgtLast = { text: merged, norm: normSub(merged) };
-                V.tgtText = '';
-                V.tgtEndTime = -1;
-                V.tgtFinalAt = 0;
-                renderText('translation');
-                return;
-            }
+        // ★ 2026-12-06：删除“译文行数不能超过原文”的强制合并。
+        // 旧逻辑在译文行数追平原文字数后，会把下一句全新译文并进上一行；
+        // 一旦 mergeText 把它误判成尾部修订，就会出现“语音已经读了新一句，
+        // 字幕还停在上一句”的严重滞后。译文和原文各自按 startTime 分行，
+        // 允许短暂行数不一致，绝不吞掉新句。
+        if (cur && cur.trim()) {
+            var lineStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
+            pushHistory(kind, cur, armed, lineStart);
         }
-        if (cur && cur.trim()) pushHistory(kind, cur, armed);
         if (kind === 'source') {
             V.srcText = '';
             V.srcEndTime = -1;
             V.srcFinalAt = 0;
+            V.srcSegStart = NaN;
         } else {
             V.tgtText = '';
             V.tgtEndTime = -1;
             V.tgtFinalAt = 0;
+            V.tgtSegStart = NaN;
         }
         renderText(kind);
     }
@@ -1029,6 +1040,35 @@
             V.tgtFinalEnd = V.tgtEndTime;
             V.tgtFinalAt = Date.now();
         }
+    }
+
+    function appendToLastLine(kind, text, startTime, isFinal, endTime) {
+        var hist = kind === 'source' ? V.srcHist : V.tgtHist;
+        var last = kind === 'source' ? V.srcLast : V.tgtLast;
+        if (!hist || !last || !last.text) return false;
+        if (!Number.isFinite(startTime) || !Number.isFinite(last.start)) return false;
+        if (Math.abs(startTime - last.start) > 40) return false;
+        // 上一句已经收行后，又迟到一个同 startTime 的碎片：
+        // 必须并回最后一行，不能另起一行让译文比原文多一截。
+        var body = hist.endsWith('\n') ? hist.slice(0, -1) : hist;
+        var idx = body.lastIndexOf('\n');
+        var head = idx >= 0 ? body.slice(0, idx + 1) : '';
+        var prev = idx >= 0 ? body.slice(idx + 1) : body;
+        var merged = mergeText(prev, text, true);
+        if (kind === 'source') {
+            V.srcHist = head + merged + '\n';
+            V.srcText = '';
+            V.srcLast = { text: merged, norm: normSub(merged), start: last.start };
+            V.srcSegStart = last.start;
+        } else {
+            V.tgtHist = head + merged + '\n';
+            V.tgtText = '';
+            V.tgtLast = { text: merged, norm: normSub(merged), start: last.start };
+            V.tgtSegStart = last.start;
+        }
+        if (isFinal) markLineFinal(kind, endTime);
+        renderText(kind);
+        return true;
     }
 
     function appendText(kind, text, isFinal, endTime, startTime) {
@@ -1063,7 +1103,12 @@
         if (pendingNew) {
             if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
             if (cur && cur.trim()) {
-                var rev = sameSentenceRevision(cur, text);
+                var lineStart0 = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
+                // startTime 与当前行一致才是同句修订；不同 startTime 是上游
+                // 明确开始的新句，不能再用“后缀/子序列”规则把新句吞掉。
+                var sameSegBeforeFlush = !(Number.isFinite(startTime) && Number.isFinite(lineStart0)) ||
+                    Math.abs(startTime - lineStart0) <= 40;
+                var rev = sameSentenceRevision(cur, text, sameSegBeforeFlush);
                 // 字面完全相同 + 已经判定是新的一段（间隔 >1.4s）：
                 // 这是用户真的又说了同一句，必须落成两行，不能被当成修订覆盖。
                 // 只差空格/连字符的修订（loop hole → loophole）字面不同，仍然合并。
@@ -1083,7 +1128,7 @@
                     Number.isFinite(startTime) && Number.isFinite(cutAt) &&
                     startTime - cutAt >= 0 && startTime - cutAt < 300;
                 if (glued && rev === '') {
-                    var gfull = mergeText(cur, text);
+                    var gfull = mergeText(cur, text, sameSegBeforeFlush);
                     if (kind === 'source') V.srcText = gfull; else V.tgtText = gfull;
                     if (isFinal) markLineFinal(kind, endTime);
                     renderText(kind);
@@ -1097,6 +1142,11 @@
                     else V.tgtRepeatArmed = true;
                 }
             }
+        }
+        // ★ 2026-12-06：当前行为空时，若这个片段的 startTime 与刚刚收行的
+        // 最后一行相同，说明它是同一句的迟到分片。并回最后一行，不能新起一行。
+        if ((!cur || !cur.trim()) && appendToLastLine(kind, text, startTime, isFinal, endTime)) {
+            return;
         }
         // ★ 2026-12-04 删除按字符偏移（segBase）切 head/tail 的覆盖逻辑。
         // 那套做法在译文长度变化时会把词切两半（what's → what + 's），
@@ -1147,10 +1197,16 @@
             else { V.tgtPendingNew = false; V.tgtSegBase = 0; }
             return;
         }
-        // ★ 2026-12-04 换行不再看时间间隔，也不立即收行。
-        // Start 事件只标记“可能出现了新句”，真正的切分推迟到正文到达后按
-        // 文本相似度裁决：同一句的修订 → 覆盖当前行；文本不同 → 才换行。
-        // 既不会把连续说话压进一行，也不会把同句重译拆成两行。
+        // ★ 2026-12-06：同一个 startTime 的 Start 事件只是同句分片的重复
+        // 通知，不能把它标成新句；否则下一片译文会被强行换行。
+        var lineStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
+        if (Number.isFinite(startTime) && Number.isFinite(lineStart) &&
+            Math.abs(startTime - lineStart) <= 40) {
+            if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+            return;
+        }
+        // 换行不再看时间间隔，也不立即收行；Start 事件只标记“可能出现了新句”，
+        // 真正的切分推迟到正文到达后按 startTime + 文本相似度裁决。
         if (kind === 'source') V.srcPendingNew = true; else V.tgtPendingNew = true;
     }
 
@@ -2400,6 +2456,7 @@
             usageText: usageText,
             noteUsage: noteUsage,
             noteTts: noteTts,
+            astPipLines: astPipLines,
             localizedLangName: localizedLangName,
             confirmUserSpeech: confirmUserSpeech,
             langNames: AST_LANG_NAMES,

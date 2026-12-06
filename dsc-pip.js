@@ -36,15 +36,40 @@
         return s;
     }
 
+    function probeVideo() {
+        try {
+            return (HAS_DOC && document.createElement) ? document.createElement('video') : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function standardPip() {
+        // 用真实 video 实例探测：部分厂商浏览器把方法放在实例上，
+        // 只看 HTMLVideoElement.prototype 会误判为不支持。
+        var v = probeVideo();
+        return !!(v && typeof v.requestPictureInPicture === 'function' &&
+            typeof document.exitPictureInPicture === 'function');
+    }
+
+    function webkitPip() {
+        var v = probeVideo();
+        return !!(v && typeof v.webkitSetPresentationMode === 'function');
+    }
+
     function supported() {
         try {
-            return !!(HAS_DOC &&
-                (typeof global.isSecureContext === 'undefined' || global.isSecureContext) &&
-                document.pictureInPictureEnabled &&
-                typeof global.HTMLVideoElement !== 'undefined' &&
-                global.HTMLVideoElement.prototype &&
-                typeof global.HTMLVideoElement.prototype.requestPictureInPicture === 'function' &&
-                typeof document.exitPictureInPicture === 'function');
+            if (!HAS_DOC ||
+                (typeof global.isSecureContext !== 'undefined' && !global.isSecureContext)) {
+                return false;
+            }
+            var standard = standardPip();
+            var webkit = webkitPip();
+            // 部分 OPPO/厂商浏览器不暴露 document.pictureInPictureEnabled，
+            // 但 video.requestPictureInPicture() 实际可用；只有明确 false
+            // 且没有 WebKit 回退时才判不支持。
+            if (document.pictureInPictureEnabled === false && !webkit) return false;
+            return !!(standard || webkit);
         } catch (e) {
             return false;
         }
@@ -55,12 +80,12 @@
         if (typeof global.isSecureContext !== 'undefined' && !global.isSecureContext) {
             return T('画中画需要 HTTPS 或 localhost');
         }
-        if (!document.pictureInPictureEnabled) return T('当前浏览器不支持画中画');
-        if (typeof global.HTMLVideoElement === 'undefined' ||
-            !global.HTMLVideoElement.prototype ||
-            typeof global.HTMLVideoElement.prototype.requestPictureInPicture !== 'function') {
+        var standard = standardPip();
+        var webkit = webkitPip();
+        if (document.pictureInPictureEnabled === false && !webkit) {
             return T('当前浏览器不支持画中画');
         }
+        if (!standard && !webkit) return T('当前浏览器不支持画中画');
         return T('当前浏览器不支持画中画');
     }
 
@@ -71,6 +96,50 @@
         if (name === 'InvalidStateError') return T('视频尚未准备好，请稍后重试');
         if (name === 'SecurityError') return T('当前页面不允许使用画中画');
         return T('画中画启动失败：{0}', (e && e.message) ? e.message : String(e || ''));
+    }
+
+    function isPipVideo(video) {
+        if (!video) return false;
+        try {
+            if (HAS_DOC && document.pictureInPictureElement === video) return true;
+            if (video.webkitPresentationMode === 'picture-in-picture') return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function requestPip(video) {
+        if (!video) return Promise.reject(new Error('no video'));
+        try {
+            if (typeof video.requestPictureInPicture === 'function') {
+                return Promise.resolve(video.requestPictureInPicture());
+            }
+            // OPPO / 部分厂商浏览器只实现了 Safari 风格的 WebKit PiP。
+            if (typeof video.webkitSetPresentationMode === 'function') {
+                if (typeof video.webkitSupportsPresentationMode === 'function' &&
+                    !video.webkitSupportsPresentationMode('picture-in-picture')) {
+                    return Promise.reject(new Error('picture-in-picture unsupported'));
+                }
+                video.webkitSetPresentationMode('picture-in-picture');
+                return Promise.resolve();
+            }
+        } catch (e) {
+            return Promise.reject(e);
+        }
+        return Promise.reject(new Error('picture-in-picture unsupported'));
+    }
+
+    function exitPip(video) {
+        try {
+            if (HAS_DOC && document.pictureInPictureElement === video &&
+                typeof document.exitPictureInPicture === 'function') {
+                return Promise.resolve(document.exitPictureInPicture());
+            }
+            if (video && video.webkitPresentationMode === 'picture-in-picture' &&
+                typeof video.webkitSetPresentationMode === 'function') {
+                video.webkitSetPresentationMode('inline');
+            }
+        } catch (e) {}
+        return Promise.resolve();
     }
 
     function pad2(n) { return n < 10 ? '0' + n : String(n); }
@@ -449,9 +518,8 @@
         if (!entry || entry.cleaned) return Promise.resolve();
         var p = Promise.resolve();
         try {
-            if (exit && document.pictureInPictureElement === entry.video &&
-                typeof document.exitPictureInPicture === 'function') {
-                p = document.exitPictureInPicture() || Promise.resolve();
+            if (exit && isPipVideo(entry.video)) {
+                p = exitPip(entry.video);
             }
         } catch (e) {
             p = Promise.resolve();
@@ -490,11 +558,14 @@
 
         var video = document.createElement('video');
         video.id = 'kewePipVideo' + (++seq);
+        video.width = 640;
+        video.height = 360;
         video.muted = true;
         video.defaultMuted = true;
         video.autoplay = true;
         video.controls = false;
         video.loop = false;
+        video.disablePictureInPicture = false;
         video.setAttribute('muted', '');
         video.setAttribute('playsinline', '');
         video.setAttribute('webkit-playsinline', '');
@@ -508,6 +579,11 @@
 
         video.addEventListener('leavepictureinpicture', function () {
             cleanupEntry(entry);
+        });
+        // Safari / OPPO 的 WebKit 风格 PiP 不发 leavepictureinpicture，
+        // 只会改 webkitPresentationMode；回到 inline 就是用户关了悬浮窗。
+        video.addEventListener('webkitpresentationmodechanged', function () {
+            if (video.webkitPresentationMode !== 'picture-in-picture') cleanupEntry(entry);
         });
         video.addEventListener('pause', function () {
             // 用户用原生 PiP 控件暂停时不强行恢复；页面回前台时再续播。
@@ -528,8 +604,7 @@
             return waitReady(video, 2200);
         }).then(function () {
             if (entry.cleaned) throw new Error('closed');
-            var req = video.requestPictureInPicture();
-            return Promise.resolve(req);
+            return requestPip(video);
         }).then(function () {
             if (entry.cleaned) return { ok: true };
             entry.opened = true;
@@ -559,7 +634,7 @@
         }
         if (active && active.key === key) {
             // 仍真正处于原生 PiP：只刷新绘制参数。
-            if (active.opened && document.pictureInPictureElement === active.video) {
+            if (active.opened && isPipVideo(active.video)) {
                 active.opts = opts;
                 tick(active);
                 return Promise.resolve({ ok: true, already: true });
@@ -587,16 +662,14 @@
     }
 
     function toggle(key, opts) {
-        if (active && active.key === key && active.opened &&
-            document.pictureInPictureElement === active.video) {
+        if (active && active.key === key && active.opened && isPipVideo(active.video)) {
             return close(key).then(function () { return { ok: true, closed: true }; });
         }
         return open(key, opts);
     }
 
     function isActive(key) {
-        return !!(active && active.key === key && active.opened &&
-            document.pictureInPictureElement === active.video);
+        return !!(active && active.key === key && active.opened && isPipVideo(active.video));
     }
 
     function refresh(key) {

@@ -58,6 +58,7 @@
         ttsBusy: false,
         pollTimer: null,
         call: null,
+        callSubsExpanded: false,
         asrBusy: false,
         editBusy: false
     };
@@ -2598,6 +2599,7 @@ var EDGE_VOICE_POOL = {
     // ------------------------------------------------------------
     function openCallModal() {
         ensureModal('dscDbCallOverlay', buildCallModal, !!(S.call && S.call.active));
+        try { setCallSubExpanded(!!S.callSubsExpanded); } catch (eSub) {}
         try { renderCallExtra(); } catch (e) {}
         loadConfig().then(function (c) {
             var info = $('dscDbCallInfo');
@@ -2747,9 +2749,20 @@ var EDGE_VOICE_POOL = {
         stage.appendChild(status);
 
         // 字幕气泡
+        var logWrap = el('div', 'dsc-db-call-logwrap');
+        var subBar = el('div', 'dsc-db-call-subbar');
+        var subToggle = el('button', 'dsc-db-call-subtoggle');
+        subToggle.type = 'button';
+        subToggle.id = 'dscDbCallSubExpand';
+        subToggle.textContent = T('展开字幕');
+        subToggle.setAttribute('aria-label', T('展开字幕'));
+        subToggle.setAttribute('aria-pressed', 'false');
+        subBar.appendChild(subToggle);
         var log = el('div', 'dsc-db-call-log');
         log.id = 'dscDbCallLog';
-        stage.appendChild(log);
+        logWrap.appendChild(subBar);
+        logWrap.appendChild(log);
+        stage.appendChild(logWrap);
 
         // 底部控制区：四键通话布局（静音 / 挂断 / 打断 / 画中画）
         var actions = el('div', 'dsc-db-call-actions');
@@ -2838,6 +2851,7 @@ var EDGE_VOICE_POOL = {
         });
         mic.addEventListener('click', toggleMic);
         pip.addEventListener('click', toggleCallPip);
+        subToggle.addEventListener('click', toggleCallSubExpanded);
         cxl.addEventListener('click', function () {
             if (S.call && S.call.duplex && window.dscDuplex) {
                 window.dscDuplex.cancel();
@@ -3065,6 +3079,31 @@ var EDGE_VOICE_POOL = {
         }
     }
 
+    function updateCallSubExpandUi() {
+        var b = $('dscDbCallSubExpand');
+        if (!b) return;
+        var on = !!S.callSubsExpanded;
+        b.textContent = on ? T('收起字幕') : T('展开字幕');
+        b.title = b.textContent;
+        b.setAttribute('aria-label', b.textContent);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.classList.toggle('on', on);
+    }
+
+    function setCallSubExpanded(on) {
+        S.callSubsExpanded = !!on;
+        if (S.call) S.call.subsExpanded = !!on;
+        var log = $('dscDbCallLog');
+        if (log) log.classList.toggle('expanded', !!on);
+        updateCallSubExpandUi();
+        // 展开后把最新一句露出来；收起时仍停在最后一行。
+        if (log) log.scrollTop = log.scrollHeight;
+    }
+
+    function toggleCallSubExpanded() {
+        setCallSubExpanded(!S.callSubsExpanded);
+    }
+
     function addBubble(kind, text) {
         var log = $('dscDbCallLog');
         if (!log) return;
@@ -3108,6 +3147,7 @@ var EDGE_VOICE_POOL = {
             micOn: true,
             startedAt: 0,
             meterTimer: null,
+            subsExpanded: false,
             history: []
         };
     }
@@ -3215,6 +3255,8 @@ var EDGE_VOICE_POOL = {
 
         var logBox = $('dscDbCallLog');
         if (logBox) logBox.innerHTML = '';
+        S.callSubsExpanded = false;
+        setCallSubExpanded(false);
         addBubble('sys', T('全二重サービスに接続中…'));
 
         if (!window.dscDuplex) {
@@ -4683,6 +4725,7 @@ var EDGE_VOICE_POOL = {
             if ($('dscDbCallPip')) {
                 try { updateCallPipUi(!!(window.KewePip && KewePip.isActive('duplex'))); } catch (ePip) {}
             }
+            try { updateCallSubExpandUi(); } catch (eSub) {}
         });
         purgeLegacyChatModels();
         loadConfig().then(function () {

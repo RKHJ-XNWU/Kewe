@@ -23,7 +23,7 @@ function makeEnv(opts) {
   opts = opts || {};
   const appended = [];
   const doc = {
-    pictureInPictureEnabled: opts.supported !== false,
+    pictureInPictureEnabled: opts.webkit ? false : (opts.supported !== false),
     pictureInPictureElement: null,
     hidden: false,
     documentElement: { classList: { add() {}, remove() {} } },
@@ -32,7 +32,7 @@ function makeEnv(opts) {
       removeChild(el) { const i = appended.indexOf(el); if (i >= 0) appended.splice(i, 1); el.parentNode = null; }
     },
     createElement(tag) {
-      if (tag === 'video') return new FakeVideo(doc);
+      if (tag === 'video') return new FakeVideo(doc, opts);
       if (tag === 'canvas') return new FakeCanvas();
       return { style: {}, setAttribute() {}, appendChild() {} };
     },
@@ -46,8 +46,9 @@ function makeEnv(opts) {
   };
 
   class FakeVideo {
-    constructor(d) {
+    constructor(d, opts) {
       this.doc = d;
+      this.opts = opts || {};
       this.id = '';
       this.style = {};
       this.srcObject = null;
@@ -58,6 +59,10 @@ function makeEnv(opts) {
       this.muted = false;
       this.listeners = {};
       this.requestCount = 0;
+      this.webkitPresentationMode = 'inline';
+      if (this.opts.webkit) {
+        this.requestPictureInPicture = null;
+      }
     }
     play() { this.paused = false; this.readyState = 4; return Promise.resolve(); }
     pause() { this.paused = true; }
@@ -74,6 +79,16 @@ function makeEnv(opts) {
       this.doc.pictureInPictureElement = this;
       return Promise.resolve();
     }
+  }
+
+  if (opts.webkit) {
+    FakeVideo.prototype.webkitSupportsPresentationMode = function (mode) {
+      return mode === 'picture-in-picture';
+    };
+    FakeVideo.prototype.webkitSetPresentationMode = function (mode) {
+      this.webkitPresentationMode = mode;
+      this.fire('webkitpresentationmodechanged');
+    };
   }
 
   class FakeCanvas {
@@ -153,6 +168,43 @@ function load(env) {
     ok(env.appended.length === 0, '不支持时不创建隐藏 video');
   }
 
+  // 1.1) 厂商浏览器不暴露 pictureInPictureEnabled，但 requestPictureInPicture 可用
+  {
+    const env = makeEnv();
+    env.doc.pictureInPictureEnabled = undefined;
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true,
+      'pictureInPictureEnabled 未暴露但 requestPictureInPicture 可用时 supported=true');
+  }
+
+  // 1.2) WebKit 风格 PiP 回退（OPPO/部分厂商浏览器只实现这一套）
+  {
+    const env = makeEnv({ webkit: true });
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true, 'WebKit PiP 回退可用时 supported=true');
+    const r = await ctx.KewePip.open('ast', { title: '同传' });
+    ok(r.ok === true, 'WebKit PiP 可以打开');
+    const video = env.appended[0];
+    ok(video.webkitPresentationMode === 'picture-in-picture',
+      '调用了 webkitSetPresentationMode(picture-in-picture)');
+    ok(ctx.KewePip.isActive('ast') === true, 'WebKit PiP isActive=true');
+    await ctx.KewePip.close('ast');
+    ok(video.webkitPresentationMode === 'inline', '关闭时回到 inline');
+    ok(ctx.KewePip.isActive('ast') === false, 'WebKit PiP close 后 isActive=false');
+  }
+
+  // 1.3) 用户从 WebKit 原生窗口关闭：presentationmode 变回 inline 时要清理
+  {
+    const env = makeEnv({ webkit: true });
+    const ctx = load(env);
+    const r = await ctx.KewePip.open('ast', { title: '同传' });
+    ok(r.ok === true, 'WebKit PiP 可再次打开');
+    const video = env.appended[0];
+    video.webkitSetPresentationMode('inline');
+    ok(ctx.KewePip.isActive('ast') === false, 'WebKit 用户关闭后 isActive=false');
+    ok(env.appended.length === 0, 'WebKit 用户关闭后隐藏 video 被清理');
+  }
+
   // 2) 纯音频模块：canvas 状态卡 → 隐藏 video → 原生 PiP
   {
     const env = makeEnv();
@@ -213,6 +265,9 @@ function load(env) {
     const doubao = fs.readFileSync(path.join(root, 'dsc-doubao.js'), 'utf8');
     const ast = fs.readFileSync(path.join(root, 'dsc-interpret.js'), 'utf8');
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    const vcss = fs.readFileSync(path.join(root, 'dsc-realtime-video.css'), 'utf8');
+    const dcss = fs.readFileSync(path.join(root, 'dsc-doubao.css'), 'utf8');
+    const dl = fs.readFileSync(path.join(root, 'i18n/locales/dsc-doubao.js'), 'utf8');
 
     ok(video.includes('id="dscVcPipTop"'), '视频通话有画中画按钮');
     ok(video.includes('KewePip.open(\'video\''), '视频通话接入 KewePip.open(video)');
@@ -232,6 +287,16 @@ function load(env) {
       video.indexOf('// 手机端：手机浏览器没有 getDisplayMedia'));
     ok(browserFn.indexOf('getDisplayMedia') < browserFn.indexOf('KewePip.open(\'video\''),
       '浏览器共享先 getDisplayMedia，再接管 PiP');
+    ok(shareFn.indexOf('browserScreenSupported()') < shareFn.indexOf('startAdbScreenShare()'),
+      'Android 优先尝试浏览器 getDisplayMedia，再回退 ADB');
+
+    ok(video.includes('id="dscVcSubExpand"'), '视频通话有字幕展开按钮');
+    ok(video.includes('function setSubsExpanded'), '视频通话有字幕展开状态控制');
+    ok(vcss.includes('.dsc-vc-subs.expanded'), '视频通话字幕展开样式存在');
+    ok(doubao.includes("subToggle.id = 'dscDbCallSubExpand'"), '语音通话有字幕展开按钮');
+    ok(doubao.includes('function setCallSubExpanded'), '语音通话有字幕展开状态控制');
+    ok(dcss.includes('.dsc-db-call-log.expanded'), '语音通话字幕展开样式存在');
+    ok(dl.includes('展开字幕|') && dl.includes('收起字幕|'), '通话字幕展开词条已加入六语字典');
 
     ok(doubao.includes('id = \'dscDbCallPip\''), '语音通话有画中画按钮');
     ok(doubao.includes('KewePip.open(\'duplex\''), '语音通话接入 KewePip.open(duplex)');

@@ -699,6 +699,49 @@ test('同一句里的重复分片不再写第二遍', () => {
 });
 
 
+test('新译文不会被上一行尾部吞掉（真机 Hello / Dou bao 场景）', () => {
+    V.tgtText = V.tgtHist = '';
+    V.tgtLast = null;
+    V.tgtSegStart = NaN;
+    V.tgtPendingNew = false;
+    V.tgtFinalEnd = undefined;
+    V.tgtEndTime = -1;
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'Hello, Doubao.', true, 320, 0);
+    T.beginLine('translation', 600);
+    T.appendText('translation', 'Dou bao.', true, 900, 600);
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'Hello, Doubao.\nDou bao.\n',
+        '第二句译文必须独立成行，不能因为碰巧是上一行结尾而被吞掉');
+});
+
+test('新句是上一行前缀时也不能被吞掉（Hello 场景）', () => {
+    V.tgtText = V.tgtHist = '';
+    V.tgtLast = null;
+    V.tgtSegStart = NaN;
+    V.tgtPendingNew = false;
+    V.tgtFinalEnd = undefined;
+    V.tgtEndTime = -1;
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'Hello, Doubao.', true, 320, 0);
+    T.beginLine('translation', 600);
+    T.appendText('translation', 'Hello.', true, 900, 600);
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'Hello, Doubao.\nHello.\n',
+        '新句即使以上一行开头，也必须独立成行');
+});
+
+test('画中画取当前正在说的句子，而不是只取已收行历史', () => {
+    V.srcHist = '上一句\n';
+    V.srcText = '这一句';
+    V.tgtHist = 'Previous.\n';
+    V.tgtText = 'Current.';
+    const lines = T.astPipLines();
+    assert(lines.some(x => x.indexOf('这一句') >= 0), '原文必须包含当前句');
+    assert(lines.some(x => x.indexOf('Current.') >= 0), '译文必须包含当前句');
+    V.srcHist = V.tgtHist = V.srcText = V.tgtText = '';
+});
+
 test('译文行数不会超过原文，多出的碎片并回上一行', () => {
     V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
     V.srcLast = V.tgtLast = null;

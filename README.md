@@ -252,6 +252,16 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
 - **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
 
+## 本次修复（2026-12-06 第 2 轮：同传字幕错位 · 通话字幕展开 · OPPO 画中画兼容）
+
+- **同传字幕“慢一句/显示上一句”**：删除 `flushCurrent()` 里“译文行数不能超过原文”的强制合并。旧逻辑在译文行数追平原文字数后，会把下一句全新译文并进上一行；一旦被相似度规则误判成尾部修订，就会出现语音已经读了 `hello`、屏幕还停在上一句。现在原文/译文各自按 `startTime` 分行，允许短暂行数不一致，绝不吞新句。
+- **新句不被旧行吞掉**：`sameSentenceRevision()` 的后缀、前缀包含、子序列规则只在同一 `startTime` 内生效；不同 `startTime` 的新句即使碰巧是上一行的结尾（`Hello, Doubao.` 后的独立 `Hello.`/`Dou bao.`）也独立成行。迟到的同句分片仍通过 `appendToLastLine()` 并回最后一行。
+- **画中画字幕同步**：`astPipLines()` 不再只读 `srcHist/tgtHist`，而是把当前正在说的 `srcText/tgtText` 也算进去；`renderText()` 每收到一条字幕就调用 `KewePip.refresh('ast')`，切后台定时器被冻结时悬浮窗也不会停在上一句。
+- **视频/语音通话字幕展开**：视频通话顶栏新增 `↕` 字幕按钮，语音通话字幕区新增「展开字幕」；展开后解除 `24vh` / `240px` 限高，长句和跨轮字幕可完整查看，再点收起。六语文案已补齐，320px 窄屏顶栏与四键工具栏实测不溢出。
+- **OPPO/厂商浏览器 PiP 兼容**：能力检测改为用真实 `<video>` 实例探测，不再强依赖 `document.pictureInPictureEnabled`；同时支持标准 `requestPictureInPicture()` 和 WebKit `webkitSetPresentationMode('picture-in-picture')` 回退。原生关闭监听同时覆盖 `leavepictureinpicture` 与 `webkitpresentationmodechanged`。
+- **Android 屏幕共享不再一刀切 ADB**：优先调用浏览器 `getDisplayMedia()`（OPPO 自带浏览器/Edge 可用时直接原生共享），`video:true` 作为约束不兼容时的第二次尝试；只有 API 不存在或明确不支持时才回退 Termux ADB。`pointerdown` 预热 PiP、`click` 再 `getDisplayMedia` 的手势拆分保持不变，避免抢走屏幕选择器激活。
+- **验证**：`tool/pip_test.js` 62 项、`tool/ast_frontend_test.js` 50 项通过；全量 `tool/*_test.js` 全绿。桌面 Chromium 实测 PiP 打开/关闭/640×360 视频轨、同传当前句进入 PiP、视频与语音字幕展开/收起、320px 布局。Android 真机与 OPPO 自带浏览器的 PiP 生命周期仍需在设备上最终验收。
+
 ## 本次新增（2026-12-06：三端原生画中画）
 
 - **入口**：实时音视频通话顶栏右侧 `⧉`；豆包语音通话底部「画中画」；同声传译操作区「⧉ 画中画」。三处都用浏览器原生 `HTMLVideoElement.requestPictureInPicture()`，不伪造悬浮窗。

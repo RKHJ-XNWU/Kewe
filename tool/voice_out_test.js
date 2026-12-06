@@ -220,8 +220,8 @@ function load(env) {
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     ok(html.includes('kewe-voice-out.js'), '页面已加载回环模块');
     ok(html.includes('dsc-duplex.js?v=20261205-loud6'), '语音通话脚本版本已刷新');
-    ok(html.includes('dsc-interpret.js?v=20261206-pip4'), '同传脚本版本已刷新');
-    ok(html.includes('dsc-realtime-video.js?v=20261206-pip4'), '视频通话脚本版本已刷新');
+    ok(html.includes('dsc-interpret.js?v=20261206-fix5'), '同传脚本版本已刷新');
+    ok(html.includes('dsc-realtime-video.js?v=20261206-fix5'), '视频通话脚本版本已刷新');
     const css = fs.readFileSync(path.join(__dirname, '..', 'kewe-ui.css'), 'utf8');
     const base = /#deepseekChatApp \.dsc-topbar \{[^}]*\}/.exec(css);
     ok(!!base && !/safe-area-inset-top/.test(base[0]), '顶栏基础规则不再叠视口安全区');

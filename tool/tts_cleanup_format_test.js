@@ -82,7 +82,7 @@ has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 const html = read('index.html');
 has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
 has(html, 'kewe-voice-out.js?v=20261205-loud6', '通话回环缓存已刷新');
-has(html, 'dsc-doubao.js?v=20261206-pip4', '翻译/音频生成脚本缓存已刷新');
+has(html, 'dsc-doubao.js?v=20261206-fix5', '翻译/音频生成脚本缓存已刷新');
 has(html, 'deepseek-chat.js?v=20261206-browser2', '消息朗读脚本缓存已刷新');
 has(read('dsc-duplex.js'), 'forceSpeaker: false', '语音通话先保证默认出声，不强制切外放');
 has(read('dsc-realtime-video.js'), 'forceSpeaker: false', '视频通话先保证默认出声，不强制切外放');

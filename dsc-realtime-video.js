@@ -124,6 +124,9 @@
         textFinal: '',
         lastAssistantText: '',
         expandedSeqs: {},
+        // 字幕是否全屏展开：默认只占画面顶部一小块，点顶部按钮后
+        // 放开 24vh 的上限，长句和跨轮字幕可以完整查看。
+        subsExpanded: false,
         histOpen: false,
         histRecords: [],
         histSelected: {},
@@ -178,12 +181,13 @@
             history: '通话记录', close: '关闭', connecting: '正在连接…', connected: '已连接',
             listening: '正在聆听…', speaking: '豆包正在说话…', muted: '已静音',
             expand: '展开', collapse: '收起',
+            subsExpand: '展开字幕', subsCollapse: '收起字幕',
             mic: '静音', unmute: '取消静音', camera: '摄像头', cameraOff: '摄像头已关闭',
             flashlight: '手电筒', flashlightOff: '关闭',
             torchUnsupported: '当前设备或浏览器不支持手电筒',
             torchFail: '手电筒操作失败：{0}',
             screenShare: '屏幕共享', screenShareStop: '停止共享',
-            shareUnsupported: '当前浏览器不支持屏幕共享（火山引擎文档：仅 PC 端 Chrome / Firefox / Edge / Safari）',
+            shareUnsupported: '当前浏览器没有屏幕共享 API，且没有可用的 ADB 通道。请改用支持屏幕共享的浏览器，或在 Termux 中开启 ADB。',
             shareFail: '屏幕共享失败：{0}',
             shareStarted: '屏幕共享已开启 · ¥0.40/分钟',
             shareStopped: '屏幕共享已结束',
@@ -222,12 +226,13 @@
             history: '通話履歴', close: '閉じる', connecting: '接続中…', connected: '接続済み',
             listening: '聞き取り中…', speaking: '豆包が話しています…', muted: 'ミュート中',
             expand: '展開', collapse: '閉じる',
+            subsExpand: '字幕を展開', subsCollapse: '字幕を閉じる',
             mic: 'ミュート', unmute: 'ミュート解除', camera: 'カメラ', cameraOff: 'カメラはオフです',
             flashlight: 'ライト', flashlightOff: 'オフ',
             torchUnsupported: 'この端末またはブラウザはライトに対応していません',
             torchFail: 'ライトの操作に失敗しました：{0}',
             screenShare: '画面共有', screenShareStop: '共有を停止',
-            shareUnsupported: 'このブラウザは画面共有に対応していません（Volcengine の公式文書では PC 版 Chrome / Firefox / Edge / Safari のみ）',
+            shareUnsupported: 'このブラウザには画面共有 API がなく、ADB チャネルも利用できません。画面共有対応ブラウザを使うか、Termux で ADB を有効にしてください。',
             shareFail: '画面共有に失敗しました：{0}',
             shareStarted: '画面共有を開始しました · ¥0.40/分',
             shareStopped: '画面共有を終了しました',
@@ -266,12 +271,13 @@
             history: 'Call history', close: 'Close', connecting: 'Connecting…', connected: 'Connected',
             listening: 'Listening…', speaking: 'Doubao is speaking…', muted: 'Muted',
             expand: 'Expand', collapse: 'Collapse',
+            subsExpand: 'Expand subtitles', subsCollapse: 'Collapse subtitles',
             mic: 'Mute', unmute: 'Unmute', camera: 'Camera', cameraOff: 'Camera is off',
             flashlight: 'Flashlight', flashlightOff: 'Off',
             torchUnsupported: 'This device or browser does not support the flashlight',
             torchFail: 'Flashlight action failed: {0}',
             screenShare: 'Share screen', screenShareStop: 'Stop sharing',
-            shareUnsupported: 'Screen sharing is not supported here (Volcano Engine docs: desktop Chrome / Firefox / Edge / Safari only)',
+            shareUnsupported: 'This browser has no screen-sharing API and no ADB channel. Use a browser that supports screen sharing, or enable ADB in Termux.',
             shareFail: 'Screen sharing failed: {0}',
             shareStarted: 'Screen sharing started · ¥0.40/min',
             shareStopped: 'Screen sharing stopped',
@@ -310,12 +316,13 @@
             history: '통화 기록', close: '닫기', connecting: '연결 중…', connected: '연결됨',
             listening: '듣는 중…', speaking: '豆包가 말하고 있습니다…', muted: '음소거됨',
             expand: '펼치기', collapse: '접기',
+            subsExpand: '자막 펼치기', subsCollapse: '자막 접기',
             mic: '음소거', unmute: '음소거 해제', camera: '카메라', cameraOff: '카메라가 꺼져 있습니다',
             flashlight: '손전등', flashlightOff: '끄기',
             torchUnsupported: '이 기기 또는 브라우저는 손전등을 지원하지 않습니다',
             torchFail: '손전등 조작 실패: {0}',
             screenShare: '화면 공유', screenShareStop: '공유 중지',
-            shareUnsupported: '이 브라우저는 화면 공유를 지원하지 않습니다(Volcengine 문서: PC용 Chrome / Firefox / Edge / Safari만 지원)',
+            shareUnsupported: '이 브라우저에는 화면 공유 API가 없고 ADB 채널도 사용할 수 없습니다. 화면 공유를 지원하는 브라우저를 사용하거나 Termux에서 ADB를 켜세요.',
             shareFail: '화면 공유 실패: {0}',
             shareStarted: '화면 공유 시작 · ¥0.40/분',
             shareStopped: '화면 공유 종료',
@@ -354,12 +361,13 @@
             history: 'История звонков', close: 'Закрыть', connecting: 'Подключение…', connected: 'Подключено',
             listening: 'Слушаю…', speaking: 'Doubao говорит…', muted: 'Микрофон выключен',
             expand: 'Развернуть', collapse: 'Свернуть',
+            subsExpand: 'Развернуть субтитры', subsCollapse: 'Свернуть субтитры',
             mic: 'Без звука', unmute: 'Вкл. звук', camera: 'Камера', cameraOff: 'Камера выключена',
             flashlight: 'Фонарик', flashlightOff: 'Выкл.',
             torchUnsupported: 'Это устройство или браузер не поддерживает фонарик',
             torchFail: 'Не удалось переключить фонарик: {0}',
             screenShare: 'Показ экрана', screenShareStop: 'Стоп',
-            shareUnsupported: 'Показ экрана здесь не поддерживается (документация Volcano Engine: только ПК Chrome / Firefox / Edge / Safari)',
+            shareUnsupported: 'В этом браузере нет API демонстрации экрана и недоступен канал ADB. Используйте браузер с поддержкой демонстрации экрана или включите ADB в Termux.',
             shareFail: 'Не удалось показать экран: {0}',
             shareStarted: 'Показ экрана включён · ¥0.40/мин',
             shareStopped: 'Показ экрана остановлен',
@@ -398,12 +406,13 @@
             history: 'Historique des appels', close: 'Fermer', connecting: 'Connexion…', connected: 'Connecté',
             listening: 'Écoute…', speaking: 'Doubao parle…', muted: 'Micro coupé',
             expand: 'Développer', collapse: 'Réduire',
+            subsExpand: 'Développer les sous-titres', subsCollapse: 'Réduire les sous-titres',
             mic: 'Micro', unmute: 'Micro', camera: 'Caméra', cameraOff: 'Caméra désactivée',
             flashlight: 'Torche', flashlightOff: 'Off',
             torchUnsupported: 'Cet appareil ou navigateur ne prend pas en charge la torche',
             torchFail: 'Échec de la torche : {0}',
             screenShare: 'Partager l’écran', screenShareStop: 'Arrêter',
-            shareUnsupported: 'Le partage d’écran n’est pas pris en charge ici (docs Volcano Engine : Chrome / Firefox / Edge / Safari sur PC uniquement)',
+            shareUnsupported: 'Ce navigateur n’a pas d’API de partage d’écran et aucun canal ADB. Utilisez un navigateur compatible ou activez ADB dans Termux.',
             shareFail: 'Échec du partage d’écran : {0}',
             shareStarted: 'Partage d’écran activé · ¥0.40/min',
             shareStopped: 'Partage d’écran arrêté',
@@ -533,6 +542,7 @@
             '    <div class="dsc-vc-topright">',
             '      <button class="dsc-vc-round" id="dscVcHistIcon" type="button" title="通话记录">🕘</button>',
             '      <button class="dsc-vc-round pip" id="dscVcPipTop" type="button" title="画中画" aria-label="画中画" aria-pressed="false"><span class="pip-ico">⧉</span></button>',
+            '      <button class="dsc-vc-round sub" id="dscVcSubExpand" type="button" title="展开字幕" aria-label="展开字幕" aria-pressed="false"><span class="sub-ico">↕</span></button>',
             '      <button class="dsc-vc-round" id="dscVcSwitchTop" type="button" title="切换摄像头">🔄</button>',
             '    </div>',
             '  </header>',
@@ -624,6 +634,7 @@
         var sb = $('dscVcSwitchTop');
         if (sb) sb.title = tr('switchCam');
         try { updateVideoPipUi(!!(window.KewePip && KewePip.isActive('video'))); } catch (ePip) {}
+        setSubsExpanded(V.subsExpanded);
         renderVoices();
         updateCameraUi();
         updateMicUi();
@@ -810,6 +821,8 @@
         V.turns = [];
         V.seq = 0;
         V.expandedSeqs = {};
+        V.subsExpanded = false;
+        setSubsExpanded(false);
         V.micOn = true;
         V.camOn = false;
         V.camFacing = 'environment';
@@ -1697,17 +1710,34 @@
         // 所以不能在同一个 click 里先开 PiP 再 getDisplayMedia，否则
         // 屏幕选择器会拿不到手势。正确做法是：
         //   pointerdown → 开 PiP（消耗 pointerdown 的激活）
-        //   click       → getDisplayMedia（click 会重新获得激活）
+        //   click       → getDisplayMedia（click 会重新获得一次激活）
+        var android = /Android/i.test(navigator.userAgent || '');
         try {
-            if (/Android/i.test(navigator.userAgent || '')) {
-                // Android 一律走服务端 ADB：浏览器 getDisplayMedia 在手机上
-                // 要么没有，要么切后台就停，不能满足“共享别的 App”。
-                if (!V.pipPrewarm) prewarmScreenPip();
+            // ★ 2026-12-06：不再把 Android 一刀切到 ADB。
+            // OPPO 自带浏览器 / 部分厂商浏览器已经实现 getDisplayMedia，
+            // 优先走浏览器原生屏幕共享；只有 API 不存在或明确不支持时才
+            // 回退到 Termux ADB，避免用户换浏览器就完全用不了。
+            if (browserScreenSupported()) {
+                var r = await startBrowserScreenShare();
+                if (r && r.ok) return;
+                if (!r || r.code === 'cancelled' || r.code === 'inactive') {
+                    closeAutoScreenPip();
+                    return;
+                }
+                // NotAllowedError 多半是用户拒绝/系统权限拒绝，不能擅自
+                // 再弹一次 ADB；其它错误（NotSupported/TypeError/NotReadable）
+                // 在 Android 上回退到 ADB 仍然有意义。
+                if (android && r.code !== 'NotAllowedError' && r.code !== 'AbortError') {
+                    await startAdbScreenShare();
+                    return;
+                }
+                closeAutoScreenPip();
+                vcToast(tr('shareFail', r.message || r.code || ''), 'error');
+                return;
+            }
+            if (android) {
+                // 浏览器没有 getDisplayMedia：手机端走服务端 ADB。
                 await startAdbScreenShare();
-            } else if (browserScreenSupported()) {
-                // PiP 已在 pointerdown 里预热；这里直接弹屏幕选择器，
-                // 不能 await PiP，否则会把 click 的激活等没。
-                await startBrowserScreenShare();
             } else {
                 closeAutoScreenPip();
                 vcToast(tr('shareUnsupported'), 'error');
@@ -1718,7 +1748,7 @@
     }
 
     async function startBrowserScreenShare() {
-        if (!V.active) return;
+        if (!V.active) return { ok: false, code: 'inactive' };
         var stream;
         try {
             stream = await navigator.mediaDevices.getDisplayMedia({
@@ -1726,21 +1756,33 @@
                 audio: false
             });
         } catch (e) {
-            // 用户点“取消”不是错误，不弹红色提示。
-            if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
-                closeAutoScreenPip();
-                return;
+            // 部分手机浏览器不接受 frameRate 约束（TypeError /
+            // OverconstrainedError），换成最简 video:true 再试一次；
+            // 用户取消 / 权限拒绝不重试，避免连续弹两次选择器。
+            var retryable = e && (e.name === 'TypeError' || e.name === 'OverconstrainedError');
+            if (retryable) {
+                try {
+                    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+                } catch (e2) {
+                    e = e2;
+                }
             }
-            closeAutoScreenPip();
-            vcToast(tr('shareFail', e && e.message ? e.message : e), 'error');
-            return;
+            if (!stream) {
+                // 用户点“取消”不是错误，不弹红色提示。
+                if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
+                    return { ok: false, code: 'cancelled', name: e.name };
+                }
+                return {
+                    ok: false,
+                    code: (e && e.name) ? e.name : 'error',
+                    message: e && e.message ? e.message : String(e || '')
+                };
+            }
         }
         var track = videoTrackOf(stream);
         if (!track) {
             try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-            closeAutoScreenPip();
-            vcToast(tr('shareFail', 'no video track'), 'error');
-            return;
+            return { ok: false, code: 'no_video_track', message: 'no video track' };
         }
         try { track.contentHint = 'detail'; } catch (e) {}
         V.shareWasCam = !!V.camOn;
@@ -1781,9 +1823,10 @@
                 // 失败不弹红条：屏幕共享本身已经成功，PiP 是增强项。
             }).catch(function () {});
         }
+        return { ok: true };
     }
 
-    // 手机端：手机浏览器没有 getDisplayMedia，改走 Termux 的 ADB screencap。
+    // 手机端没有 getDisplayMedia 时：改走 Termux 的 ADB screencap。
     // 正式链路在 Dart 服务端：抓屏 → ffmpeg 720p JPEG → 直接注入 Realtime；
     // 前端只发 start/stop 控制并接收预览帧，切后台也不会断。
     function adbShareErrorText(m) {
@@ -2815,6 +2858,27 @@
         return row;
     }
 
+    function setSubsExpanded(on) {
+        V.subsExpanded = !!on;
+        var box = $('dscVcSubs');
+        if (box) box.classList.toggle('expanded', V.subsExpanded);
+        var b = $('dscVcSubExpand');
+        if (b) {
+            var label = V.subsExpanded ? tr('subsCollapse') : tr('subsExpand');
+            b.classList.toggle('on', V.subsExpanded);
+            b.title = label;
+            b.setAttribute('aria-label', label);
+            b.setAttribute('aria-pressed', V.subsExpanded ? 'true' : 'false');
+            var ic = b.querySelector('.sub-ico');
+            if (ic) ic.textContent = V.subsExpanded ? '⤡' : '↕';
+        }
+        if (V.subsExpanded) renderSubs();
+    }
+
+    function toggleSubsExpanded() {
+        setSubsExpanded(!V.subsExpanded);
+    }
+
     function renderSubs() {
         var box = $('dscVcSubs');
         if (!box) return;
@@ -3294,6 +3358,7 @@
         $('dscVcHistBtn').addEventListener('click', openHistory);
         $('dscVcHistIcon').addEventListener('click', openHistory);
         $('dscVcPipTop').addEventListener('click', toggleVideoPip);
+        $('dscVcSubExpand').addEventListener('click', toggleSubsExpanded);
         $('dscVcHistClose').addEventListener('click', closeHistory);
         $('dscVcHistSheet').addEventListener('click', function (e) {
             if (e.target === $('dscVcHistSheet')) closeHistory();

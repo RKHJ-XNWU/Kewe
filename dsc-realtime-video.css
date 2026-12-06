@@ -247,6 +247,19 @@ html.dsc-vc-lock body {
     scrollbar-width: none;
 }
 .dsc-vc-call.sharing .dsc-vc-subs { top: calc(88px + env(safe-area-inset-top)); }
+/* 展开字幕：解除 24vh 上限，长句/跨轮字幕一次看全；仍保留顶部与底部控件空间 */
+.dsc-vc-subs.expanded {
+    max-height: calc(100dvh - 190px);
+    padding: 8px 8px 10px;
+    border-radius: 14px;
+    background: rgba(6, 10, 24, .72);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+.dsc-vc-round.sub.on {
+    background: rgba(99, 102, 241, .62);
+    box-shadow: 0 0 0 1px rgba(165, 180, 252, .35) inset;
+}
 .dsc-vc-subs:empty { display: none; }
 .dsc-vc-subs::-webkit-scrollbar { display: none; }
 .dsc-vc-intro {
