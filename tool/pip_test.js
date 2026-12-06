@@ -1,5 +1,5 @@
 // 浏览器原生画中画（dsc-pip.js）回归：
-//   · 能力检测：document.pictureInPictureEnabled=false 时明确不支持
+//   · 能力检测：只信真实 API；HTTP 非安全上下文和厂商的 enabled=false 不误杀
 //   · 语音/同传这类纯音频模块：canvas.captureStream() → 隐藏 video → requestPictureInPicture
 //   · close() 必须 exitPictureInPicture 并清理隐藏 video / canvas 流
 //   · 三处入口都接线：语音通话、实时音视频通话、同声传译
@@ -38,6 +38,7 @@ function makeEnv(opts) {
     },
     addEventListener() {},
     exitPictureInPicture() {
+      if (opts.noApi) return Promise.resolve();
       const v = doc.pictureInPictureElement;
       doc.pictureInPictureElement = null;
       if (v && v.fire) v.fire('leavepictureinpicture');
@@ -60,7 +61,7 @@ function makeEnv(opts) {
       this.listeners = {};
       this.requestCount = 0;
       this.webkitPresentationMode = 'inline';
-      if (this.opts.webkit) {
+      if (this.opts.webkit || this.opts.noApi) {
         this.requestPictureInPicture = null;
       }
     }
@@ -158,14 +159,14 @@ function load(env) {
 }
 
 (async function main() {
-  // 1) 不支持时必须明确返回失败，不能假装打开
+  // 1) 真正没有 API 时才明确失败，不能假装打开
   {
-    const env = makeEnv({ supported: false });
+    const env = makeEnv({ noApi: true, supported: false });
     const ctx = load(env);
-    ok(ctx.KewePip.supported() === false, 'pictureInPictureEnabled=false 时 supported=false');
+    ok(ctx.KewePip.supported() === false, '没有任何 PiP API 时 supported=false');
     const r = await ctx.KewePip.open('test', {});
-    ok(r.ok === false && !!r.unsupported, '不支持时 open 返回 unsupported');
-    ok(env.appended.length === 0, '不支持时不创建隐藏 video');
+    ok(r.ok === false && !!r.unsupported, '没有 API 时 open 返回 unsupported');
+    ok(env.appended.length === 0, '没有 API 时不创建隐藏 video');
   }
 
   // 1.1) 厂商浏览器不暴露 pictureInPictureEnabled，但 requestPictureInPicture 可用
@@ -175,6 +176,43 @@ function load(env) {
     const ctx = load(env);
     ok(ctx.KewePip.supported() === true,
       'pictureInPictureEnabled 未暴露但 requestPictureInPicture 可用时 supported=true');
+  }
+
+  // 1.1.1) 厂商浏览器把 pictureInPictureEnabled 报成 false，但真实方法可用：
+  //       必须放行，不能因为一个提示位误报“不支持”。
+  {
+    const env = makeEnv();
+    env.doc.pictureInPictureEnabled = false;
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true,
+      'pictureInPictureEnabled=false 但真实 API 可用时 supported=true');
+    const r = await ctx.KewePip.open('test', {});
+    ok(r.ok === true, 'enabled=false 仍能真实打开 PiP');
+  }
+
+  // 1.1.2) HTTP 局域网页面 isSecureContext=false，Chromium/Edge 的 PiP 仍可用：
+  //        不能再被安全上下文门禁一票否决。
+  {
+    const env = makeEnv({ secure: false });
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true,
+      'HTTP 非安全上下文（isSecureContext=false）仍 supported=true');
+    const r = await ctx.KewePip.open('test', {});
+    ok(r.ok === true, 'HTTP 非安全上下文仍能真实打开 PiP');
+  }
+
+  // 1.1.3) 只有 requestPictureInPicture()、没有 document.exitPictureInPicture()
+  //        的厂商浏览器也必须放行；关闭时移除承载 video。
+  {
+    const env = makeEnv();
+    env.doc.exitPictureInPicture = undefined;
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true, '只有 request、没有 exit 时 supported=true');
+    const r = await ctx.KewePip.open('test', {});
+    ok(r.ok === true, '只有 request 时仍能打开 PiP');
+    await ctx.KewePip.close('test');
+    ok(ctx.KewePip.isActive('test') === false, '关闭后 isActive=false');
+    ok(env.appended.length === 0, '关闭后承载 video 被移除');
   }
 
   // 1.2) WebKit 风格 PiP 回退（OPPO/部分厂商浏览器只实现这一套）
@@ -191,6 +229,20 @@ function load(env) {
     await ctx.KewePip.close('ast');
     ok(video.webkitPresentationMode === 'inline', '关闭时回到 inline');
     ok(ctx.KewePip.isActive('ast') === false, 'WebKit PiP close 后 isActive=false');
+  }
+
+  // 1.2.1) 标准 API 是空壳、实际抛错时，回退到 WebKit PiP
+  {
+    const env = makeEnv({ webkit: true });
+    env.FakeVideo.prototype.requestPictureInPicture = function () {
+      return Promise.reject(new DOMException('stub', 'NotSupportedError'));
+    };
+    const ctx = load(env);
+    const r = await ctx.KewePip.open('ast', { title: '同传' });
+    ok(r.ok === true, '标准 API 空壳抛错时回退 WebKit PiP');
+    const video = env.appended[0];
+    ok(video.webkitPresentationMode === 'picture-in-picture',
+      '标准失败后调用了 webkitSetPresentationMode');
   }
 
   // 1.3) 用户从 WebKit 原生窗口关闭：presentationmode 变回 inline 时要清理

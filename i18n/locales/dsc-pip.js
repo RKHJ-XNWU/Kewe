@@ -8,6 +8,8 @@ I18N.add('zh', `
     画中画保活中|画中画保活中
     画中画需要 HTTPS 或 localhost|画中画需要 HTTPS 或 localhost
     当前浏览器不支持画中画|当前浏览器不支持画中画
+    浏览器已关闭画中画，请在浏览器设置中允许|浏览器已关闭画中画，请在浏览器设置中允许
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗
     画中画被浏览器拒绝，请再点一次|画中画被浏览器拒绝，请再点一次
     视频尚未准备好，请稍后重试|视频尚未准备好，请稍后重试
     当前页面不允许使用画中画|当前页面不允许使用画中画
@@ -43,6 +45,8 @@ I18N.add('ja', `
     画中画保活中|ピクチャーインピクチャーで継続中
     画中画需要 HTTPS 或 localhost|ピクチャーインピクチャーには HTTPS または localhost が必要です
     当前浏览器不支持画中画|このブラウザはピクチャーインピクチャーに対応していません
+    浏览器已关闭画中画，请在浏览器设置中允许|ブラウザのピクチャーインピクチャーが無効です。ブラウザ設定で許可してください
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|ブラウザが Web ページ用のピクチャーインピクチャー API を公開していません。Edge/Chrome またはシステムプレーヤーの小窓をご利用ください
     画中画被浏览器拒绝，请再点一次|ピクチャーインピクチャーが拒否されました。もう一度タップしてください
     视频尚未准备好，请稍后重试|映像の準備ができていません。少し待って再試行してください
     当前页面不允许使用画中画|このページではピクチャーインピクチャーを使用できません
@@ -78,6 +82,8 @@ I18N.add('en', `
     画中画保活中|Kept alive in Picture-in-Picture
     画中画需要 HTTPS 或 localhost|Picture-in-Picture requires HTTPS or localhost
     当前浏览器不支持画中画|This browser does not support Picture-in-Picture
+    浏览器已关闭画中画，请在浏览器设置中允许|Picture-in-Picture is disabled in the browser. Enable it in browser settings
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|This browser does not expose the web Picture-in-Picture API. Use Edge/Chrome or the system player's floating window
     画中画被浏览器拒绝，请再点一次|Picture-in-Picture was blocked. Tap again
     视频尚未准备好，请稍后重试|Video is not ready yet. Please try again
     当前页面不允许使用画中画|Picture-in-Picture is not allowed on this page
@@ -113,6 +119,8 @@ I18N.add('ko', `
     画中画保活中|픽처 인 픽처로 유지 중
     画中画需要 HTTPS 或 localhost|픽처 인 픽처는 HTTPS 또는 localhost가 필요합니다
     当前浏览器不支持画中画|이 브라우저는 픽처 인 픽처를 지원하지 않습니다
+    浏览器已关闭画中画，请在浏览器设置中允许|브라우저에서 픽처 인 픽처가 꺼져 있습니다. 브라우저 설정에서 허용하세요
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|브라우저가 웹 픽처 인 픽처 API를 제공하지 않습니다. Edge/Chrome 또는 시스템 플레이어의 작은 창을 사용하세요
     画中画被浏览器拒绝，请再点一次|픽처 인 픽처가 거부되었습니다. 다시 탭하세요
     视频尚未准备好，请稍后重试|영상이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요
     当前页面不允许使用画中画|이 페이지에서는 픽처 인 픽처를 사용할 수 없습니다
@@ -148,6 +156,8 @@ I18N.add('ru', `
     画中画保活中|Работает в режиме «картинка в картинке»
     画中画需要 HTTPS 或 localhost|Для «картинки в картинке» нужен HTTPS или localhost
     当前浏览器不支持画中画|Этот браузер не поддерживает «картинку в картинке»
+    浏览器已关闭画中画，请在浏览器设置中允许|«Картинка в картинке» отключена в браузере. Разрешите её в настройках
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|Браузер не предоставляет веб-API «картинка в картинке». Используйте Edge/Chrome или плавающее окно системного плеера
     画中画被浏览器拒绝，请再点一次|Браузер отклонил «картинку в картинке». Нажмите ещё раз
     视频尚未准备好，请稍后重试|Видео ещё не готово. Попробуйте позже
     当前页面不允许使用画中画|На этой странице нельзя использовать «картинку в картинке»
@@ -183,6 +193,8 @@ I18N.add('fr', `
     画中画保活中|Maintenu en image dans l’image
     画中画需要 HTTPS 或 localhost|L’image dans l’image nécessite HTTPS ou localhost
     当前浏览器不支持画中画|Ce navigateur ne prend pas en charge l’image dans l’image
+    浏览器已关闭画中画，请在浏览器设置中允许|L’image dans l’image est désactivée dans le navigateur. Autorisez-la dans les réglages
+    浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗|Ce navigateur n’expose pas l’API web d’image dans l’image. Utilisez Edge/Chrome ou la fenêtre flottante du lecteur système
     画中画被浏览器拒绝，请再点一次|L’image dans l’image a été refusée. Touchez à nouveau
     视频尚未准备好，请稍后重试|La vidéo n’est pas encore prête. Réessayez plus tard
     当前页面不允许使用画中画|L’image dans l’image n’est pas autorisée sur cette page

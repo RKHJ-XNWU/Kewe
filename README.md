@@ -252,6 +252,15 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
 - **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
 
+## 本次修复（2026-12-06 第 3 轮：HTTP 画中画误判 · Edge/OPPO 跨浏览器登录）
+
+- **HTTP 局域网画中画被误杀**：根因不是浏览器不支持，而是 `dsc-pip.js` 用 `isSecureContext` 做了一票否决。实测 `http://局域网IP` 页面在 Chromium/Edge 中 `isSecureContext=false`，但 `document.pictureInPictureEnabled=true`、`requestPictureInPicture()` 真实可打开 PiP。现已删除安全上下文门禁。
+- **厂商浏览器 `pictureInPictureEnabled=false` 不再误报**：该属性只是提示位，部分 OPPO/厂商浏览器有真实 `requestPictureInPicture()` 却返回 false。现在只信真实方法是否存在；标准 API 是空壳抛错时继续回退 `webkitSetPresentationMode('picture-in-picture')`。
+- **PiP 状态跟踪补齐**：新增 `__kewePipActive` 事件标记，兼容不实现 `document.pictureInPictureElement` 的厂商浏览器；`leavepictureinpicture` 与 `webkitpresentationmodechanged` 都会清理状态，避免按钮一直显示“退出画中画”。
+- **Edge 打开没有账号数据**：不是服务器数据被删，而是浏览器的 HttpOnly 登录 Cookie 互不共享。账号菜单新增「登录到其他浏览器」：旧浏览器生成 2 分钟、一次性迁移链接，Edge/OPPO 打开后自动兑换成自己的会话 Cookie，账号聊天、知识库、文件原样回来，不需要重新输入密码。
+- **登录 Cookie 改为 `SameSite=Lax`**：从 OPPO 浏览器/其他 App 直接跳转打开 Edge 时，顶层导航也能带上已有会话；HttpOnly 保持不变。
+- **验证**：`tool/pip_test.js` 74 项、`tool/ast_frontend_test.js` 50 项通过；全量 `tool/*_test.js` 全绿；`dart analyze lib bin` 零问题。真实 Chromium 在 `http://9.120.231.180:8088`（非安全上下文）实测 `KewePip.supported()=true`、打开/关闭 PiP 成功；本地起的 Dart 服务实测注册 → 生成迁移链接 → 新无 Cookie 浏览器打开链接 → `/api/auth/status` 返回已登录、URL 自动清掉 `kewe_handoff`。
+
 ## 本次修复（2026-12-06 第 2 轮：同传字幕错位 · 通话字幕展开 · OPPO 画中画兼容）
 
 - **同传字幕“慢一句/显示上一句”**：删除 `flushCurrent()` 里“译文行数不能超过原文”的强制合并。旧逻辑在译文行数追平原文字数后，会把下一句全新译文并进上一行；一旦被相似度规则误判成尾部修订，就会出现语音已经读了 `hello`、屏幕还停在上一句。现在原文/译文各自按 `startTime` 分行，允许短暂行数不一致，绝不吞新句。
@@ -260,7 +269,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **视频/语音通话字幕自动展开**：字幕超过 `24vh` / `240px` 紧凑高度时会自动解除限高，不需要用户额外点击；视频顶栏 `↕` 和语音字幕区「收起字幕/展开字幕」只作为手动切换。用户主动收起后，本轮通话不再自动弹开。六语文案已补齐，320px 窄屏顶栏与四键工具栏实测不溢出。
 - **OPPO/厂商浏览器 PiP 兼容**：能力检测改为用真实 `<video>` 实例探测，不再强依赖 `document.pictureInPictureEnabled`；同时支持标准 `requestPictureInPicture()` 和 WebKit `webkitSetPresentationMode('picture-in-picture')` 回退。原生关闭监听同时覆盖 `leavepictureinpicture` 与 `webkitpresentationmodechanged`。
 - **Android 屏幕共享不再一刀切 ADB**：优先调用浏览器 `getDisplayMedia()`（OPPO 自带浏览器/Edge 可用时直接原生共享），`video:true` 作为约束不兼容时的第二次尝试；只有 API 不存在或明确不支持时才回退 Termux ADB。`pointerdown` 预热 PiP、`click` 再 `getDisplayMedia` 的手势拆分保持不变，避免抢走屏幕选择器激活。
-- **验证**：`tool/pip_test.js` 64 项、`tool/ast_frontend_test.js` 50 项通过；全量 `tool/*_test.js` 全绿。桌面 Chromium 实测 PiP 打开/关闭/640×360 视频轨、同传当前句进入 PiP、视频与语音字幕展开/收起、320px 布局。Android 真机与 OPPO 自带浏览器的 PiP 生命周期仍需在设备上最终验收。
+- **验证**：`tool/pip_test.js` 74 项、`tool/ast_frontend_test.js` 50 项通过；全量 `tool/*_test.js` 全绿。桌面 Chromium 实测 PiP 打开/关闭/640×360 视频轨、同传当前句进入 PiP、视频与语音字幕展开/收起、320px 布局。Android 真机与 OPPO 自带浏览器的 PiP 生命周期仍需在设备上最终验收。
 
 ## 本次新增（2026-12-06：三端原生画中画）
 
@@ -268,7 +277,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **统一模块**：新增 `dsc-pip.js`。纯音频的语音通话/同传没有视频元素，用 `640×360` canvas 画状态卡（标题、状态、最后一行字幕、波形、计时），`canvas.captureStream(6)` 生成视频轨后交给隐藏 `<video>` 请求画中画；视频通话把 `#dscVcVideo` 的摄像头/屏幕共享帧复制到画中画画布，画中画自身始终使用稳定的 canvas 流，避免切换 `srcObject` 时退出。
 - **屏幕共享手势**：`requestPictureInPicture()` 会消耗一次 transient activation，和 `getDisplayMedia()` 抢同一个 click 会让屏幕选择器打不开。因此共享按钮改为 **pointerdown 先预热 PiP、click 再 `getDisplayMedia`**；两次独立手势各用各的激活。屏幕流拿到后画中画自动从“准备共享”切成真实画面；取消选择、无视频轨、共享结束都会自动收掉本模块开的 PiP，用户手动开的 PiP 不误关。
 - **清理**：原生 PiP 窗口被用户/系统关闭时监听 `leavepictureinpicture`，停掉 canvas 流、移除隐藏 video、恢复按钮状态；语音通话挂断、视频通话结束、同传停止/关闭也会主动退出。
-- **限制（不夸大）**：需要 HTTPS 或 localhost；浏览器不支持时按钮会给出明确原因；Android 的 ADB 屏幕共享没有本地屏幕视频流，画中画只显示“手机屏幕共享中”状态卡，不显示真实屏幕；PC 共享整个屏幕时同样保持状态卡，只有共享单个窗口/标签页才显示真实画面——整屏捕获会把 PiP 窗口自己抓进去形成递归镜像；PiP 是可见媒体锚点，不是麦克风权限，不能保证系统绝不回收麦克风，最终仍取决于机型/系统后台策略。
+- **限制（不夸大）**：旧版本误以为需要 HTTPS；实测 Chromium/Edge 在 HTTP 局域网也可用 PiP，当前以真实 API 为准。浏览器确实不暴露网页 PiP API 时按钮会给出明确原因；Android 的 ADB 屏幕共享没有本地屏幕视频流，画中画只显示“手机屏幕共享中”状态卡，不显示真实屏幕；PC 共享整个屏幕时同样保持状态卡，只有共享单个窗口/标签页才显示真实画面——整屏捕获会把 PiP 窗口自己抓进去形成递归镜像；PiP 是可见媒体锚点，不是麦克风权限，不能保证系统绝不回收麦克风，最终仍取决于机型/系统后台策略。
 - **验证**：`node tool/pip_test.js` 44 项通过；全量 `tool/*_test.js` 全绿；桌面 Chromium 真实执行了打开/原生关闭/重开/画布像素/视频源 PiP。Android 真机与目标 WebView 的 PiP 生命周期、后台麦克风表现尚未实测。
 
 ## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）

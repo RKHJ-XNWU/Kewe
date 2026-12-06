@@ -75,6 +75,11 @@
       signOutConfirm: 'ログアウト',
       signOutBusy: 'ログアウト中…',
       signOutFail: 'ログアウトに失敗しました。もう一度お試しください。',
+      handoffMenu: '別のブラウザでログイン',
+      handoffPrompt: '1回限りの移行リンク（2分間有効、1回のみ使用可能）。コピーして Edge などのブラウザで開いてください：',
+      handoffCopied: '移行リンクをコピーしました',
+      handoffFail: '移行リンクの生成に失敗しました。再試行してください',
+      handoffInvalid: '移行リンクが無効または期限切れです。再生成してください',
       show: 'パスワードを表示',
       hide: 'パスワードを隠す',
       language: '言語',
@@ -134,6 +139,11 @@
       signOutConfirm: '退出登录',
       signOutBusy: '正在退出…',
       signOutFail: '退出登录失败，请稍后重试。',
+      handoffMenu: '登录到其他浏览器',
+      handoffPrompt: '一次性迁移链接（2 分钟内有效，只能用一次）。复制后，在 Edge 或其他浏览器打开：',
+      handoffCopied: '迁移链接已复制',
+      handoffFail: '生成迁移链接失败，请重试',
+      handoffInvalid: '迁移链接无效或已过期，请重新生成',
       show: '显示密码',
       hide: '隐藏密码',
       language: '语言',
@@ -193,6 +203,11 @@
       signOutConfirm: 'Sign out',
       signOutBusy: 'Signing out…',
       signOutFail: 'Sign-out failed. Please try again.',
+      handoffMenu: 'Sign in on another browser',
+      handoffPrompt: 'One-time migration link (valid for 2 minutes, single use). Copy and open it in Edge or another browser:',
+      handoffCopied: 'Migration link copied',
+      handoffFail: 'Could not create the migration link. Try again',
+      handoffInvalid: 'The migration link is invalid or expired. Generate a new one',
       show: 'Show password',
       hide: 'Hide password',
       language: 'Language',
@@ -252,6 +267,11 @@
       signOutConfirm: '로그아웃',
       signOutBusy: '로그아웃 중…',
       signOutFail: '로그아웃에 실패했습니다. 다시 시도해 주세요.',
+      handoffMenu: '다른 브라우저에서 로그인',
+      handoffPrompt: '1회용 마이그레이션 링크(2분간 유효, 1회만 사용). 복사하여 Edge 또는 다른 브라우저에서 여세요:',
+      handoffCopied: '마이그레이션 링크가 복사되었습니다',
+      handoffFail: '마이그레이션 링크 생성에 실패했습니다. 다시 시도하세요',
+      handoffInvalid: '마이그레이션 링크가 유효하지 않거나 만료되었습니다. 다시 생성하세요',
       show: '비밀번호 보기',
       hide: '비밀번호 숨기기',
       language: '언어',
@@ -311,6 +331,11 @@
       signOutConfirm: 'Выйти',
       signOutBusy: 'Выход…',
       signOutFail: 'Не удалось выйти. Попробуйте снова.',
+      handoffMenu: 'Войти в другом браузере',
+      handoffPrompt: 'Одноразовая ссылка переноса (действует 2 минуты, один переход). Скопируйте и откройте в Edge или другом браузере:',
+      handoffCopied: 'Ссылка переноса скопирована',
+      handoffFail: 'Не удалось создать ссылку переноса. Повторите попытку',
+      handoffInvalid: 'Ссылка переноса недействительна или устарела. Создайте новую',
       show: 'Показать пароль',
       hide: 'Скрыть пароль',
       language: 'Язык',
@@ -370,6 +395,11 @@
       signOutConfirm: 'Se déconnecter',
       signOutBusy: 'Déconnexion…',
       signOutFail: 'Échec de la déconnexion. Réessayez.',
+      handoffMenu: 'Se connecter dans un autre navigateur',
+      handoffPrompt: 'Lien de migration à usage unique (valable 2 minutes). Copiez-le et ouvrez-le dans Edge ou un autre navigateur :',
+      handoffCopied: 'Lien de migration copié',
+      handoffFail: 'Impossible de créer le lien de migration. Réessayez',
+      handoffInvalid: 'Le lien de migration est invalide ou expiré. Générez-en un nouveau',
       show: 'Afficher le mot de passe',
       hide: 'Masquer le mot de passe',
       language: 'Langue',
@@ -1283,6 +1313,23 @@
       menu.appendChild(out);
     }
 
+    // 跨浏览器登录：生成一次性迁移链接，解决 Edge/OPPO 等
+    // 浏览器 Cookie 不互通导致的“账号数据看起来全没了”。
+    if (!document.getElementById('keweHandoffBtn')) {
+      var handoff = el('button', 'dsc-more-item kewe-handoff-item');
+      handoff.id = 'keweHandoffBtn';
+      handoff.type = 'button';
+      handoff.title = lm('handoffMenu');
+      handoff.innerHTML = '<span class="ic">🔗</span><span class="tx"></span>';
+      handoff.querySelector('.tx').textContent = lm('handoffMenu');
+      handoff.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openHandoffDialog();
+      });
+      menu.appendChild(handoff);
+    }
+
     // 注销账号：不可逆，走到下面红色的销毁确认。
     if (!document.getElementById('keweLogoutBtn')) {
       var del = el('button', 'dsc-more-item kewe-delete-item');
@@ -1395,6 +1442,55 @@
   // ------------------------------------------------------------
   // 启动
   // ------------------------------------------------------------
+  function handoffTokenFromUrl() {
+    var m = String((global.location && global.location.search) || '').match(/[?&]kewe_handoff=([^&#]+)/);
+    if (!m) return '';
+    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  }
+
+  function redeemHandoff(token) {
+    return api('/api/auth/handoff/redeem', { token: token }).then(function (r) {
+      return !!(r.status >= 200 && r.status < 300 && r.data && r.data.ok);
+    });
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    try { ta.select(); document.execCommand('copy'); } catch (e) {}
+    try { ta.remove(); } catch (e2) {}
+  }
+
+  function openHandoffDialog() {
+    if (!state.authenticated) return;
+    api('/api/auth/handoff', {}).then(function (r) {
+      var token = r && r.data && r.data.token;
+      if (r.status < 200 || r.status >= 300 || !token) {
+        if (global.dscToast) global.dscToast(lm('handoffFail'), 'error');
+        return;
+      }
+      var url = String(global.location.origin || '') + String(global.location.pathname || '/') +
+        '?kewe_handoff=' + encodeURIComponent(token);
+      var copied = false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' &&
+            (typeof global.isSecureContext === 'undefined' || global.isSecureContext)) {
+          navigator.clipboard.writeText(url).catch(function () {});
+          copied = true;
+        }
+      } catch (e) {}
+      if (!copied) fallbackCopy(url);
+      if (global.dscToast) global.dscToast(lm(copied ? 'handoffCopied' : 'handoffPrompt'), 'info');
+      // prompt 保留完整链接：即使剪贴板被浏览器拦截，用户也能长按复制。
+      try { global.prompt(lm('handoffPrompt'), url); } catch (e2) {}
+    }).catch(function () {
+      if (global.dscToast) global.dscToast(lm('handoffFail'), 'error');
+    });
+  }
+
   function checkSession() {
     return fetch('/api/auth/status', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (res) {
@@ -1426,7 +1522,30 @@
     // 首屏先挡住应用，但登录表单保持隐藏：等 /api/auth/status 返回后再决定。
     // 这样已登录用户刷新时不会看到登录页闪一下。
     if (document.body) buildGate();
-    checkSession();
+    var pendingHandoff = handoffTokenFromUrl();
+    if (pendingHandoff) {
+      redeemHandoff(pendingHandoff).then(function (ok) {
+        if (ok) {
+          try {
+            var clean = global.location.pathname + (global.location.hash || '');
+            global.history.replaceState(null, '', clean);
+          } catch (e) {}
+          global.location.reload();
+          return;
+        }
+        checkSession();
+        setTimeout(function () {
+          try { showError(lm('handoffInvalid')); } catch (e2) {}
+        }, 350);
+      }).catch(function () {
+        checkSession();
+        setTimeout(function () {
+          try { showError(lm('handoffInvalid')); } catch (e2) {}
+        }, 350);
+      });
+    } else {
+      checkSession();
+    }
     document.addEventListener('DOMContentLoaded', function () {
       // 认证请求可能还没返回；不要在这里抢跑 showGate()。
       if (state.authReady) {

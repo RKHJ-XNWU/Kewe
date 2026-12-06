@@ -2,7 +2,7 @@
 // kewe_auth.dart —— Kewe 账号 / 会话 / 登录门禁
 //
 //   注册：用户名唯一；密码可重复；密码只以客户端派生 verifier 抵达服务器。
-//   登录：HttpOnly + SameSite=Strict Cookie，服务端只保存加密令牌表。
+//   登录：HttpOnly + SameSite=Lax Cookie，服务端只保存加密令牌表。
 //   注销：数据目录、聊天密文、文件密文、密钥派生身份全部销毁，不做匿名化。
 //   门禁：未登录访问任何 /api 返回 404（带 X-Kewe-Auth: required）；
 //         未登录访问任何页面/深链一律返回 404 页面，仅放行登录页与其最小资源。
@@ -80,6 +80,18 @@ class _AuthStore {
 
   _AuthStore(this.users, this.sessions);
 }
+
+// 跨浏览器登录迁移：旧浏览器生成一次性 token，新浏览器兑换成会话 Cookie。
+// 只保存在内存里，2 分钟过期、兑换一次即删除；服务重启后自然失效。
+class _KeweHandoff {
+  final String userId;
+  final int expiresAt;
+
+  _KeweHandoff(this.userId, this.expiresAt);
+}
+
+final Map<String, _KeweHandoff> _keweHandoffs = <String, _KeweHandoff>{};
+const int _KEWE_HANDOFF_TTL_MS = 2 * 60 * 1000;
 
 // ------------------------------------------------------------
 // 加密存储
@@ -230,7 +242,7 @@ void kewePreserveSessionForUser(String token, String userId) {
 void _setAuthCookie(HttpResponse res, String token) {
   res.headers.set(
     'Set-Cookie',
-    '$KEWE_AUTH_COOKIE=$token; Path=/; HttpOnly; SameSite=Strict; '
+    '$KEWE_AUTH_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax; '
     'Max-Age=${KEWE_SESSION_TTL_MS ~/ 1000}',
   );
 }
@@ -238,7 +250,7 @@ void _setAuthCookie(HttpResponse res, String token) {
 void _clearAuthCookie(HttpResponse res) {
   res.headers.set(
     'Set-Cookie',
-    '$KEWE_AUTH_COOKIE=; Path=/; HttpOnly; SameSite=Strict; '
+    '$KEWE_AUTH_COOKIE=; Path=/; HttpOnly; SameSite=Lax; '
     'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
   );
 }
@@ -354,6 +366,80 @@ void _relocateLegacyFilesIfAny(String userDir) {
 Future<void> handleKeweAuthApi(HttpRequest req) async {
   final path = req.uri.path;
   final method = req.method;
+
+  // 已在某个浏览器登录的用户生成一次性迁移链接；新浏览器打开链接后
+  // 兑换成自己的 HttpOnly Cookie。浏览器之间不能共享 Cookie，这是
+  // 在不明文传递密码的前提下，唯一能做到“免密恢复账号数据”的方式。
+  if (path == '/api/auth/handoff' && method == 'POST') {
+    final user = keweUserFromRequest(req);
+    if (user == null) {
+      req.response.headers.set('X-Kewe-Auth', 'required');
+      await _jsonErr(req.response, 401, '未登录，无法生成迁移链接');
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _keweHandoffs.removeWhere((_, h) => h.expiresAt <= now);
+    final token = _newToken();
+    _keweHandoffs[token] = _KeweHandoff(user.id, now + _KEWE_HANDOFF_TTL_MS);
+    req.response.headers.set('Cache-Control', 'no-store');
+    await jsonResponse(req.response, 200, {
+      'ok': true,
+      'token': token,
+      'expiresIn': _KEWE_HANDOFF_TTL_MS ~/ 1000,
+    });
+    return;
+  }
+
+  if (path == '/api/auth/handoff/redeem' && method == 'POST') {
+    dynamic parsed;
+    try {
+      parsed = await readJsonBody(req, limit: 64 * 1024);
+    } catch (_) {
+      await _jsonErr(req.response, 400, '请求体无效');
+      return;
+    }
+    final body = _bodyMap(parsed) ?? const <String, dynamic>{};
+    final token = _str(body, 'token');
+    final handoff = _keweHandoffs.remove(token);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (handoff == null || handoff.expiresAt <= now) {
+      req.response.headers.set('Cache-Control', 'no-store');
+      await _jsonErr(req.response, 410, '迁移链接已失效，请重新生成', errorCode: 'handoff_expired');
+      return;
+    }
+
+    final store = _loadStore();
+    KeweUser? user;
+    for (final u in store.users) {
+      if (u.id == handoff.userId) { user = u; break; }
+    }
+    final signedIn = user;
+    if (signedIn == null) {
+      await _jsonErr(req.response, 410, '迁移链接对应的账号不存在', errorCode: 'handoff_user_missing');
+      return;
+    }
+
+    ensureDir(signedIn.dataDir);
+    final sessionToken = _newToken();
+    store.sessions[sessionToken] = _newSession(signedIn.id);
+    _saveStore(store.users, store.sessions);
+
+    _setAuthCookie(req.response, sessionToken);
+    req.response.headers.set('Cache-Control', 'no-store');
+    await runWithUserScope(signedIn.id, signedIn.dataDir, () async {
+      encryptLegacyUserDataForCurrentUser();
+      invalidateAllDsSessionCaches();
+      invalidateDsFileMetaCache();
+    });
+
+    logp('🔗 跨浏览器迁移登录: ${signedIn.username} (${signedIn.id})');
+    await jsonResponse(req.response, 200, {
+      'ok': true,
+      'authenticated': true,
+      'user': signedIn.toPublic(),
+    });
+    return;
+  }
 
   if (path == '/api/auth/status' && method == 'GET') {
     final user = keweUserFromRequest(req);

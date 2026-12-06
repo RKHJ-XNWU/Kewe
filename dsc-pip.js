@@ -15,7 +15,9 @@
  * 能力边界（不伪造）：
  *   · 原生 PiP 不是麦克风权限，不能绕过系统的麦克风/后台限制；
  *     它只是给页面保留一个可见媒体窗口，降低 WebView 被冻结的概率
- *   · document.pictureInPictureEnabled 为 false 时明确返回不支持
+ *   · document.pictureInPictureEnabled 只作参考，不再作为硬门禁；
+ *     部分 OPPO/厂商浏览器不暴露该属性，但 requestPictureInPicture()
+ *     仍可用，直接放行让真实调用决定结果
  *   · 画中画窗口由浏览器控制，页面不能指定位置/大小
  * ============================================================ */
 (function (global) {
@@ -36,9 +38,24 @@
         return s;
     }
 
+    var probeCache = null;
     function probeVideo() {
+        if (probeCache) return probeCache;
         try {
-            return (HAS_DOC && document.createElement) ? document.createElement('video') : null;
+            if (!HAS_DOC || !document.createElement) return null;
+            var v = document.createElement('video');
+            // 部分 OPPO/厂商浏览器只在 video 真正进入 DOM 后才挂上
+            // requestPictureInPicture / webkitSetPresentationMode。
+            // 探测时短暂插入 1px 节点再移除，避免只看 detached 实例误判。
+            try {
+                v.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+                if (document.body && document.body.appendChild) {
+                    document.body.appendChild(v);
+                    if (document.body.removeChild) document.body.removeChild(v);
+                }
+            } catch (eInsert) {}
+            probeCache = v;
+            return v;
         } catch (e) {
             return null;
         }
@@ -48,8 +65,10 @@
         // 用真实 video 实例探测：部分厂商浏览器把方法放在实例上，
         // 只看 HTMLVideoElement.prototype 会误判为不支持。
         var v = probeVideo();
-        return !!(v && typeof v.requestPictureInPicture === 'function' &&
-            typeof document.exitPictureInPicture === 'function');
+        // 只要求 request 方法存在；少数厂商浏览器不实现
+        // document.exitPictureInPicture()，但 request 仍能打开 PiP，
+        // 关闭时移除承载 video 也会让原生窗口一起消失。
+        return !!(v && typeof v.requestPictureInPicture === 'function');
     }
 
     function webkitPip() {
@@ -59,16 +78,15 @@
 
     function supported() {
         try {
-            if (!HAS_DOC ||
-                (typeof global.isSecureContext !== 'undefined' && !global.isSecureContext)) {
-                return false;
-            }
+            if (!HAS_DOC) return false;
             var standard = standardPip();
             var webkit = webkitPip();
-            // 部分 OPPO/厂商浏览器不暴露 document.pictureInPictureEnabled，
-            // 但 video.requestPictureInPicture() 实际可用；只有明确 false
-            // 且没有 WebKit 回退时才判不支持。
-            if (document.pictureInPictureEnabled === false && !webkit) return false;
+            // 不再用 isSecureContext 一票否决：实测 HTTP 局域网页面在
+            // Chromium/Edge 的 isSecureContext=false，但 PiP API 仍然
+            // 完整可用；旧门禁会把能用误报成“不支持”。
+            // pictureInPictureEnabled 也只是提示位，部分 OPPO 浏览器
+            // 明明有 requestPictureInPicture() 却返回 false，因此只信
+            // 真实方法是否存在，失败交给 requestPip() 返回具体错误。
             return !!(standard || webkit);
         } catch (e) {
             return false;
@@ -77,16 +95,16 @@
 
     function reason() {
         if (!HAS_DOC) return T('当前浏览器不支持画中画');
-        if (typeof global.isSecureContext !== 'undefined' && !global.isSecureContext) {
-            return T('画中画需要 HTTPS 或 localhost');
-        }
         var standard = standardPip();
         var webkit = webkitPip();
-        if (document.pictureInPictureEnabled === false && !webkit) {
-            return T('当前浏览器不支持画中画');
+        if (standard || webkit) return T('当前浏览器不支持画中画');
+        // 厂商浏览器常把“系统自带视频小窗”与“网页 PiP API”混在一起：
+        // 系统播放器能小窗，不代表网页能调用。这里给出可操作的提示，
+        // 不再用一句“不支持”掩盖真实原因。
+        if (document.pictureInPictureEnabled === false) {
+            return T('浏览器已关闭画中画，请在浏览器设置中允许');
         }
-        if (!standard && !webkit) return T('当前浏览器不支持画中画');
-        return T('当前浏览器不支持画中画');
+        return T('浏览器未开放网页画中画接口，请用 Edge/Chrome 或系统播放器小窗');
     }
 
     function errText(e) {
@@ -103,24 +121,42 @@
         try {
             if (HAS_DOC && document.pictureInPictureElement === video) return true;
             if (video.webkitPresentationMode === 'picture-in-picture') return true;
+            // 少数厂商浏览器不实现 document.pictureInPictureElement，
+            // requestPictureInPicture() 却能成功；用事件维护的标记兜底。
+            if (video.__kewePipActive === true) return true;
         } catch (e) {}
         return false;
+    }
+
+    function webkitRequestPip(video) {
+        if (typeof video.webkitSetPresentationMode !== 'function') {
+            return Promise.reject(new Error('picture-in-picture unsupported'));
+        }
+        if (typeof video.webkitSupportsPresentationMode === 'function' &&
+            !video.webkitSupportsPresentationMode('picture-in-picture')) {
+            return Promise.reject(new Error('picture-in-picture unsupported'));
+        }
+        video.webkitSetPresentationMode('picture-in-picture');
+        video.__kewePipActive = true;
+        return Promise.resolve();
     }
 
     function requestPip(video) {
         if (!video) return Promise.reject(new Error('no video'));
         try {
             if (typeof video.requestPictureInPicture === 'function') {
-                return Promise.resolve(video.requestPictureInPicture());
+                // 标准 API 存在但被厂商实现成空壳时，继续尝试 WebKit
+                // 回退；两个都失败才把标准错误抛给调用方。
+                return Promise.resolve(video.requestPictureInPicture()).catch(function (e) {
+                    if (typeof video.webkitSetPresentationMode === 'function') {
+                        return webkitRequestPip(video);
+                    }
+                    throw e;
+                });
             }
             // OPPO / 部分厂商浏览器只实现了 Safari 风格的 WebKit PiP。
             if (typeof video.webkitSetPresentationMode === 'function') {
-                if (typeof video.webkitSupportsPresentationMode === 'function' &&
-                    !video.webkitSupportsPresentationMode('picture-in-picture')) {
-                    return Promise.reject(new Error('picture-in-picture unsupported'));
-                }
-                video.webkitSetPresentationMode('picture-in-picture');
-                return Promise.resolve();
+                return webkitRequestPip(video);
             }
         } catch (e) {
             return Promise.reject(e);
@@ -130,13 +166,22 @@
 
     function exitPip(video) {
         try {
+            // WebKit 路径优先：这类浏览器即使页面里有 document.exitPictureInPicture
+            // 的空壳，也不会改变 webkitPresentationMode。
+            if (video && video.webkitPresentationMode === 'picture-in-picture' &&
+                typeof video.webkitSetPresentationMode === 'function') {
+                video.__kewePipActive = false;
+                video.webkitSetPresentationMode('inline');
+                return Promise.resolve();
+            }
+            if (video && video.__kewePipActive &&
+                HAS_DOC && typeof document.exitPictureInPicture === 'function') {
+                video.__kewePipActive = false;
+                return Promise.resolve(document.exitPictureInPicture());
+            }
             if (HAS_DOC && document.pictureInPictureElement === video &&
                 typeof document.exitPictureInPicture === 'function') {
                 return Promise.resolve(document.exitPictureInPicture());
-            }
-            if (video && video.webkitPresentationMode === 'picture-in-picture' &&
-                typeof video.webkitSetPresentationMode === 'function') {
-                video.webkitSetPresentationMode('inline');
             }
         } catch (e) {}
         return Promise.resolve();
@@ -491,6 +536,7 @@
             entry.timer = null;
         }
         try { entry.video.pause(); } catch (e) {}
+        try { entry.video.__kewePipActive = false; } catch (e) {}
         try { entry.video.srcObject = null; } catch (e) {}
         try { entry.video.removeAttribute('src'); } catch (e) {}
         try {
@@ -577,13 +623,20 @@
         document.body.appendChild(video);
         entry.video = video;
 
+        video.addEventListener('enterpictureinpicture', function () {
+            video.__kewePipActive = true;
+        });
         video.addEventListener('leavepictureinpicture', function () {
+            video.__kewePipActive = false;
             cleanupEntry(entry);
         });
         // Safari / OPPO 的 WebKit 风格 PiP 不发 leavepictureinpicture，
         // 只会改 webkitPresentationMode；回到 inline 就是用户关了悬浮窗。
         video.addEventListener('webkitpresentationmodechanged', function () {
-            if (video.webkitPresentationMode !== 'picture-in-picture') cleanupEntry(entry);
+            if (video.webkitPresentationMode !== 'picture-in-picture') {
+                video.__kewePipActive = false;
+                cleanupEntry(entry);
+            }
         });
         video.addEventListener('pause', function () {
             // 用户用原生 PiP 控件暂停时不强行恢复；页面回前台时再续播。
@@ -607,6 +660,7 @@
             return requestPip(video);
         }).then(function () {
             if (entry.cleaned) return { ok: true };
+            video.__kewePipActive = true;
             entry.opened = true;
             tick(entry);
             entry.timer = setInterval(function () { tick(entry); }, 260);

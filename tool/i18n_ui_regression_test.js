@@ -13,6 +13,14 @@ const auth = fs.readFileSync(path.join(root, 'kewe-auth.js'), 'utf8');
 assert(auth.includes('new URLSearchParams(global.location.search).get(\'lang\')'), 'auth page must read ?lang=');
 assert(auth.includes('if (q && SUPPORTED.indexOf(q) >= 0) return q;'), 'auth page must prefer ?lang=');
 
+// 2026-12-06 第 3 轮：跨浏览器登录迁移必须完整接线：
+// 旧浏览器生成 token、新浏览器从 URL 读取并兑换、菜单注入入口。
+assert(auth.includes('function handoffTokenFromUrl'), 'handoff token parser missing');
+assert(auth.includes('function redeemHandoff'), 'handoff redeem function missing');
+assert(auth.includes("api('/api/auth/handoff/redeem'"), 'handoff redeem API call missing');
+assert(auth.includes('function openHandoffDialog'), 'handoff dialog missing');
+assert(auth.includes("id = 'keweHandoffBtn'"), 'handoff account-menu button missing');
+
 const route = fs.readFileSync(path.join(root, 'dsc-model-route.js'), 'utf8');
 for (const text of [
     "mrT('モデル自動ルーティング')",
@@ -56,11 +64,11 @@ assert(chat.includes('function dscLocalizeError') && chat.includes("type === 'er
     'error toast localization guard missing');
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-assert(html.includes('kewe-auth.js?v=20261203-i18nfull3'), 'auth cache version not bumped');
+assert(html.includes('kewe-auth.js?v=20261206-handoff1'), 'auth cache version not bumped');
 assert(html.includes('i18n/locales/en.js?v=20261203-i18n3'), 'locale cache version not bumped');
 assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache version not bumped');
 assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');
-assert(html.includes('dsc-realtime-video.js?v=20261206-fix6'), 'video cache version not bumped');
+assert(html.includes('dsc-realtime-video.js?v=20261206-fix7'), 'video cache version not bumped');
 assert(/dsc-doubao\.js\?v=\d{8}-/.test(html), 'doubao cache version not bumped');
 assert(/deepseek-chat\.js\?v=\d{8}-/.test(html), 'chat cache version not bumped');
 assert(html.includes('dsc-control-center.js?v=20261203-i18nfull3'), 'control center cache version not bumped');
