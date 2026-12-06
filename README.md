@@ -10,6 +10,14 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已在前后端停用，本文不再提供其使用方法。
 
+2026-12-06（通话稳定性）：
+
+- 修复语音通话、视频通话、同声传译“AI 说两句就断/完全没声”：隐藏的 WebRTC 回环 `<audio>` 会被 Android 单独 pause，而 AudioContext 仍是 running；现在 `KeweVoiceOut` 暴露 `resume()`，监听 `pause/stalled/ended`，三条链路在切前后台、focus/pageshow 时都会拉回媒体元素；`disconnected` 给 1.5 秒宽限再判定失败。
+- 修复麦克风采集回调被 Chromium 当静音分支优化：采集负载从精确 `0` 增益改为 `1e-4`（约 -80dBFS，不可闻），并补 track `muted`、回调停滞、AudioContext 失效的看门狗；语音/视频/同传都能重取麦克风并只重建采集图。
+- 下行 PCM 从固定 20ms 提前量改为自适应 60–180ms 预缓冲：每次真实欠载只加 20ms，稳定 2.5 秒后缓慢回退；`stop/reset` 造成的主动空档不计入欠载。
+- 回声门控把 `AudioContext.outputLatency/baseLatency` 计入播放终点，避免 AI 自己的外放被当成用户抢答，导致回复被反复取消。
+- 新增 `tool/call_stability_test.js` 38 项；全量 `tool/*_test.js` 通过。静态资源版本提升到 `20261206-callstable1`。
+
 ## ⚡ 先装这些（30 秒）
 
 > **只装 Dart 不够。** 后台通话/朗读要 `ffplay`，屏幕共享要 `ffmpeg + adb`，自动化要 `Python + ADBKeyboard`。

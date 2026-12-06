@@ -1011,7 +1011,7 @@
         if ((!D.active && !D.connecting) || D.micBusy) return;
         var track = null;
         try { track = D.stream && D.stream.getAudioTracks && D.stream.getAudioTracks()[0]; } catch (e) {}
-        var recent = !D.micOn || (D.lastAudioAt && Date.now() - D.lastAudioAt < 4000);
+        var recent = !D.active || !D.micOn || (D.lastAudioAt && Date.now() - D.lastAudioAt < 4000);
         var ctxOk = !!(D.ctx && D.ctx.state !== 'closed' && D.src && D.proc);
         // muted 是安卓切后台/音频焦点被抢时最常见的状态：readyState 仍是
         // live，回调也可能继续给静音，只有 muted 能如实说明“麦克风没进来”。

@@ -1141,7 +1141,7 @@
         try { track = V.micStream && V.micStream.getAudioTracks && V.micStream.getAudioTracks()[0]; } catch (e) {}
         // 静音时刻意没有 onaudioprocess，不能把“无回调”当成掉麦；
         // 只要 track 还 live 且没有被系统静音就保留。
-        var recent = !V.micOn || (V.micLastAt && Date.now() - V.micLastAt < 4000);
+        var recent = !V.active || !V.micOn || (V.micLastAt && Date.now() - V.micLastAt < 4000);
         var ctxOk = !!(V.ac && V.ac.state !== 'closed' && V.src && V.proc);
         var mutedTooLong = !!(track && track.muted && V.micMuteAt &&
             Date.now() - V.micMuteAt > 1200);
