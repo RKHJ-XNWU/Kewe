@@ -1184,6 +1184,30 @@ var EDGE_VOICE_POOL = {
         md.appendChild(field('音声ファイル名（任意）', input('dscDbAudioGenName', 'text', '例：童話')));
         md.appendChild(field('生成時間', select('dscDbAudioGenDuration', [], '0')));
 
+        // ---- 参考视频（仅 1.5，HTTP(S)/TOS 链接；台词翻配并翻译目标语言） ----
+        var vidUrl = input('dscDbAudioGenVideoUrl', 'text', 'https://… または tos://…');
+        var vidRow = field('参考動画（URL・任意）', vidUrl);
+        md.appendChild(vidRow);
+        var vidLang = select('dscDbAudioGenVideoLang', [
+            { value: 'zh', label: '中文' },
+            { value: 'en', label: 'English' },
+            { value: 'ja', label: '日本語' },
+            { value: 'ko', label: '한국어' },
+            { value: 'de', label: 'Deutsch' },
+            { value: 'fr', label: 'Français' },
+            { value: 'es-ES', label: 'Español' },
+            { value: 'ru', label: 'Русский' },
+            { value: 'pt-BR', label: 'Português' },
+            { value: 'th', label: 'ไทย' },
+            { value: 'vi', label: 'Tiếng Việt' },
+            { value: 'id', label: 'Bahasa Indonesia' }
+        ], 'zh');
+        var vidLangRow = field('翻訳先言語', vidLang);
+        md.appendChild(vidLangRow);
+        var vidHint = el('div', 'dsc-db-hint');
+        vidHint.id = 'dscDbAudioGenVideoHint';
+        md.appendChild(vidHint);
+
         // ---- 参考画像（1 张，与参考音频互斥） ----
         var imgRow = el('div', 'dsc-seed-row');
         var imgLabel = el('label', 'dsc-db-btn');
@@ -1251,9 +1275,10 @@ var EDGE_VOICE_POOL = {
         foot.appendChild(go);
         md.appendChild(foot);
 
-        // ---- 状态：图片 base64 + 音频列表 ----
+        // ---- 状态：图片 base64 + 音频列表 + 视频链接 ----
         var imageData = '';
         var audios = [];
+        var videoUrl = '';
 
         function model() {
             var v = ($('dscDbAudioGenModel') || {}).value;
@@ -1303,6 +1328,13 @@ var EDGE_VOICE_POOL = {
                     ? audios.length + '/' + lim.maxFiles + ' · ' + totalSec().toFixed(1) + 's'
                     : T(model() === '1.0' ? '参考音声（任意・最大3件）' : '参考音声（任意・最大6件）');
             }
+            var isV10 = model() === '1.0';
+            if (vidRow) vidRow.style.display = isV10 ? 'none' : '';
+            if (vidLangRow) vidLangRow.style.display = isV10 ? 'none' : '';
+            if (vidHint) {
+                vidHint.style.display = isV10 ? 'none' : '';
+                vidHint.textContent = T('参考動画は1分あたり約6元（請求額を基準）。動画モードのみ台詞を翻訳します。');
+            }
         }
         function totalSec() {
             return audios.reduce(function (n, a) { return n + (a.dur || 0); }, 0);
@@ -1336,6 +1368,10 @@ var EDGE_VOICE_POOL = {
             audios = [];
             if (auFile) auFile.value = '';
             renderAudios();
+        }
+        function clearVideo() {
+            videoUrl = '';
+            if (vidUrl) vidUrl.value = '';
         }
         function warn(msg) {
             setStatus(st, msg, 'err');
@@ -1403,6 +1439,7 @@ var EDGE_VOICE_POOL = {
             var lim = limits();
             var warned = false;
             if (imageData) { clearImage(); warned = true; }
+            if (videoUrl) { clearVideo(); warned = true; }
             for (var i = 0; i < list.length; i++) {
                 if (audios.length >= lim.maxFiles) {
                     setStatus(st, '⚠️ ' + T(lim.maxFiles === 3 ? '音声は最大3件まで' : '音声は最大6件まで'), 'err');
@@ -1440,6 +1477,7 @@ var EDGE_VOICE_POOL = {
         var modelSel = $('dscDbAudioGenModel');
         if (modelSel) modelSel.addEventListener('change', function () {
             fillDuration();
+            if (model() === '1.0') clearVideo();
             var lim = limits();
             var kept = [];
             var total = 0;
@@ -1468,6 +1506,7 @@ var EDGE_VOICE_POOL = {
             if (!f) return;
             var warned = false;
             if (audios.length) { clearAudios(); warned = true; }
+            if (videoUrl) { clearVideo(); warned = true; }
             prepareImage(f, function (data, w, h) {
                 if (!data) { clearImage(); setStatus(st, '❌ ' + T('音声の再生に失敗しました'), 'err'); return; }
                 imageData = data;
@@ -1481,11 +1520,20 @@ var EDGE_VOICE_POOL = {
         });
         if (imgClear) imgClear.addEventListener('click', function () { clearImage(); });
         if (auFile) auFile.addEventListener('change', function () { addAudioFiles(auFile.files); });
+        if (vidUrl) vidUrl.addEventListener('input', function () {
+            var v = (vidUrl.value || '').trim();
+            videoUrl = v;
+            if (v) {
+                if (imageData) clearImage();
+                if (audios.length) clearAudios();
+            }
+        });
 
         close.addEventListener('click', function () { closeModal('dscDbAudioGenOverlay'); });
         go.addEventListener('click', async function () {
             var prompt = ($('dscDbAudioGenPrompt') || {}).value || '';
-            if (!prompt.trim()) { setStatus(st, '⚠️ ' + T('音声シーン描写を入力してください'), 'err'); return; }
+            var vUrl = videoUrl;
+            if (!vUrl && !prompt.trim()) { setStatus(st, '⚠️ ' + T('音声シーン描写を入力してください'), 'err'); return; }
 
             var ver = model();
             go.disabled = true;
@@ -1503,6 +1551,8 @@ var EDGE_VOICE_POOL = {
                         version: ver,
                         image: imageData,
                         audios: audios.map(function (a) { return a.data; }),
+                        video: vUrl,
+                        targetLanguage: (($('dscDbAudioGenVideoLang') || {}).value) || 'zh',
                         outputFormat: 'wav',
                         sampleRate: 44100,
                         subtitles: false,

@@ -195,6 +195,8 @@
                 for (var i = 0; i < arr.length; i++) {
                     var at = rest.indexOf(arr[i][0]);
                     if (at < 0) continue;
+                    // 已译中文「N分钟」内部的「N分」不再二次片段替换，避免多出一个「钟」
+                    if (rest.charAt(at + arr[i][0].length) === '钟') continue;
                     if (bestPos < 0 || at < bestPos ||
                         (at === bestPos && arr[i][0].length > bestKey.length)) {
                         bestPos = at;

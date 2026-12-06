@@ -3010,13 +3010,16 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   String version = '1.5',
   int durationSec = 0,
   String name = '',
+  String videoUrl = '',
+  String targetLanguage = '',
 }) async {
   final ver = version.trim();
   if (ver != '1.5' && ver != '1.0') {
     throw Exception('不支持的音频模型版本：$version（仅 1.0 / 1.5）');
   }
   var text = prompt.trim();
-  if (text.isEmpty) {
+  final video = videoUrl.trim();
+  if (text.isEmpty && video.isEmpty) {
     throw Exception('提示词不能为空');
   }
   // 1.0 提示词上限 3000 字符，1.5 为 10000
@@ -3053,6 +3056,23 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     }
   }
 
+  // 参考视频（台词翻配）仅支持 1.5；上游只接受 HTTP(S) 地址或 TOS URI，
+  // 不接受本地文件的 base64 data URL，且不能与图片 / 参考音频同时传入。
+  if (video.isNotEmpty) {
+    if (ver == '1.0') {
+      throw Exception('参考视频仅支持 Seed Audio 1.5');
+    }
+    final okVideo = video.startsWith('http://') ||
+        video.startsWith('https://') ||
+        video.startsWith('tos://');
+    if (!okVideo) {
+      throw Exception('参考视频必须是 HTTP(S) 地址或 TOS URI');
+    }
+    if (img.isNotEmpty || refs.isNotEmpty) {
+      throw Exception('参考视频不能与参考图片或参考音频同时传入');
+    }
+  }
+
   if (ver == '1.0') {
     return _seedAudioV10(
       text: text,
@@ -3070,9 +3090,17 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
     );
   }
 
-  final content = <Map<String, dynamic>>[
-    <String, dynamic>{'type': 'text', 'text': text},
-  ];
+  final content = <Map<String, dynamic>>[];
+  if (video.isEmpty) {
+    content.add(<String, dynamic>{'type': 'text', 'text': text});
+  } else {
+    // 视频翻配：仅传入视频块，不带文本 / 图片 / 音频（上游硬约束）。
+    content.add(<String, dynamic>{
+      'type': 'video_url',
+      'video_url': <String, dynamic>{'url': video},
+      'role': 'dubbing_video',
+    });
+  }
   if (img.isNotEmpty) {
     content.add(<String, dynamic>{
       'type': 'image_url',
@@ -3096,18 +3124,29 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
       : 44100;
 
   // 只允许 Seed Audio 1.5：传入的 model 一律忽略，禁止静默回退到 1.0 或其他音频模型
+  final audioConfig = <String, dynamic>{'sample_rate': rate};
+  if (video.isEmpty) {
+    audioConfig['speech_rate'] = speechRate.clamp(-50, 100);
+    audioConfig['loudness_rate'] = loudnessRate.clamp(-50, 100);
+    audioConfig['pitch_rate'] = pitchRate.clamp(-12, 12);
+  }
   final body = <String, dynamic>{
     'model': DB_SEED_AUDIO_MODEL,
     'content': content,
     'output_format': fmt,
-    'audio_config': <String, dynamic>{
-      'sample_rate': rate,
-      'speech_rate': speechRate.clamp(-50, 100),
-      'loudness_rate': loudnessRate.clamp(-50, 100),
-      'pitch_rate': pitchRate.clamp(-12, 12),
-    },
+    'audio_config': audioConfig,
     'watermark': watermark,
   };
+  if (video.isNotEmpty) {
+    const okLangs = {
+      'zh', 'en', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'th', 'id', 'vi',
+      'ms', 'fil', 'it', 'ru', 'nl', 'pl', 'tr', 'sv', 'es-ES', 'es-MX',
+      'ar', 'ro', 'hi',
+    };
+    final lang = targetLanguage.trim();
+    final target = okLangs.contains(lang) ? lang : 'zh';
+    body['dubbing_config'] = <String, dynamic>{'target_language': target};
+  }
   if (subtitles && fmt != 'pcm') {
     body['include'] = <String>['subtitles.srt'];
   }
@@ -3350,6 +3389,8 @@ Future<void> handleDbSeedAudio(HttpRequest req) async {
       version: trimOr(mStr(body, 'version'), '1.5'),
       durationSec: intArgDefault(body, 'duration', 0),
       name: mStr(body, 'name'),
+      videoUrl: mStr(body, 'video'),
+      targetLanguage: mStr(body, 'targetLanguage'),
     );
     await dsJSONOk(res, 200, out);
   } catch (e) {
