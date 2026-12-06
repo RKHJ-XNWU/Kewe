@@ -784,6 +784,26 @@ test('真机截图：同传重复尾句和断词修订都不再另起一行', ()
         '最终渲染快照只能有两条');
 });
 
+test('真机截图：三字中文尾句“自动化。”重复不再另起一行', () => {
+    // 2026-12-06 16:29 真机：原文“测试。智能系统。自动化。”后面又单独
+    // 出现一行“自动化。”。这是 3 个汉字，旧的“中文至少 4 字”门槛正好漏掉。
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    V.srcRepeatArmed = false; V.srcFinalEnd = -1;
+    T.beginLine('source', 0);
+    T.appendText('source', '测试。智能系统。自动化。', true, 3000, 0);
+    T.beginLine('source', 3400);
+    T.appendText('source', '自动化。', true, 4500, 3400);
+    assert.strictEqual(V.srcText, '测试。智能系统。自动化。',
+        '三字尾句不能把当前行换成重复片段，实际=' + V.srcText);
+    assert.strictEqual(T.visibleSubtitle('source'), '测试。智能系统。自动化。',
+        '三字尾句不能进入 DOM，实际=' + T.visibleSubtitle('source'));
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '测试。智能系统。自动化。\n',
+        '三字尾句不能落成第二行，实际=' + V.srcHist.replace(/\n/g, '|'));
+});
+
 test('渲染快照会压掉历史里的重复尾句和断词尾句', () => {
     V.srcHist = '麦克风。小米之家。\n小米之家。\n';
     V.srcText = '';

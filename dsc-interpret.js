@@ -864,7 +864,7 @@
     // “大模型语言”），以及英文只是空格/断词被修订（“Sim ult aneous
     // interpretation” → “Simultaneous interpretation”）。这两种都必须
     // 按归一化后的后缀判重，不能只比较字面后缀。
-    // 判重仍设门槛：中文至少 4 字、英文至少 8 个字符且优先多词；
+    // 判重仍设门槛：中文至少 3 字、英文至少 8 个字符且优先多词；
     // 有 startTime/上一段 finalEnd 时，只接受 1.6 秒内到达的片段，
     // 避免把用户隔了很久真的重复说的话吞掉。
     function isSentenceSuffixDuplicate(cur, text, startTime, cutAt) {
@@ -877,7 +877,7 @@
         if (nc.slice(-nt.length) !== nt) return false;
         var cjk = /[\u3400-\u9fff]/.test(t);
         var literal = c.slice(-t.length) === t;
-        if (nt.length < (cjk ? 4 : 8)) return false;
+        if (nt.length < (cjk ? 3 : 8)) return false;
         // 英文只靠归一化后缀时，要求是多词短语；单个单词容易与上一行
         // 尾部碰巧相同（Hello, Doubao. → Doubao.），不能误吞。
         if (!cjk && !literal && !/\s/.test(t)) return false;
