@@ -1646,4 +1646,18 @@ I18N.add('en',`
     240秒（4分）|240 s (4 min)
     300秒（5分）|300 s (5 min)
     360秒（6分）|360 s (6 min)
+    参考動画（URL・任意）|Reference video (URL, optional)
+    翻訳先言語|Translation language
+    参考動画は1分あたり約6元（請求額を基準）。台詞の翻訳は動画・音声参照で利用できます。|Reference video: about 6 CNY per minute (actual billing prevails). Dialogue translation works with video or audio reference.
+    https://… または tos://…|https://… or tos://…
+    自動|Auto
+    オーディオシーンの説明（テキストプロンプト）|Audio scene description (text prompt)
+    音声ファイル名（任意）|Audio file name (optional)
+    生成時間|Duration
+    例：優しい女性が夜に童話をそっと語り、背景にかすかな虫の声が聞こえる|e.g. A gentle woman tells a fairy tale softly at night, with faint insects chirping in the background
+    例：童話|e.g. Fairy tale
+    自動（モデルが決定）|Auto (decided by model)
+    60秒（1分）|60 s (1 min)
+    120秒（2分）|120 s (2 min)
+    生成開始|Start generation
 `);

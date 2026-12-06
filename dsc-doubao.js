@@ -1189,6 +1189,7 @@ var EDGE_VOICE_POOL = {
         var vidRow = field('参考動画（URL・任意）', vidUrl);
         md.appendChild(vidRow);
         var vidLang = select('dscDbAudioGenVideoLang', [
+            { value: '', label: '自動' },
             { value: 'zh', label: '中文' },
             { value: 'en', label: 'English' },
             { value: 'ja', label: '日本語' },
@@ -1201,7 +1202,7 @@ var EDGE_VOICE_POOL = {
             { value: 'th', label: 'ไทย' },
             { value: 'vi', label: 'Tiếng Việt' },
             { value: 'id', label: 'Bahasa Indonesia' }
-        ], 'zh');
+        ], '');
         var vidLangRow = field('翻訳先言語', vidLang);
         md.appendChild(vidLangRow);
         var vidHint = el('div', 'dsc-db-hint');
@@ -1333,7 +1334,7 @@ var EDGE_VOICE_POOL = {
             if (vidLangRow) vidLangRow.style.display = isV10 ? 'none' : '';
             if (vidHint) {
                 vidHint.style.display = isV10 ? 'none' : '';
-                vidHint.textContent = T('参考動画は1分あたり約6元（請求額を基準）。動画モードのみ台詞を翻訳します。');
+                vidHint.textContent = T('参考動画は1分あたり約6元（請求額を基準）。台詞の翻訳は動画・音声参照で利用できます。');
             }
         }
         function totalSec() {
@@ -1535,6 +1536,15 @@ var EDGE_VOICE_POOL = {
             var vUrl = videoUrl;
             if (!vUrl && !prompt.trim()) { setStatus(st, '⚠️ ' + T('音声シーン描写を入力してください'), 'err'); return; }
 
+            // 翻訳先言語は任意。翻訳フィールドを送るのは参照（動画 / 音声）がある時だけ：
+            //   動画参照 → 既定は「自動」。未選択なら言語を送らず上流に任せる。
+            //   音声参照 → 翻訳を利用可能。未選択なら既定で中文（zh）。
+            //   参照なし → 翻訳フィールドを一切送らない。
+            var selLang = (($('dscDbAudioGenVideoLang') || {}).value) || '';
+            var targetLang = '';
+            if (vUrl) targetLang = selLang;
+            else if (audios.length) targetLang = selLang || 'zh';
+
             var ver = model();
             go.disabled = true;
             setStatus(st, T(ver === '1.0'
@@ -1542,22 +1552,23 @@ var EDGE_VOICE_POOL = {
                 : '生成中…（最大6分ほどかかる場合があります）'), 'busy');
 
             try {
+                var reqBody = {
+                    prompt: prompt.trim(),
+                    name: (($('dscDbAudioGenName') || {}).value || '').trim(),
+                    duration: parseInt((($('dscDbAudioGenDuration') || {}).value || '0'), 10) || 0,
+                    version: ver,
+                    image: imageData,
+                    audios: audios.map(function (a) { return a.data; }),
+                    video: vUrl,
+                    outputFormat: 'wav',
+                    sampleRate: 44100,
+                    subtitles: false,
+                    watermark: false
+                };
+                if (targetLang) reqBody.targetLanguage = targetLang;
                 var d = await api('/seed-audio', {
                     method: 'POST',
-                    body: {
-                        prompt: prompt.trim(),
-                        name: (($('dscDbAudioGenName') || {}).value || '').trim(),
-                        duration: parseInt((($('dscDbAudioGenDuration') || {}).value || '0'), 10) || 0,
-                        version: ver,
-                        image: imageData,
-                        audios: audios.map(function (a) { return a.data; }),
-                        video: vUrl,
-                        targetLanguage: (($('dscDbAudioGenVideoLang') || {}).value) || 'zh',
-                        outputFormat: 'wav',
-                        sampleRate: 44100,
-                        subtitles: false,
-                        watermark: false
-                    }
+                    body: reqBody
                 });
                 var f = d.file || {};
                 res.innerHTML = '';

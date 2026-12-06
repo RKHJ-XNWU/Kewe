@@ -1646,4 +1646,18 @@ I18N.add('fr',`
     240秒（4分）|240 s (4 min)
     300秒（5分）|300 s (5 min)
     360秒（6分）|360 s (6 min)
+    参考動画（URL・任意）|Vidéo de référence (URL, facultatif)
+    翻訳先言語|Langue de traduction
+    参考動画は1分あたり約6元（請求額を基準）。台詞の翻訳は動画・音声参照で利用できます。|Vidéo de référence : environ 6 CNY par minute (facturation réelle). La traduction du dialogue fonctionne avec une référence vidéo ou audio.
+    https://… または tos://…|https://… ou tos://…
+    自動|Auto
+    オーディオシーンの説明（テキストプロンプト）|Description de la scène audio (prompt texte)
+    音声ファイル名（任意）|Nom du fichier audio (facultatif)
+    生成時間|Durée de génération
+    例：優しい女性が夜に童話をそっと語り、背景にかすかな虫の声が聞こえる|ex. Une femme douce conte une histoire le soir, avec de faibles chants d'insectes en arrière-plan
+    例：童話|ex. Conte de fées
+    自動（モデルが決定）|Auto (décidé par le modèle)
+    60秒（1分）|60 s (1 min)
+    120秒（2分）|120 s (2 min)
+    生成開始|Lancer la génération
 `);
