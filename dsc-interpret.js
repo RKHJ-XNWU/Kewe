@@ -816,6 +816,19 @@
         return i === shortS.length;
     }
 
+    // 一句话被上游切成“前半句 + 后半句”后，后半句又作为新段重复发一次：
+    // 当前行已经是“麦克风。小米之家。”，新段又是“小米之家。”。
+    // 只有重复片段紧跟在句末标点之后时才判为重复；逗号/空格后的
+    // “Hello, Doubao.” + “Dou bao.” 是独立新句，不能吞。
+    function isSentenceSuffixDuplicate(cur, text) {
+        var c = String(cur || '').trim();
+        var t = String(text || '').trim();
+        if (!c || !t || t.length < 2 || c.length <= t.length) return false;
+        if (c.slice(-t.length) !== t) return false;
+        var before = c.slice(0, c.length - t.length);
+        return /[.!?。！？]["'”’）)\]]*\s*$/.test(before);
+    }
+
     // 上游会对同一句先给初稿、再给修订稿（拼写/断词/个别字调整），
     // 而且只合成一次语音。若按字面拼接就会显示两遍、听起来只有一遍。
     // 这里按“同一句修订”处理，绝不把修订版拼成新的一句。
@@ -1052,6 +1065,13 @@
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var last = kind === 'source' ? V.srcLast : V.tgtLast;
         if (!hist || !last || !last.text) return false;
+        // 已收行后迟到的重复尾句（同一句被上游拆成多段 final）：
+        // 无论 startTime 是否变化，都不能在下面再起一行。
+        if (isSentenceSuffixDuplicate(last.text, text)) {
+            if (isFinal) markLineFinal(kind, endTime);
+            renderText(kind);
+            return true;
+        }
         if (!Number.isFinite(startTime) || !Number.isFinite(last.start)) return false;
         if (Math.abs(startTime - last.start) > 40) return false;
         // 上一句已经收行后，又迟到一个同 startTime 的碎片：
@@ -1107,6 +1127,15 @@
         }
         var pendingNew = kind === 'source' ? V.srcPendingNew : V.tgtPendingNew;
         if (pendingNew) {
+            // ★ 2026-12-06：一句话被上游重复拆出“后半句”时，新段文本
+            // 往往是当前行的完整尾句（麦克风。小米之家。→ 小米之家。）。
+            // 这不是用户新说的一句，不能先收行再另起一行；保留当前行。
+            if (cur && cur.trim() && isSentenceSuffixDuplicate(cur, text)) {
+                if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+                if (isFinal) markLineFinal(kind, endTime);
+                renderText(kind);
+                return;
+            }
             if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
             if (cur && cur.trim()) {
                 var lineStart0 = kind === 'source' ? V.srcSegStart : V.tgtSegStart;

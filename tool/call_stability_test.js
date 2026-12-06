@@ -86,7 +86,7 @@ for (const v of [
   'kewe-voice-out.js?v=20261206-callstable1',
   'dsc-realtime-video.js?v=20261206-callstable1',
   'dsc-duplex.js?v=20261206-callstable1',
-  'dsc-interpret.js?v=20261206-callstable1'
+  'dsc-interpret.js?v=20261206-astdedup1'
 ]) {
   ok(html.includes(v), '缓存版本已更新：' + v);
 }

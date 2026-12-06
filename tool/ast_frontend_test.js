@@ -685,6 +685,72 @@ test('半句分片不会被当成整句重译吞掉', () => {
     assert.strictEqual(V.srcHist, '现在开始测试。完毕。\n');
 });
 
+test('中文一句话被上游重复尾句切开时只留一条', () => {
+    // 真机截图：说一句“麦克风。小米之家。”，上游把后半句又作为新段发了一次，
+    // 屏幕上变成“麦克风。小米之家。”+“小米之家。”两行，译文同样重复。
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    V.srcRepeatArmed = false;
+    T.beginLine('source', 0);
+    T.appendText('source', '麦克风。', true, 300, 0);
+    T.appendText('source', '小米之家。', true, 600, 500);
+    assert.strictEqual(V.srcText, '麦克风。小米之家。', '前半句不能被整句替换吞掉');
+    T.beginLine('source', 900);
+    T.appendText('source', '小米之家。', true, 1200, 900);
+    assert.strictEqual(V.srcText, '麦克风。小米之家。',
+        '重复尾句不能另起一行，实际当前行=' + V.srcText);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '麦克风。小米之家。\n',
+        '同一句的重复尾句不能另起一行，实际=' + V.srcHist.replace(/\n/g, '|'));
+
+    // 已收行后才迟到的重复尾句也必须并回上一行，不能再起一行。
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcPendingNew = false;
+    V.srcLast = null; V.srcFinalAt = 0; V.srcRepeatArmed = false;
+    T.beginLine('source', 0);
+    T.appendText('source', '麦克风。小米之家。', true, 600, 0);
+    T.flushCurrent('source');
+    T.beginLine('source', 900);
+    T.appendText('source', '小米之家。', true, 1200, 900);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '麦克风。小米之家。\n',
+        '已收行后的迟到重复尾句不能另起一行，实际=' + V.srcHist.replace(/\n/g, '|'));
+});
+
+test('英文一句话被重复尾句切开时同样只留一条', () => {
+    V.tgtText = V.tgtHist = '';
+    V.tgtSegStart = NaN; V.tgtSegBase = 0; V.tgtPendingNew = false;
+    V.tgtEndTime = -1; V.tgtFinalAt = 0; V.tgtLast = null;
+    V.tgtRepeatArmed = false;
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'Microphone.', true, 300, 0);
+    T.appendText('translation', 'Xiaomi Home.', true, 600, 500);
+    assert.strictEqual(V.tgtText, 'Microphone. Xiaomi Home.');
+    T.beginLine('translation', 900);
+    T.appendText('translation', 'Xiaomi Home.', true, 1200, 900);
+    assert.strictEqual(V.tgtText, 'Microphone. Xiaomi Home.',
+        '译文重复尾句不能另起一行，实际当前行=' + V.tgtText);
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'Microphone. Xiaomi Home.\n',
+        '译文重复尾句不能另起一行，实际=' + V.tgtHist.replace(/\n/g, '|'));
+});
+
+test('真正的独立短句仍然另起一行', () => {
+    // 不能为了去重把所有“上一行尾部”都吞掉：Hello, Doubao. 之后
+    // 用户独立说 Dou bao.，中间是逗号/空格而不是句末，必须保留两行。
+    V.srcText = V.srcHist = '';
+    V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;
+    V.srcEndTime = -1; V.srcFinalAt = 0; V.srcLast = null;
+    T.beginLine('source', 0);
+    T.appendText('source', 'Hello, Doubao.', true, 300, 0);
+    T.beginLine('source', 900);
+    T.appendText('source', 'Dou bao.', true, 1200, 900);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, 'Hello, Doubao.\nDou bao.\n',
+        '逗号后的独立短句不能误判成重复尾句');
+});
+
 test('同一句里的重复分片不再写第二遍', () => {
     V.srcText = V.srcHist = '';
     V.srcSegStart = NaN; V.srcSegBase = 0; V.srcPendingNew = false;

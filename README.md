@@ -17,6 +17,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 下行 PCM 从固定 20ms 提前量改为自适应 60–180ms 预缓冲：每次真实欠载只加 20ms，稳定 2.5 秒后缓慢回退；`stop/reset` 造成的主动空档不计入欠载。
 - 回声门控把 `AudioContext.outputLatency/baseLatency` 计入播放终点，避免 AI 自己的外放被当成用户抢答，导致回复被反复取消。
 - 新增 `tool/call_stability_test.js` 38 项；全量 `tool/*_test.js` 通过。静态资源版本提升到 `20261206-callstable1`。
+- 修复同传“一句话变两行、译文也跟着重复”：上游把同一句拆成“麦克风。小米之家。”后再发一次尾句“小米之家。”时，按句末标点后的完整后缀判定为重复，保留当前行不再另起一行；逗号/空格后的独立短句（Hello, Doubao. → Dou bao.）仍然分句。新增 3 个真机序列回归，`AST_FRONTEND_TESTS_PASS=53`。
 
 ## ⚡ 先装这些（30 秒）
 
