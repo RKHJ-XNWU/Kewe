@@ -1477,43 +1477,20 @@
     width: 100%;
     box-sizing: border-box;
     min-height: 64px;
-    max-height: 240px; /* 旧浏览器兜底 */
-    max-height: min(30vh, 240px);
+    max-height: none;
+    overflow-y: visible;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px);
 }
-/* 通话字幕：默认限高滚动；点“展开字幕”后解除限高，交给外层舞台滚动，
-   长句和跨轮字幕可以一次看全，不再卡在 240px 的小窗口里。 */
+/* 通话字幕不再做内部小窗：直接按内容完整展开，长句和跨轮字幕
+   交给 .dsc-db-call-stage 整体滚动，避免用户还要点“展开字幕”。 */
 .dsc-db-modal.dsc-db-call-modal .dsc-db-call-logwrap {
     width: 100%;
     display: flex;
     flex-direction: column;
     gap: 3px;
     flex: 0 0 auto;
-}
-.dsc-db-modal.dsc-db-call-modal .dsc-db-call-subbar {
-    display: flex;
-    justify-content: flex-end;
-    padding: 0 4px;
-}
-.dsc-db-modal.dsc-db-call-modal .dsc-db-call-subtoggle {
-    border: 0;
-    background: rgba(129, 140, 248, .14);
-    color: #c7d2fe;
-    font-size: .72rem;
-    line-height: 1;
-    padding: 5px 9px;
-    border-radius: 999px;
-    cursor: pointer;
-}
-.dsc-db-modal.dsc-db-call-modal .dsc-db-call-subtoggle.on {
-    background: rgba(99, 102, 241, .42);
-    color: #eef2ff;
-}
-.dsc-db-modal.dsc-db-call-modal .dsc-db-call-log.expanded {
-    max-height: none;
-    min-height: 120px;
 }
 .dsc-db-modal.dsc-db-call-modal .dsc-db-bubble {
     color: #e2e8f0;
@@ -1620,7 +1597,7 @@
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn-ico { width: 48px; height: 48px; }
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn.hang .dsc-db-call-btn-ico { width: 60px; height: 60px; }
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-start { padding: 12px 18px; font-size: 0.98rem; }
-    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-log { min-height: 54px; max-height: 180px; max-height: min(26vh, 180px); }
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-log { min-height: 54px; max-height: none; overflow-y: visible; }
 }
 
 

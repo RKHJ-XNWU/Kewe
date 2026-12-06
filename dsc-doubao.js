@@ -58,8 +58,6 @@
         ttsBusy: false,
         pollTimer: null,
         call: null,
-        callSubsExpanded: false,
-        callSubsUserCollapsed: false,
         asrBusy: false,
         editBusy: false
     };
@@ -2600,7 +2598,6 @@ var EDGE_VOICE_POOL = {
     // ------------------------------------------------------------
     function openCallModal() {
         ensureModal('dscDbCallOverlay', buildCallModal, !!(S.call && S.call.active));
-        try { setCallSubExpanded(!!S.callSubsExpanded); } catch (eSub) {}
         try { renderCallExtra(); } catch (e) {}
         loadConfig().then(function (c) {
             var info = $('dscDbCallInfo');
@@ -2749,19 +2746,11 @@ var EDGE_VOICE_POOL = {
         status.id = 'dscDbCallStatus';
         stage.appendChild(status);
 
-        // 字幕气泡
+        // 字幕气泡：不设“展开/收起”，字幕区直接按内容完整展开，
+        // 由外层舞台负责滚动；AI 回复和用户原文都不再被 240px 小窗截断。
         var logWrap = el('div', 'dsc-db-call-logwrap');
-        var subBar = el('div', 'dsc-db-call-subbar');
-        var subToggle = el('button', 'dsc-db-call-subtoggle');
-        subToggle.type = 'button';
-        subToggle.id = 'dscDbCallSubExpand';
-        subToggle.textContent = T('展开字幕');
-        subToggle.setAttribute('aria-label', T('展开字幕'));
-        subToggle.setAttribute('aria-pressed', 'false');
-        subBar.appendChild(subToggle);
         var log = el('div', 'dsc-db-call-log');
         log.id = 'dscDbCallLog';
-        logWrap.appendChild(subBar);
         logWrap.appendChild(log);
         stage.appendChild(logWrap);
 
@@ -2852,7 +2841,6 @@ var EDGE_VOICE_POOL = {
         });
         mic.addEventListener('click', toggleMic);
         pip.addEventListener('click', toggleCallPip);
-        subToggle.addEventListener('click', toggleCallSubExpanded);
         cxl.addEventListener('click', function () {
             if (S.call && S.call.duplex && window.dscDuplex) {
                 window.dscDuplex.cancel();
@@ -3080,50 +3068,15 @@ var EDGE_VOICE_POOL = {
         }
     }
 
-    function updateCallSubExpandUi() {
-        var b = $('dscDbCallSubExpand');
-        if (!b) return;
-        var on = !!S.callSubsExpanded;
-        b.textContent = on ? T('收起字幕') : T('展开字幕');
-        b.title = b.textContent;
-        b.setAttribute('aria-label', b.textContent);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        b.classList.toggle('on', on);
-    }
-
-    function setCallSubExpanded(on) {
-        S.callSubsExpanded = !!on;
-        if (S.call) S.call.subsExpanded = !!on;
-        var log = $('dscDbCallLog');
-        if (log) log.classList.toggle('expanded', !!on);
-        updateCallSubExpandUi();
-        // 展开后把最新一句露出来；收起时仍停在最后一行。
-        if (log) log.scrollTop = log.scrollHeight;
-    }
-
-    function autoExpandCallSubsIfNeeded() {
-        if (!S.call || !S.call.active) return;
-        if (S.callSubsExpanded || S.callSubsUserCollapsed) return;
-        var log = $('dscDbCallLog');
-        if (!log || !log.children.length) return;
-        // 超出紧凑高度就自动展开，不需要用户点“展开字幕”。
-        if (log.scrollHeight > log.clientHeight + 2) setCallSubExpanded(true);
-    }
-
-    function toggleCallSubExpanded() {
-        var next = !S.callSubsExpanded;
-        S.callSubsUserCollapsed = !next;
-        setCallSubExpanded(next);
-    }
-
     function addBubble(kind, text) {
         var log = $('dscDbCallLog');
         if (!log) return;
         // 不画气泡框：纯文本字幕行（用户明确要求禁止气泡框）
         var b = el('div', 'dsc-call-line ' + kind, text);
         log.appendChild(b);
-        log.scrollTop = log.scrollHeight;
-        autoExpandCallSubsIfNeeded();
+        // 字幕区不再限高，也不再有展开/收起按钮；外层舞台滚动到最新一句。
+        var stage = log.closest ? log.closest('.dsc-db-call-stage') : null;
+        if (stage) stage.scrollTop = stage.scrollHeight;
     }
 
     var CALL_MODE_KEY = 'dsc_doubao_call_mode';
@@ -3160,7 +3113,6 @@ var EDGE_VOICE_POOL = {
             micOn: true,
             startedAt: 0,
             meterTimer: null,
-            subsExpanded: false,
             history: []
         };
     }
@@ -3268,9 +3220,6 @@ var EDGE_VOICE_POOL = {
 
         var logBox = $('dscDbCallLog');
         if (logBox) logBox.innerHTML = '';
-        S.callSubsExpanded = false;
-        S.callSubsUserCollapsed = false;
-        setCallSubExpanded(false);
         addBubble('sys', T('全二重サービスに接続中…'));
 
         if (!window.dscDuplex) {
@@ -4739,7 +4688,6 @@ var EDGE_VOICE_POOL = {
             if ($('dscDbCallPip')) {
                 try { updateCallPipUi(!!(window.KewePip && KewePip.isActive('duplex'))); } catch (ePip) {}
             }
-            try { updateCallSubExpandUi(); } catch (eSub) {}
         });
         purgeLegacyChatModels();
         loadConfig().then(function () {

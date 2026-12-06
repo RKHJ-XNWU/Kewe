@@ -346,10 +346,12 @@ function load(env) {
     ok(video.includes('function setSubsExpanded'), '视频通话有字幕展开状态控制');
     ok(video.includes('function autoExpandSubsIfNeeded'), '视频通话长字幕会自动展开');
     ok(vcss.includes('.dsc-vc-subs.expanded'), '视频通话字幕展开样式存在');
-    ok(doubao.includes("subToggle.id = 'dscDbCallSubExpand'"), '语音通话有字幕展开按钮');
-    ok(doubao.includes('function setCallSubExpanded'), '语音通话有字幕展开状态控制');
-    ok(doubao.includes('function autoExpandCallSubsIfNeeded'), '语音通话长字幕会自动展开');
-    ok(dcss.includes('.dsc-db-call-log.expanded'), '语音通话字幕展开样式存在');
+    ok(!doubao.includes("subToggle.id = 'dscDbCallSubExpand'"), '语音通话不再有手动展开字幕按钮');
+    ok(!doubao.includes('function setCallSubExpanded'), '语音通话不再有收起字幕状态');
+    ok(dcss.includes('.dsc-db-call-log') && !dcss.includes('.dsc-db-call-log.expanded'),
+      '语音通话字幕固定按内容完整展开');
+    ok(/\.dsc-db-modal\.dsc-db-call-modal \.dsc-db-call-log \{[^}]*max-height:\s*none/.test(dcss),
+      '语音通话字幕不再限高');
     ok(dl.includes('展开字幕|') && dl.includes('收起字幕|'), '通话字幕展开词条已加入六语字典');
 
     ok(doubao.includes('id = \'dscDbCallPip\''), '语音通话有画中画按钮');
