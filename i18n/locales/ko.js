@@ -867,7 +867,7 @@ I18N.add('ko',`
     stat_calls|회 호출
     cost_currency_yuan|위안
     cost_flat_rate|단가
-    input_placeholder|메시지를 입력하거나 길게 누르세요…
+    input_placeholder|메시지 입력 또는 길게 눌러 말하기
     📎 添付|📎 첨부
     ここにいます|여기 있어요
     始めましょう|시작해요

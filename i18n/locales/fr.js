@@ -867,7 +867,7 @@ I18N.add('fr',`
     stat_calls|appels
     cost_currency_yuan|yuan
     cost_flat_rate|Tarif unique
-    input_placeholder|Envoyez un message ou maintenez…
+    input_placeholder|Écrivez ou maintenez pour parler
     📎 添付|📎 Pièce jointe
     ここにいます|Je suis là
     始めましょう|Commençons

@@ -867,7 +867,7 @@ I18N.add('en',`
     stat_calls|calls
     cost_currency_yuan|yuan
     cost_flat_rate|Flat rate
-    input_placeholder|Send a message or hold…
+    input_placeholder|Send a message or hold to talk
     📎 添付|📎 Attach
     ここにいます|I'm here
     始めましょう|Let's start

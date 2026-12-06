@@ -867,7 +867,7 @@ I18N.add('ja',`
     stat_calls|回の呼び出し
     cost_currency_yuan|元
     cost_flat_rate|一律料金
-    input_placeholder|メッセージを入力、または長押し…
+    input_placeholder|入力または長押しで話す
     📎 添付|📎 添付
     ここにいます|ここにいます
     始めましょう|始めましょう

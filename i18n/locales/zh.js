@@ -867,7 +867,7 @@ I18N.add('zh',`
     stat_calls|次调用
     cost_currency_yuan|元
     cost_flat_rate|统一费率
-    input_placeholder|发送消息，或长按…
+    input_placeholder|发送消息，或长按说话
     📎 添付|📎 附件
     ここにいます|我在这里
     始めましょう|开始吧

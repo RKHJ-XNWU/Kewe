@@ -867,7 +867,7 @@ I18N.add('ru',`
     stat_calls|вызовов
     cost_currency_yuan|юаней
     cost_flat_rate|Единый тариф
-    input_placeholder|Отправьте сообщение или удерживайте…
+    input_placeholder|Напишите или удерживайте
     📎 添付|📎 Вложение
     ここにいます|Я здесь
     始めましょう|Давайте начнём
