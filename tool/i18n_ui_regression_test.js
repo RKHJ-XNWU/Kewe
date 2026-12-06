@@ -72,7 +72,11 @@ for (const text of [
     "cache: 'no-store'",
     'currentExists',
     'dscRemoveSnap(DSC_SNAP_MSGS)',
-    'function dscRemoveSnap'
+    'function dscRemoveSnap',
+    'dscSessionEmptyClear',
+    'dscSessionEmptyAccount',
+    'clearSessionSearch',
+    'try { renderSessions(); } catch (e) {}'
 ]) {
     assert(chat.includes(text), 'account-scoped snapshot guard missing: ' + text);
 }

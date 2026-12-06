@@ -78,6 +78,14 @@
 .dsc-sidebar.select-mode .dsc-session-item .dsc-s-edit { display: none; }
 .dsc-session-empty { text-align: center; padding: 40px 16px; color: #9ca3af; font-size: 0.8rem; }
 .dsc-session-empty .emoji { font-size: 2.2rem; display: block; margin-bottom: 8px; }
+.dsc-session-empty-account { display: block; margin-top: 6px; color: #6b7280; font-size: .68rem; }
+.dsc-session-empty-clear {
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-top: 12px; padding: 7px 13px; border-radius: 999px;
+    border: 1px solid #c7d2fe; background: #eef2ff; color: #4f46e5;
+    font: 600 .74rem/1.2 inherit; cursor: pointer;
+}
+.dsc-session-empty-clear:active { transform: scale(.97); }
 .dsc-session-footer { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #ececf1; background: #ffffff; flex-shrink: 0; }
 .dsc-session-act-btn { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff; color: #4f46e5; font-size: 0.75rem; font-weight: 600; cursor: pointer; font-family: inherit; transition: all 0.18s; }
 .dsc-session-act-btn:hover { border-color: #c7d2fe; background: #eef2ff; }

@@ -3096,17 +3096,40 @@
         var filtered = getFilteredSessions();
         sessionVS.init(list);
         sessionVS.setItems(filtered);
+        var emptyClear = $('dscSessionEmptyClear');
+        var emptyAccount = $('dscSessionEmptyAccount');
+        if (emptyAccount) {
+            var authUser = (window.KeweAuth && typeof window.KeweAuth.user === 'function') ? window.KeweAuth.user() : null;
+            if (authUser && authUser.username) {
+                emptyAccount.textContent = '@' + authUser.username;
+                emptyAccount.style.display = 'block';
+            } else {
+                emptyAccount.textContent = '';
+                emptyAccount.style.display = 'none';
+            }
+        }
         if (filtered.length === 0) {
             if (empty) {
                 empty.style.display = 'block';
                 var p = empty.querySelector('p');
                 if (p) p.textContent = dscT(state.searchQuery ? '一致するセッションがありません' : 'セッションがまだありません');
+                if (emptyClear) emptyClear.style.display = state.searchQuery ? 'inline-flex' : 'none';
             }
-        } else if (empty) {
-            empty.style.display = 'none';
+        } else {
+            if (empty) empty.style.display = 'none';
+            if (emptyClear) emptyClear.style.display = 'none';
         }
         if (sidebar) sidebar.classList.toggle('select-mode', state.selectMode);
         updateBatchUI();
+    }
+
+    function clearSessionSearch() {
+        var ss = $('dscSessionSearch');
+        if (ss) ss.value = '';
+        state.searchQuery = '';
+        var sc = $('dscSessionSearchClear');
+        if (sc) sc.classList.remove('visible');
+        renderSessions();
     }
 
     function updateBatchUI() {
@@ -5916,6 +5939,11 @@
         var s = $('dscSidebar'), o = $('dscSidebarOverlay');
         if (s) s.classList.add('open');
         if (o) o.classList.add('open');
+        // Edge 移动端在侧栏从 translateX(-100%) 进入时偶发不触发
+        // ResizeObserver；过渡结束后强制再算一次可视区，避免列表空白。
+        setTimeout(function () {
+            try { renderSessions(); } catch (e) {}
+        }, 320);
     }
     function closeSidebar() {
         var s = $('dscSidebar'), o = $('dscSidebarOverlay');
@@ -9545,14 +9573,8 @@
                 renderSessions();
             });
         }
-        bind('dscSessionSearchClear', 'click', function () {
-            var ss2 = $('dscSessionSearch');
-            if (ss2) ss2.value = '';
-            state.searchQuery = '';
-            var sc = $('dscSessionSearchClear');
-            if (sc) sc.classList.remove('visible');
-            renderSessions();
-        });
+        bind('dscSessionSearchClear', 'click', clearSessionSearch);
+        bind('dscSessionEmptyClear', 'click', clearSessionSearch);
         var rc2 = $('dscRegexCheckbox');
         if (rc2) {
             rc2.addEventListener('change', function () {
