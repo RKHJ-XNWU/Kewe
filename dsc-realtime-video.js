@@ -101,7 +101,14 @@
         voiceDest: null,
         sources: [],
         nextTime: 0,
+        pipOpening: false,
+        pipPulse: null,
+        pipRefreshAt: 0,
         gotAudio: false,
+        audioFail: 0,
+        audioOk: 0,
+        audioErrAt: 0,
+        lastAudioErr: '',
         // 后台本地播放（服务端 Termux 播放器）：页面隐藏时音频交给后端出声
         localAudio: false,
         localAudioPending: false,
@@ -1166,9 +1173,31 @@
         }
     }
 
+    function ensurePlaybackContext() {
+        if (V.playCtx && V.playCtx.state !== 'closed') return true;
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        // 播放上下文被系统/浏览器 close 后，push 只会永久失败；这里只重建
+        // 下行播放图，不动麦克风采集（V.ac），避免把正在通话的麦克风打断。
+        try { if (V.play && window.KewePcm && window.KewePcm.dispose) window.KewePcm.dispose(V.play, false); } catch (e0) {}
+        try { if (V.voiceOut && V.voiceOut.close) V.voiceOut.close(); } catch (e1) {}
+        try { if (V.playCtx && V.playCtx.close) V.playCtx.close(); } catch (e2) {}
+        V.play = null;
+        V.playGain = null;
+        V.playComp = null;
+        V.voiceOut = null;
+        V.voiceDest = null;
+        V.playCtx = new AC();
+        setupPlaybackGraph();
+        keepAlive(V.playCtx);
+        resumeAudio();
+        return !!V.play;
+    }
+
     function setupPlaybackGraph() {
         var ctx = V.playCtx;
         if (!ctx || V.play) return;
+        try { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); } catch (e) {}
         if (typeof window === 'undefined' || !window.KewePcm) return;
         // 视频通话也必须走「通话音量」，不能再用媒体音量。
         // 和语音通话一致：PCM → 增益/限峰 → MediaStreamDestination
@@ -1196,7 +1225,12 @@
         }
         V.play = window.KewePcm.create(ctx, {
             baseGain: Number(V.playBaseGain) || 1,
-            sink: sink || undefined
+            sink: sink || undefined,
+            // 视频通话同时跑 2 FPS JPEG 上行，弱网下音频抖动明显大于纯语音；
+            // 单独加厚到 120~300ms，优先保证不卡顿/不吞音，仍保持可对话延迟。
+            initialLead: 0.120,
+            minLead: 0.080,
+            maxLead: 0.300
         });
         V.playGain = V.play.gain;
         V.playComp = V.play.comp;
@@ -1402,13 +1436,49 @@
         });
     }
 
+    // 下行播放失败必须可见，且不能一处异常就永久哑掉。
+    // 视频通话与语音通话共用 audio-pcm.js；语音侧已有失败重锚，视频侧
+    // 之前没有，playPcm 一次抛错后面全部静音（表现就是“字幕在走、没声音”）。
+    function noteVideoAudioFailure() {
+        var now = Date.now();
+        if (V.audioFail < 3 || now - (V.audioErrAt || 0) < 8000) return;
+        V.audioErrAt = now;
+        try { console.warn('[VIDEO] 音频播放失败 ' + V.audioFail + ' 块'); } catch (e) {}
+        try { vcToast(audioFailText(), 'error'); } catch (e2) {}
+    }
+
     function playPcm(b64, rate, bits) {
-        if (!V.playCtx) return;
+        if (!V.playCtx || V.playCtx.state === 'closed') {
+            if (!ensurePlaybackContext()) return false;
+        }
         setupPlaybackGraph();
-        if (!V.play) return;
-        if (!window.KewePcm.push(V.play, b64, { rate: rate, bits: bits })) return;
+        if (!V.play) return false;
+        // 后台/画中画下 AudioContext 可能被系统挂起；每次下行都顺手拉回，
+        // 不能只靠 8 秒一次的 bgPulse。
+        try {
+            if (V.playCtx.state === 'suspended' && V.playCtx.resume) V.playCtx.resume();
+        } catch (e0) {}
+        var ok = false;
+        try {
+            ok = window.KewePcm.push(V.play, b64, { rate: rate, bits: bits });
+        } catch (e) {
+            V.lastAudioErr = String((e && e.message) || e);
+            ok = false;
+        }
+        if (!ok) {
+            V.audioFail++;
+            noteVideoAudioFailure();
+            // 连续失败：把播放时间轴重新锚到当前时钟，避免一处异常永久卡死。
+            if (V.audioFail >= 25 && window.KewePcm.reset) {
+                try { window.KewePcm.reset(V.play); } catch (e2) {}
+                V.audioFail = 0;
+            }
+            return false;
+        }
+        V.audioOk++;
         var sent = window.KewePcm.playUntil(V.play);
         if (sent > V.playUntilWall) V.playUntilWall = sent;
+        return true;
     }
 
     // 停止播放：默认 30ms 淡出再硬停，避免打断/挂断瞬间的爆音。
@@ -1493,6 +1563,8 @@
     function cleanupAudio() {
         stopBgPulse();
         stopBgAnchor();
+        stopVideoPipPulse();
+        V.pipOpening = false;
         try {
             if (V.playEl) {
                 V.playEl.pause();
@@ -2161,9 +2233,51 @@
     }
 
     function videoPipLines() {
-        var s = String(V.curText || V.audioText || V.lastAssistantText || '').trim();
-        if (!s) return [];
-        return [s];
+        // 画中画必须覆盖「用户刚说了什么」和「豆包正在说什么」：
+        // 用户文本来自 liveUserTurn / 最近一条 user turn；豆包文本优先读
+        // liveAiTurn（流式 delta 实时写入），不能只读 lastAssistantText
+        // —— 后者要等 finalizeLiveTurn 才更新，PiP 就会整轮结束后才出现。
+        var uTurn = V.liveUserTurn;
+        if (!uTurn) uTurn = lastUserTurn();
+        var aTurn = V.liveAiTurn;
+        var u = uTurn ? String(uTurn.text || '').trim()
+            : String(V.curUserText || V.lastUserFinal || '').trim();
+        var a = aTurn ? String(aTurn.text || '').trim()
+            : String(V.lastAssistantText || V.curText || V.audioText || '').trim();
+        var out = [];
+        if (u) out.push((V.userName || tr('you')) + '：' + u);
+        if (a) out.push(tr('doubao') + '：' + a);
+        return out;
+    }
+
+    // PiP 期间页面是 hidden 状态，setInterval 会被节流；字幕/音频变化时
+    // 主动刷新一次，保证流式文字不用等 260ms tick 或被后台降频。
+    function refreshVideoPipSoon() {
+        if (!window.KewePip || typeof window.KewePip.refresh !== 'function') return;
+        // 不在这里用 isActive 二次判定：Android 原生 PiP 在过渡帧里
+        // isPipVideo 可能短暂为 false，但 canvas 仍应继续更新。refresh
+        // 在没有活动 PiP 时会直接返回，成本可忽略。
+        var now = Date.now();
+        if (now - (V.pipRefreshAt || 0) < 100) return;
+        V.pipRefreshAt = now;
+        try { window.KewePip.refresh('video'); } catch (e) {}
+    }
+
+    function startVideoPipPulse() {
+        stopVideoPipPulse();
+        // 画中画/后台下 AudioContext 与回环 <audio> 可能被系统挂起；
+        // 1 秒一次轻量恢复，避免等 8 秒 bgPulse 才出声。
+        V.pipPulse = setInterval(function () {
+            if (!V.active) { stopVideoPipPulse(); return; }
+            resumeAudio();
+        }, 1000);
+    }
+
+    function stopVideoPipPulse() {
+        if (V.pipPulse) {
+            clearInterval(V.pipPulse);
+            V.pipPulse = null;
+        }
     }
 
     function videoPipOpts() {
@@ -2193,7 +2307,13 @@
                 return null;
             },
             accent: '#8b5cf6',
-            onState: updateVideoPipUi
+            onState: function (on) {
+                updateVideoPipUi(on);
+                // 先启动/停止保活，再标记 opening 结束，避免 PiP 刚开
+                // 时 visibilitychange 抢先清空播放队列。
+                if (on) startVideoPipPulse(); else stopVideoPipPulse();
+                if (on) V.pipOpening = false;
+            }
         };
     }
 
@@ -2225,13 +2345,17 @@
             KewePip.close('video');
             return;
         }
+        V.pipOpening = true;
         KewePip.open('video', videoPipOpts()).then(function (r) {
+            V.pipOpening = false;
             if (r && r.ok) {
+                if (r.already) startVideoPipPulse();
                 if (!r.already) vcToast(pipT('画中画已开启，切到后台仍会保留媒体窗口'), 'info');
             } else {
                 vcToast(pipT('画中画不可用：{0}', (r && r.error) || ''), 'error');
             }
         }).catch(function (e) {
+            V.pipOpening = false;
             vcToast(pipT('画中画不可用：{0}', (e && e.message) || e), 'error');
         });
     }
@@ -2248,10 +2372,13 @@
         }
         if (V.pipPrewarm) return V.pipPrewarm;
         V.pipAutoShare = true;
+        V.pipOpening = true;
         V.pipPrewarm = KewePip.open('video', videoPipOpts()).then(function (r) {
+            V.pipOpening = false;
             if (!r || !r.ok) V.pipAutoShare = false;
             return r;
         }).catch(function (e) {
+            V.pipOpening = false;
             V.pipAutoShare = false;
             return { ok: false, error: (e && e.message) || e };
         }).then(function (r) {
@@ -2285,14 +2412,14 @@
     }
 
     // 后台播放交接：页面隐藏时把 PCM 交给服务端 Termux 播放器，回前台收回
-    function requestLocalPlayback(on) {
+    function requestLocalPlayback(on, force) {
         // 通话固定前端播放：后端 Termux 播放器在后台会被系统杀死，
         // 不再请求 local，只允许 remote（幂等）。
         on = false;
         V.localAudioWant = !!on;
         if (!V.active || !V.ws || V.ws.readyState !== 1) return;
-        if (V.localAudioPending) return;   // 等回执后按最新意图补发
-        if (V.localAudioWant === V.localAudio) return;
+        if (!force && V.localAudioPending) return;   // 等回执后按最新意图补发
+        if (!force && V.localAudioWant === V.localAudio) return;
         if (!sendWs({ type: 'kewe.playback', mode: V.localAudioWant ? 'local' : 'remote' })) return;
         V.localAudioPending = true;
         if (V.localAudioWant) {
@@ -2381,7 +2508,11 @@
             V.finished = false;
             V.startedAt = Date.now();
             startTimer();
-            // 通话音频固定由前端播放；不再切到 Termux 后端播放器。
+            // 通话音频固定由前端播放，不再切到 Termux 后端播放器。
+            // 强制发一次 remote：后端若残留 local 播放器状态，会把
+            // output_audio.delta 全吞到本机播放而不转发浏览器，表现为
+            // 字幕正常、前端完全没声音。
+            requestLocalPlayback(false, true);
             setCenterStatus(tr('connected'));
             setCallStatusUi('listening');
             if (V.camOn && !V.camTimer) startFrameTimer();
@@ -2779,6 +2910,9 @@
         t.text = text.length > 2000 ? text.slice(0, 2000) : text;
         t.live = true;
         scheduleRenderSubs();
+        // 字幕 DOM 渲染有 36ms 合并；PiP 是独立 canvas，必须同步跟上
+        // 流式 delta，否则用户会看到豆包整轮说完才出现。
+        refreshVideoPipSoon();
     }
 
     function showLiveUser(text, itemId) {
@@ -2941,6 +3075,7 @@
         for (var k = 0; k < recent.length; k++) if (recent[k].live) { hasLive = true; break; }
         box.classList.toggle('has-live', hasLive);
         box.scrollTop = box.scrollHeight;
+        refreshVideoPipSoon();
     }
 
     // ------------------------------------------------------------
@@ -3402,10 +3537,16 @@
             // 切到其他 App/桌面时不能停麦克风、WebSocket 或 AudioContext；
             // 先恢复被系统挂起的上下文，再重新申请 Wake Lock / 检查麦克风轨。
             resumeAudio();
-            // 后台期间下行音频会积压，回来时同时开播就是杂音；先清队列。
-            try {
-                if (V.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(V.play);
-            } catch (e1) {}
+            // 进入原生画中画也会触发 hidden；PiP 里的媒体要连续播放，
+            // 此时清空下行队列会把正在说的话硬切掉，表现就是“一卡一卡”。
+            // 只有真正离开页面且没有 PiP 时才丢弃积压。
+            var pipOn = V.pipOpening || !!V.pipPulse || !!(window.KewePip && window.KewePip.isActive &&
+                window.KewePip.isActive('video'));
+            if (!pipOn) {
+                try {
+                    if (V.play && window.KewePcm && window.KewePcm.reset) window.KewePcm.reset(V.play);
+                } catch (e1) {}
+            }
             if (!document.hidden) {
                 requestWakeLock();
             }

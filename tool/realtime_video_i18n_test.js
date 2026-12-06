@@ -4,6 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const js = fs.readFileSync(path.join(__dirname, '..', 'dsc-realtime-video.js'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, '..', 'dsc-realtime-video.css'), 'utf8');
@@ -153,6 +154,68 @@ test('video audio follows the voice-call stream and survives background', () => 
     assert(/sink:\s*sink \|\| undefined/.test(js), 'video output must select the voice sink with a speaker fallback');
     assert(js.includes('startBgPulse'), 'video call needs a background audio pulse');
     assert(js.includes("navigator.mediaSession.playbackState = 'playing'"), 'media session must stay playing');
+    assert(/function requestLocalPlayback\(on, force\)/.test(js), 'playback handoff must support a forced remote reset');
+    assert(/requestLocalPlayback\(false, true\)/.test(js), 'session start must force the backend back to remote playback');
+});
+
+test('PiP captions include the user and the live streaming assistant text', () => {
+    const start = js.indexOf('function videoPipLines');
+    const end = js.indexOf('function refreshVideoPipSoon', start);
+    const fn = js.slice(start, end);
+    assert(start > 0 && end > start, 'videoPipLines missing');
+    assert(/V\.liveUserTurn/.test(fn), 'PiP must read the live user turn');
+    assert(/lastUserTurn\(\)/.test(fn), 'PiP must fall back to the latest user turn');
+    assert(/V\.liveAiTurn/.test(fn), 'PiP must read the live assistant delta, not only the finalized text');
+    assert(/tr\('you'\)/.test(fn) && /tr\('doubao'\)/.test(fn), 'PiP must label both speakers');
+    assert(/refreshVideoPipSoon/.test(js), 'streaming captions must refresh PiP immediately');
+    assert(/KewePip\.refresh\('video'\)/.test(js), 'refresh must target the video PiP');
+});
+
+test('PiP lines actually render both live turns without waiting for finalize', () => {
+    const start = js.indexOf('function videoPipLines');
+    const end = js.indexOf('function refreshVideoPipSoon', start);
+    const code = js.slice(start, end) + '\nresult = videoPipLines();';
+    const sandbox = {
+        V: {
+            liveUserTurn: { role: 'user', text: '我刚说的这句' },
+            liveAiTurn: { role: 'assistant', text: '豆包正在流式回复' },
+            turns: [],
+            curUserText: '',
+            lastUserFinal: '',
+            lastAssistantText: '',
+            curText: '',
+            audioText: ''
+        },
+        lastUserTurn: () => null,
+        tr: (k) => (k === 'you' ? '你' : '豆包')
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    assert.strictEqual(JSON.stringify(sandbox.result),
+        JSON.stringify(['你：我刚说的这句', '豆包：豆包正在流式回复']));
+});
+
+test('video playback failure is counted, re-anchored, and never silently muted', () => {
+    const start = js.indexOf('function playPcm');
+    const end = js.indexOf('function stopPlayback', start);
+    const fn = js.slice(start, end);
+    assert(start > 0 && end > start, 'video playPcm missing');
+    assert(/try \{[\s\S]*KewePcm\.push/.test(fn), 'push must be guarded against exceptions');
+    assert(/V\.audioFail(?:\+\+| \+= 1)/.test(fn), 'failed chunks must be counted');
+    assert(/V\.audioFail >= 25/.test(fn), 'repeated failures must trigger recovery');
+    assert(/KewePcm\.reset/.test(fn), 'recovery must re-anchor the PCM timeline');
+    assert(/function ensurePlaybackContext/.test(js), 'closed playback contexts must be rebuilt');
+    assert(/initialLead:\s*0\.120/.test(js), 'video jitter buffer starts at 120ms');
+    assert(/minLead:\s*0\.080/.test(js) && /maxLead:\s*0\.300/.test(js),
+        'video jitter buffer stays within 80~300ms');
+});
+
+test('PiP opening must not clear the live audio queue', () => {
+    assert(/function startVideoPipPulse/.test(js), 'PiP needs its own audio pulse');
+    assert(/function stopVideoPipPulse/.test(js), 'PiP pulse must stop with the call');
+    assert(/pipOn\s*=\s*V\.pipOpening/.test(js), 'PiP opening must be treated as active media');
+    assert(/if \(!pipOn\)[\s\S]{0,180}KewePcm\.reset/.test(js),
+        'only a real background exit may discard queued audio');
 });
 
 console.log('REALTIME_VIDEO_UI_TESTS_PASS=' + passed);

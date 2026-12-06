@@ -126,6 +126,22 @@ const p2 = Pcm.create(makeCtx(48000), {});
 ok(Pcm.push(p2, chunk, {}), '缺省 meta 也能播');
 ok(p2.rateNote.includes('24000 → 48000'), '缺省按 24000 声明');
 
+// ---------- 视频通话可单独加厚抖动缓冲，且不改变语音默认值 ----------
+const vctx = makeCtx(48000);
+const vpipe = Pcm.create(vctx, { initialLead: 0.120, minLead: 0.080, maxLead: 0.300 });
+ok(Math.abs(vpipe.lead - 0.120) < 1e-9, '视频初始预缓冲 120ms');
+started = [];
+vctx.currentTime = 1.0;
+ok(Pcm.push(vpipe, chunk, { rate: 24000, bits: 16 }), '视频首块成功');
+const vfirst = started.filter(x => x.buf.sampleRate === 24000)[0];
+ok(vfirst && vfirst.t >= 1.120 - 1e-6, '视频首块起播在 now+120ms');
+vctx.currentTime = 2.0; // 模拟一次明显欠载
+Pcm.push(vpipe, chunk, { rate: 24000, bits: 16 });
+ok(vpipe.lead > 0.120 && vpipe.lead <= 0.300 + 1e-9, '视频欠载后预缓冲在 120~300ms 内自适应');
+ok(vpipe.minLead === 0.080 && vpipe.maxLead === 0.300, '视频预缓冲上下限可配置');
+ok(p2.initialLead === Pcm.constants.INITIAL_LEAD && p2.maxLead === Pcm.constants.MAX_LEAD,
+   '语音通话默认 60~180ms 不变');
+
 // ---------- dispose 释放 ----------
 const p3 = Pcm.create(makeCtx(48000), {});
 Pcm.push(p3, chunk, { rate: 24000, bits: 16 });

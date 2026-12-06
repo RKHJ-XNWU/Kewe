@@ -117,6 +117,7 @@ function makeEnv(opts) {
       this.shadowColor = '';
       this.shadowBlur = 0;
       this.drawImageCalls = 0;
+      this.fillTexts = [];
     }
     createLinearGradient() { return { addColorStop() {} }; }
     createRadialGradient() { return { addColorStop() {} }; }
@@ -131,7 +132,7 @@ function makeEnv(opts) {
     save() {}
     restore() {}
     measureText(s) { return { width: String(s).length * 8 }; }
-    fillText() {}
+    fillText(s, x, y) { this.fillTexts.push({ s: String(s), x, y }); }
     drawImage() { this.drawImageCalls++; }
   }
 
@@ -308,6 +309,25 @@ function load(env) {
     ok(!!entry && entry.opts && typeof entry.opts.videoSource === 'function',
       '画中画保留视频源回调');
     ok(entry.opts.videoSource() === source, '视频源回调返回当前源');
+    await ctx.KewePip.close('video');
+  }
+
+  // 4.1) 视频 PiP 必须同时画「你」和「豆包」两行，不能只画最后一行
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    const source = { readyState: 4, videoWidth: 1280, videoHeight: 720 };
+    const r = await ctx.KewePip.open('video', {
+      title: '视频通话',
+      videoSource: () => source,
+      lines: () => ['你：我刚说的话', '豆包：我正在流式回复'],
+      status: '豆包正在说话'
+    });
+    ok(r.ok === true, '双行字幕画中画可打开');
+    const entry = ctx.KewePip._debug();
+    const drawn = entry.ctx.fillTexts.map((x) => x.s);
+    ok(drawn.includes('你：我刚说的话'), '视频 PiP 绘制用户字幕');
+    ok(drawn.includes('豆包：我正在流式回复'), '视频 PiP 绘制豆包流式字幕');
     await ctx.KewePip.close('video');
   }
 

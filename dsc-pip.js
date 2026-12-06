@@ -469,17 +469,26 @@
 
         var lines = value(entry.opts.lines, []) || [];
         if (!Array.isArray(lines)) lines = [lines];
+        // 视频画中画同时显示「用户刚说的」与「豆包正在说的」两行；
+        // 之前的实现只画最后一行，用户字幕被豆包字幕顶掉，且豆包文本
+        // 未收口前为空，于是 PiP 里永远只剩状态栏。
         if (lines.length) {
-            var line = truncate(lines[lines.length - 1], 40);
-            if (line) {
-                ctx.save();
-                ctx.fillStyle = 'rgba(255,255,255,.76)';
-                ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
-                ctx.textAlign = 'right';
-                ctx.textBaseline = 'bottom';
-                ctx.fillText(line, W - 24, H - 50);
-                ctx.restore();
+            var maxChars = Math.max(16, Math.floor((W - 48) / 16));
+            var shown = lines.slice(-2);
+            ctx.save();
+            ctx.font = '600 16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            for (var li = 0; li < shown.length; li++) {
+                var line = truncate(shown[li], maxChars);
+                if (!line) continue;
+                // 最后一行（最新豆包回复）贴近状态栏，用户行在其上方。
+                var y = H - 50 - (shown.length - 1 - li) * 20;
+                ctx.fillStyle = li === shown.length - 1
+                    ? 'rgba(255,255,255,.88)' : 'rgba(196,181,253,.86)';
+                ctx.fillText(line, W - 24, y);
             }
+            ctx.restore();
         }
         return true;
     }

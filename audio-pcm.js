@@ -137,6 +137,14 @@
     function create(ctx, opts) {
         opts = opts || {};
         var baseGain = Number(opts.baseGain) || 1;
+        // 视频通话的上行是 2 FPS JPEG + 音频，网络抖动比纯语音大；
+        // 允许调用方单独加厚抖动缓冲，默认值保持语音通话的 60~180ms。
+        var initialLead = Number(opts.initialLead);
+        if (!(initialLead > 0)) initialLead = INITIAL_LEAD;
+        var maxLead = Number(opts.maxLead);
+        if (!(maxLead >= initialLead)) maxLead = MAX_LEAD;
+        var minLead = Number(opts.minLead);
+        if (!(minLead >= 0) || minLead > initialLead) minLead = BASE_LEAD;
         // 视频通话沿用 MediaStreamDestination → <audio> 的既有输出拓扑
         // （跟随媒体音量），这里只接管排程与解码，不改拓扑。
         var sink = opts.sink || ctx.destination;
@@ -163,7 +171,10 @@
             nextTime: 0,
             prevEnd: 0,
             lastTail: null,
-            lead: INITIAL_LEAD,
+            lead: initialLead,
+            initialLead: initialLead,
+            maxLead: maxLead,
+            minLead: minLead,
             fresh: true,
             lastUnderrunAt: 0,
             lastDecayAt: 0,
@@ -241,7 +252,8 @@
         //   等于把「整通电话已经过去的时长」当成要补的静音：90 分钟要申请
         //   2.6 亿样本（≈989 MB）的静音缓冲，createBuffer 抛错；而 nextTime
         //   仍停在 0，之后每一帧都在同一处抛错 —— 字幕照常、声音永久消失。
-        //   这里以播放时钟为锚点，补白最多 BASE_LEAD，并给单次补白设硬上限。
+        //   这里以播放时钟为锚点，补白最多一个 lead（语音默认 60ms，
+        //   视频通话可配置到 300ms），并给单次补白设硬上限。
         if (pipe.nextTime < now + 0.008) {
             // 真实欠载（不是首次起播）：上一块已经排到 currentTime 之前。
             // 先抬高自适应预缓冲，再把时间轴补到 now+lead；下次网络抖动
@@ -253,9 +265,10 @@
             if (late) {
                 pipe.stats.underruns++;
                 pipe.lastUnderrunAt = Date.now();
-                pipe.lead = Math.min(MAX_LEAD, (pipe.lead || INITIAL_LEAD) + LEAD_STEP);
+                pipe.lead = Math.min(pipe.maxLead || MAX_LEAD,
+                    (pipe.lead || pipe.initialLead || INITIAL_LEAD) + LEAD_STEP);
             }
-            var target = now + (pipe.lead || INITIAL_LEAD);
+            var target = now + (pipe.lead || pipe.initialLead || INITIAL_LEAD);
             var anchor = pipe.nextTime > now ? pipe.nextTime : now;
             if (target > anchor + 1e-4) {
                 // 用一个静音块占住这段时间轴，保证后续块严格连续
@@ -279,7 +292,7 @@
                    Date.now() - pipe.lastDecayAt > 500) {
             // 连续稳定一段时间后缓慢回退预缓冲，避免长期多出 180ms 延迟。
             pipe.lastDecayAt = Date.now();
-            pipe.lead = Math.max(BASE_LEAD, pipe.lead - LEAD_DECAY);
+            pipe.lead = Math.max(pipe.minLead || BASE_LEAD, pipe.lead - LEAD_DECAY);
         }
         pipe.fresh = false;
         var start = pipe.nextTime;

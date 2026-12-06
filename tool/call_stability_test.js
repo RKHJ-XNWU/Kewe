@@ -82,9 +82,9 @@ ok(/outputLatency\(\) \* 1000/.test(interpret), '同传播放窗口计入输出�
 
 // 6) 缓存版本
 for (const v of [
-  'audio-pcm.js?v=20261206-callstable1',
+  'audio-pcm.js?v=20261206-videopip1',
   'kewe-voice-out.js?v=20261206-callstable1',
-  'dsc-realtime-video.js?v=20261206-videosubs1',
+  'dsc-realtime-video.js?v=20261206-videopip1',
   'dsc-duplex.js?v=20261206-callstable1',
   'dsc-interpret.js?v=20261206-astdedup1'
 ]) {
