@@ -72,9 +72,14 @@
         // 屏幕共享（getDisplayMedia → JPEG 帧）
         sharing: false,
         shareStream: null,
+        shareSurface: '',
         shareWasCam: false,
         shareSec: 0,
         shareBusy: false,
+        // 屏幕共享自动画中画：只有本模块自动拉起时才在共享结束时关闭，
+        // 用户在共享前已经手动开的 PiP 不误关。
+        pipAutoShare: false,
+        pipPrewarm: null,
         adbSharing: false,
         adbFrames: 0,
         lastFrameB64: '',
@@ -527,6 +532,7 @@
             '    </div>',
             '    <div class="dsc-vc-topright">',
             '      <button class="dsc-vc-round" id="dscVcHistIcon" type="button" title="通话记录">🕘</button>',
+            '      <button class="dsc-vc-round pip" id="dscVcPipTop" type="button" title="画中画" aria-label="画中画" aria-pressed="false"><span class="pip-ico">⧉</span></button>',
             '      <button class="dsc-vc-round" id="dscVcSwitchTop" type="button" title="切换摄像头">🔄</button>',
             '    </div>',
             '  </header>',
@@ -617,6 +623,7 @@
         if (bt) bt.title = tr('close');
         var sb = $('dscVcSwitchTop');
         if (sb) sb.title = tr('switchCam');
+        try { updateVideoPipUi(!!(window.KewePip && KewePip.isActive('video'))); } catch (ePip) {}
         renderVoices();
         updateCameraUi();
         updateMicUi();
@@ -790,6 +797,10 @@
     // 通话启动
     // ------------------------------------------------------------
     function resetStateForCall() {
+        // 新一通/关闭面板时先收掉旧画中画，避免残留悬浮窗。
+        V.pipAutoShare = false;
+        V.pipPrewarm = null;
+        try { if (window.KewePip) KewePip.close('video'); } catch (ePip) {}
         V.active = false;
         V.connecting = false;
         V.finished = false;
@@ -1002,6 +1013,9 @@
 
     function endToStart() {
         if (V.connectTimer) { clearTimeout(V.connectTimer); V.connectTimer = null; }
+        V.pipAutoShare = false;
+        V.pipPrewarm = null;
+        try { if (window.KewePip) KewePip.close('video'); } catch (ePip) {}
         V.localAudio = false;
         V.localAudioPending = false;
         V.localAudioWant = false;
@@ -1675,16 +1689,27 @@
 
     async function toggleScreenShare() {
         if (V.sharing) { stopScreenShare(true); return; }
+        if (!V.active) { vcToast(pipT('请先开始通话'), 'info'); return; }
         if (V.shareBusy) return;
         V.shareBusy = true;
+        // 关键：屏幕共享和画中画都要求“用户手势”，而
+        // requestPictureInPicture() 会消耗掉一次 transient activation。
+        // 所以不能在同一个 click 里先开 PiP 再 getDisplayMedia，否则
+        // 屏幕选择器会拿不到手势。正确做法是：
+        //   pointerdown → 开 PiP（消耗 pointerdown 的激活）
+        //   click       → getDisplayMedia（click 会重新获得激活）
         try {
             if (/Android/i.test(navigator.userAgent || '')) {
                 // Android 一律走服务端 ADB：浏览器 getDisplayMedia 在手机上
                 // 要么没有，要么切后台就停，不能满足“共享别的 App”。
+                if (!V.pipPrewarm) prewarmScreenPip();
                 await startAdbScreenShare();
             } else if (browserScreenSupported()) {
+                // PiP 已在 pointerdown 里预热；这里直接弹屏幕选择器，
+                // 不能 await PiP，否则会把 click 的激活等没。
                 await startBrowserScreenShare();
             } else {
+                closeAutoScreenPip();
                 vcToast(tr('shareUnsupported'), 'error');
             }
         } finally {
@@ -1702,13 +1727,18 @@
             });
         } catch (e) {
             // 用户点“取消”不是错误，不弹红色提示。
-            if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) return;
+            if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
+                closeAutoScreenPip();
+                return;
+            }
+            closeAutoScreenPip();
             vcToast(tr('shareFail', e && e.message ? e.message : e), 'error');
             return;
         }
         var track = videoTrackOf(stream);
         if (!track) {
             try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+            closeAutoScreenPip();
             vcToast(tr('shareFail', 'no video track'), 'error');
             return;
         }
@@ -1718,6 +1748,10 @@
         if (V.torchOn) await setTorch(false);
         if (V.camOn) stopCamera();
         V.shareStream = stream;
+        try {
+            var ss = track.getSettings ? track.getSettings() : null;
+            V.shareSurface = (ss && ss.displaySurface) ? String(ss.displaySurface) : '';
+        } catch (eSurf) { V.shareSurface = ''; }
         V.lastFrameB64 = '';
         V.lastFrameAt = 0;
         var v = $('dscVcVideo');
@@ -1732,7 +1766,21 @@
         updateCameraUi();
         updateShareUi();
         startFrameTimer();
+        // 共享流已经赋给 #dscVcVideo；窗口/标签页共享会切成真实画面，
+        // 整屏共享保持状态卡，避免把 PiP 自己抓进去。
+        try { if (window.KewePip) KewePip.refresh('video'); } catch (ePip) {}
         vcToast(tr('shareStarted'), 'info');
+        // pointerdown 的预热成功/仍在进行时才接管；没有预热（例如键盘
+        // 回车触发 click）不再补开，避免把 click 的激活消耗掉导致上面
+        // getDisplayMedia 失败。用户仍可点顶部 PiP 按钮手动打开。
+        if (V.pipAutoShare && window.KewePip) {
+            KewePip.open('video', videoPipOpts()).then(function (r) {
+                if (r && r.ok) {
+                    if (!r.already) vcToast(pipT('画中画已开启，切到后台仍会保留媒体窗口'), 'info');
+                }
+                // 失败不弹红条：屏幕共享本身已经成功，PiP 是增强项。
+            }).catch(function () {});
+        }
     }
 
     // 手机端：手机浏览器没有 getDisplayMedia，改走 Termux 的 ADB screencap。
@@ -1764,7 +1812,10 @@
                 settled = true;
                 if (V.shareWait === done) V.shareWait = null;
                 V.shareStarting = false;
-                if (!ok) vcToast(message || tr('shareAdbFail'), 'error');
+                if (!ok) {
+                    closeAutoScreenPip();
+                    vcToast(message || tr('shareAdbFail'), 'error');
+                }
                 resolve(!!ok);
             }
             V.shareWait = done;
@@ -1802,6 +1853,7 @@
         if (c) c.classList.remove('on');
         updateCameraUi();
         updateShareUi();
+        try { if (window.KewePip) KewePip.refresh('video'); } catch (ePip) {}
         vcToast(tr('shareAdbStarted'), 'info');
     }
 
@@ -1853,6 +1905,7 @@
         stopAdbShare(true);
         try { if (V.shareStream) V.shareStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
         V.shareStream = null;
+        V.shareSurface = '';
         V.lastFrameB64 = '';
         var v = $('dscVcVideo');
         if (v) {
@@ -1865,6 +1918,8 @@
         // 共享前若摄像头是开着的，结束后恢复摄像头；纯音频通话则保持关闭。
         if (V.active && V.shareWasCam) tryCamera(V.camFacing || 'environment', true);
         V.shareWasCam = false;
+        // 仅关闭本模块为屏幕共享自动拉起的 PiP；用户自己开的 PiP 保留。
+        closeAutoScreenPip();
         if (notify) vcToast(tr('shareStopped'), 'info');
     }
 
@@ -1992,6 +2047,147 @@
         if (call) call.classList.toggle('sharing', !!V.sharing);
         var txt = $('dscVcShareText');
         if (txt) txt.textContent = tr('sharingBar');
+    }
+
+    // ------------------------------------------------------------
+    // 浏览器原生画中画（Picture-in-Picture）
+    //   · 视频通话：画中画画布复制 #dscVcVideo 的实时画面（摄像头/屏幕共享）
+    //   · 无摄像头：显示合成状态卡，而不是黑屏
+    //   · 屏幕共享：点共享按钮时先开画中画，用户选完屏幕后自动呈现共享画面
+    // ------------------------------------------------------------
+    function pipT(s) {
+        try {
+            if (window.KewePip && typeof window.KewePip.t === 'function') {
+                return window.KewePip.t.apply(null, arguments);
+            }
+        } catch (e) {}
+        return s;
+    }
+
+    function videoPipStatus() {
+        if (V.sharing) return V.adbSharing ? pipT('手机屏幕共享中') : pipT('屏幕共享中');
+        if (V.shareBusy || V.shareStarting) return pipT('正在准备屏幕共享…');
+        if (V.connecting) return tr('connecting');
+        if (V.speaking) return tr('speaking');
+        if (!V.micOn) return tr('muted');
+        if (!V.camOn) return pipT('摄像头已关闭');
+        return tr('listening');
+    }
+
+    function videoPipLines() {
+        var s = String(V.curText || V.audioText || V.lastAssistantText || '').trim();
+        if (!s) return [];
+        return [s];
+    }
+
+    function videoPipOpts() {
+        return {
+            title: pipT('豆包实时视频通话'),
+            badge: function () {
+                return (V.sharing || V.shareBusy || V.shareStarting)
+                    ? pipT('屏幕共享画中画') : pipT('视频通话画中画');
+            },
+            status: videoPipStatus,
+            lines: videoPipLines,
+            elapsed: function () {
+                if (V.durationSec) return V.durationSec;
+                if (V.startedAt) return Math.max(0, Math.floor((Date.now() - V.startedAt) / 1000));
+                return 0;
+            },
+            mode: function () { return V.sharing ? 'screen' : (V.camOn ? 'camera' : 'audio'); },
+            videoSource: function () {
+                // 整屏共享时不要把屏幕画面再画进 PiP：Chrome 的整屏捕获
+                // 会把 PiP 窗口本身也抓进去，形成无限递归镜像。整屏/未知
+                // 画面用状态卡；窗口/标签页共享才显示真实画面。
+                if (V.sharing && V.shareStream) {
+                    return (V.shareSurface === 'window' || V.shareSurface === 'browser')
+                        ? $('dscVcVideo') : null;
+                }
+                if (V.camOn && V.camStream) return $('dscVcVideo');
+                return null;
+            },
+            accent: '#8b5cf6',
+            onState: updateVideoPipUi
+        };
+    }
+
+    function updateVideoPipUi(on) {
+        var b = $('dscVcPipTop');
+        if (!b) return;
+        b.classList.toggle('on', !!on);
+        b.title = on ? pipT('退出画中画') : pipT('画中画');
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var ico = b.querySelector('.pip-ico');
+        if (ico) ico.textContent = on ? '⤡' : '⧉';
+    }
+
+    function toggleVideoPip() {
+        if (!window.KewePip) {
+            vcToast(pipT('当前浏览器不支持画中画'), 'error');
+            return;
+        }
+        if (!KewePip.supported()) {
+            vcToast(pipT('画中画不可用：{0}', KewePip.reason()), 'error');
+            return;
+        }
+        if (!V.active && !V.connecting) {
+            vcToast(pipT('请先开始通话'), 'info');
+            return;
+        }
+        if (KewePip.isActive('video')) {
+            KewePip.close('video');
+            return;
+        }
+        KewePip.open('video', videoPipOpts()).then(function (r) {
+            if (r && r.ok) {
+                if (!r.already) vcToast(pipT('画中画已开启，切到后台仍会保留媒体窗口'), 'info');
+            } else {
+                vcToast(pipT('画中画不可用：{0}', (r && r.error) || ''), 'error');
+            }
+        }).catch(function (e) {
+            vcToast(pipT('画中画不可用：{0}', (e && e.message) || e), 'error');
+        });
+    }
+
+    // 共享按钮的 pointerdown 手势里先建立 PiP；getDisplayMedia 返回后
+    // 再呈现真实画面。绝不能改到 click 里，否则会抢走 getDisplayMedia 的激活。
+    function prewarmScreenPip() {
+        if (!window.KewePip || !KewePip.supported()) return Promise.resolve({ ok: false });
+        if (KewePip.isActive('video')) {
+            // 如果这张 PiP 是本次 pointerdown 自动开的，V.pipAutoShare
+            // 必须保持 true，共享结束时才会自动收掉；只有共享前用户
+            // 手动开的 PiP 才是 false，不能误关。
+            return Promise.resolve({ ok: true, already: true });
+        }
+        if (V.pipPrewarm) return V.pipPrewarm;
+        V.pipAutoShare = true;
+        V.pipPrewarm = KewePip.open('video', videoPipOpts()).then(function (r) {
+            if (!r || !r.ok) V.pipAutoShare = false;
+            return r;
+        }).catch(function (e) {
+            V.pipAutoShare = false;
+            return { ok: false, error: (e && e.message) || e };
+        }).then(function (r) {
+            V.pipPrewarm = null;
+            return r;
+        });
+        return V.pipPrewarm;
+    }
+
+    // pointerdown 是独立的一次用户激活：用它开 PiP，把 click 的激活
+    // 完整留给 getDisplayMedia。不要把这个函数挂到 click 上。
+    function prewarmScreenPipOnPointerDown(ev) {
+        if (!V.open || !V.active || V.sharing || V.shareBusy) return;
+        if (ev && typeof ev.button === 'number' && ev.button !== 0) return;
+        prewarmScreenPip();
+    }
+
+    function closeAutoScreenPip() {
+        V.pipPrewarm = null;
+        if (!V.pipAutoShare) return;
+        V.pipAutoShare = false;
+        try { if (window.KewePip) KewePip.close('video'); } catch (e) {}
     }
 
     // ------------------------------------------------------------
@@ -3087,9 +3283,17 @@
         $('dscVcMuteBtn').addEventListener('click', function () { setMic(!V.micOn); });
         $('dscVcIntBtn').addEventListener('click', interrupt);
         $('dscVcTorchBtn').addEventListener('click', function () { toggleTorch(); });
+        $('dscVcShareBtn').addEventListener('pointerdown', prewarmScreenPipOnPointerDown);
+        $('dscVcShareBtn').addEventListener('pointercancel', function () { closeAutoScreenPip(); });
+        $('dscVcShareBtn').addEventListener('keydown', function (ev) {
+            if (ev && !ev.repeat && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar')) {
+                prewarmScreenPipOnPointerDown(ev);
+            }
+        });
         $('dscVcShareBtn').addEventListener('click', function () { toggleScreenShare(); });
         $('dscVcHistBtn').addEventListener('click', openHistory);
         $('dscVcHistIcon').addEventListener('click', openHistory);
+        $('dscVcPipTop').addEventListener('click', toggleVideoPip);
         $('dscVcHistClose').addEventListener('click', closeHistory);
         $('dscVcHistSheet').addEventListener('click', function (e) {
             if (e.target === $('dscVcHistSheet')) closeHistory();

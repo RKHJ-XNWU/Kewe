@@ -139,6 +139,7 @@
         rate: 0,
         // 154 UsageResponse 的计费时长（毫秒）与 TTS 播报态。
         billingMs: 0,
+        startedAt: 0,
         ttsOn: false,
         ttsTimer: null,
         droppedPending: 0,
@@ -580,6 +581,89 @@
             n.textContent = text || '';
             n.className = 'dsc-ast-status' + (cls ? ' ' + cls : '');
         }
+    }
+
+    // ------------------------------------------------------------
+    // 浏览器原生画中画：同传没有视频元素，用 canvas 状态卡承载
+    //   · 画中画里实时显示原文/译文的最后一行
+    //   · 切后台时悬浮窗仍是活动媒体窗口，降低 WebView 被冻结的概率
+    // ------------------------------------------------------------
+    function astLastLine(text) {
+        var arr = String(text == null ? '' : text).split(/\n/);
+        for (var i = arr.length - 1; i >= 0; i--) {
+            var s = String(arr[i] || '').replace(/\s+/g, ' ').trim();
+            if (s) return s;
+        }
+        return '';
+    }
+
+    function astPipStatus() {
+        var n = $('dscAstStatus');
+        var s = n ? String(n.textContent || '').trim() : '';
+        return s || T('同传进行中');
+    }
+
+    function astPipLines() {
+        var out = [];
+        var src = astLastLine(V.srcHist);
+        var tgt = astLastLine(V.tgtHist);
+        if (src) out.push(T('原文') + '：' + src);
+        if (tgt) out.push(T('译文') + '：' + tgt);
+        return out;
+    }
+
+    function updateAstPipUi(on) {
+        var b = $('dscAstPip');
+        if (!b) return;
+        b.classList.toggle('on', !!on);
+        b.title = on ? T('退出画中画') : T('画中画');
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.textContent = (on ? '⤡ ' : '⧉ ') + (on ? T('退出画中画') : T('画中画'));
+    }
+
+    function astPipOpts() {
+        return {
+            title: T('豆包同声传译'),
+            badge: T('同声传译画中画'),
+            status: astPipStatus,
+            lines: astPipLines,
+            elapsed: function () {
+                if (!V.startedAt) return 0;
+                return Math.max(0, Math.floor((Date.now() - V.startedAt) / 1000));
+            },
+            mode: 'audio',
+            accent: '#22d3ee',
+            onState: updateAstPipUi
+        };
+    }
+
+    function toggleAstPip() {
+        if (!V.active) {
+            setStatus(T('请先开始同传'), 'busy');
+            return;
+        }
+        if (!window.KewePip) {
+            setStatus(T('当前浏览器不支持画中画'), 'err');
+            return;
+        }
+        if (!KewePip.supported()) {
+            setStatus(T('画中画不可用：{0}', KewePip.reason()), 'err');
+            return;
+        }
+        if (KewePip.isActive('ast')) {
+            KewePip.close('ast');
+            return;
+        }
+        KewePip.open('ast', astPipOpts()).then(function (r) {
+            if (r && r.ok) {
+                if (!r.already) setStatus(T('画中画已开启，切到后台仍会保留媒体窗口'), 'ok');
+            } else {
+                setStatus(T('画中画不可用：{0}', (r && r.error) || ''), 'err');
+            }
+        }).catch(function (e) {
+            setStatus(T('画中画不可用：{0}', (e && e.message) || e), 'err');
+        });
     }
 
     function usageText() {
@@ -1442,6 +1526,7 @@
             '  <div class="dsc-ast-actions">',
             '    <button type="button" class="dsc-ast-btn primary" id="dscAstStart">' + esc(T('开始同传')) + '</button>',
             '    <button type="button" class="dsc-ast-btn" id="dscAstStop" disabled>' + esc(T('结束')) + '</button>',
+            '    <button type="button" class="dsc-ast-btn pip" id="dscAstPip" title="' + esc(T('画中画')) + '">⧉ ' + esc(T('画中画')) + '</button>',
             '  </div>',
             '  <div class="dsc-ast-status" id="dscAstStatus">' + esc(T('等待开始')) + '</div>',
             '  <div class="dsc-ast-usage" id="dscAstUsage"></div>',
@@ -1457,6 +1542,7 @@
         $('dscAstMode').addEventListener('change', rebuildLangs);
         $('dscAstStart').addEventListener('click', start);
         $('dscAstStop').addEventListener('click', stop);
+        $('dscAstPip').addEventListener('click', toggleAstPip);
         var echoSel = $('dscAstEcho');
         try {
             var savedEcho = localStorage.getItem('dsc_ast_echo') || 'smart';
@@ -1554,6 +1640,7 @@
 
     function resetText() {
         V.billingMs = 0;
+        V.startedAt = 0;
         V.ttsOn = false;
         renderUsage();
         V.srcText = '';
@@ -2084,6 +2171,7 @@
         if (startBtn) startBtn.disabled = true;
         if (stopBtn) stopBtn.disabled = false;
         V.active = true;
+        V.startedAt = Date.now();
         V.ready = false;
         V.userStopped = false;
         V.stopping = false;
@@ -2172,6 +2260,8 @@
         if (V.stopping) return;
         V.stopping = true;
         V.userStopped = true;
+        // 结束同传先收掉画中画，避免悬浮窗继续显示旧字幕。
+        try { if (window.KewePip) KewePip.close('ast'); } catch (ePip) {}
         var tailFrames = flushContinuousSpeech();
         for (var i = 0; i < tailFrames.length; i++) emitAudioFrame(tailFrames[i]);
         flushCurrent('source');
@@ -2190,7 +2280,9 @@
         if (V.reconnectTimer) { clearTimeout(V.reconnectTimer); V.reconnectTimer = null; }
         stopWatchdog();
         stopBgPulse();
+        try { if (window.KewePip) KewePip.close('ast'); } catch (ePip) {}
         V.active = false;
+        V.startedAt = 0;
         V.ready = false;
         V.stopping = false;
         V.pend = [];
@@ -2244,6 +2336,7 @@
 
     function close() {
         stop();
+        try { if (window.KewePip) KewePip.close('ast'); } catch (ePip) {}
         V.open = false;
         var ov = $('dscAstOverlay');
         if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
@@ -2253,6 +2346,11 @@
         build();
         V.open = true;
     }
+
+    document.addEventListener('dsc:langchange', function () {
+        if (!document.getElementById('dscAstPip')) return;
+        try { updateAstPipUi(!!(window.KewePip && KewePip.isActive('ast'))); } catch (e) {}
+    });
 
     document.addEventListener('visibilitychange', function () {
         if (!V.open) return;

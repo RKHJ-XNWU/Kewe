@@ -1,0 +1,56 @@
+/* ============================================================
+ * dsc-pip.css —— 原生画中画按钮的共用样式
+ * ============================================================ */
+
+/* 实时视频通话：顶部圆形 PiP 按钮 */
+.dsc-vc-round.pip {
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: -1px;
+}
+.dsc-vc-round.pip.on {
+    background: rgba(139, 92, 246, .72);
+    box-shadow: 0 0 0 1px rgba(196, 181, 253, .42), 0 0 16px rgba(139, 92, 246, .45);
+}
+
+/* 豆包语音通话：底部圆形 PiP 按钮 */
+.dsc-db-call-btn.pip .dsc-db-call-btn-ico {
+    background: #f5f3ff;
+    color: #7c3aed;
+}
+.dsc-db-call-btn.pip.on .dsc-db-call-btn-ico {
+    background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+    color: #fff;
+    box-shadow: 0 8px 22px rgba(109, 40, 217, .38);
+}
+.dsc-db-call-btn.pip.on .dsc-db-call-btn-lbl {
+    color: #6d28d9;
+}
+.dsc-db-call-btn.pip .dsc-db-call-btn-lbl {
+    white-space: nowrap;
+    font-size: .64rem;
+    letter-spacing: -.02em;
+}
+
+/* 同声传译：操作区第三个按钮 */
+.dsc-ast-btn.pip {
+    border-color: rgba(167, 139, 250, .32);
+    background: rgba(139, 92, 246, .13);
+    color: #ddd6fe;
+}
+.dsc-ast-btn.pip.on {
+    border-color: transparent;
+    background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(109, 40, 217, .32);
+}
+
+@media (max-width: 380px) {
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-actions { gap: 18px; }
+}
+
+@media (max-width: 360px) {
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-actions { gap: 12px; }
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn-ico { width: 48px; height: 48px; }
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn.hang .dsc-db-call-btn-ico { width: 58px; height: 58px; }
+}

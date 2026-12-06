@@ -1,0 +1,264 @@
+// 浏览器原生画中画（dsc-pip.js）回归：
+//   · 能力检测：document.pictureInPictureEnabled=false 时明确不支持
+//   · 语音/同传这类纯音频模块：canvas.captureStream() → 隐藏 video → requestPictureInPicture
+//   · close() 必须 exitPictureInPicture 并清理隐藏 video / canvas 流
+//   · 三处入口都接线：语音通话、实时音视频通话、同声传译
+//   · 屏幕共享用 pointerdown 预热 PiP、click 留给 getDisplayMedia
+//     （requestPictureInPicture 会消耗一次 transient activation）
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+let passed = 0;
+
+function ok(cond, name) {
+  assert.ok(cond, 'FAIL: ' + name);
+  passed++;
+  console.log('ok ' + passed + ' ' + name);
+}
+
+function makeEnv(opts) {
+  opts = opts || {};
+  const appended = [];
+  const doc = {
+    pictureInPictureEnabled: opts.supported !== false,
+    pictureInPictureElement: null,
+    hidden: false,
+    documentElement: { classList: { add() {}, remove() {} } },
+    body: {
+      appendChild(el) { appended.push(el); el.parentNode = doc.body; },
+      removeChild(el) { const i = appended.indexOf(el); if (i >= 0) appended.splice(i, 1); el.parentNode = null; }
+    },
+    createElement(tag) {
+      if (tag === 'video') return new FakeVideo(doc);
+      if (tag === 'canvas') return new FakeCanvas();
+      return { style: {}, setAttribute() {}, appendChild() {} };
+    },
+    addEventListener() {},
+    exitPictureInPicture() {
+      const v = doc.pictureInPictureElement;
+      doc.pictureInPictureElement = null;
+      if (v && v.fire) v.fire('leavepictureinpicture');
+      return Promise.resolve();
+    }
+  };
+
+  class FakeVideo {
+    constructor(d) {
+      this.doc = d;
+      this.id = '';
+      this.style = {};
+      this.srcObject = null;
+      this.readyState = 4;
+      this.videoWidth = 640;
+      this.videoHeight = 360;
+      this.paused = true;
+      this.muted = false;
+      this.listeners = {};
+      this.requestCount = 0;
+    }
+    play() { this.paused = false; this.readyState = 4; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    setAttribute() {}
+    removeAttribute() {}
+    addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+    removeEventListener(ev, fn) {
+      const a = this.listeners[ev] || [];
+      const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1);
+    }
+    fire(ev) { (this.listeners[ev] || []).slice().forEach((fn) => fn({ type: ev })); }
+    requestPictureInPicture() {
+      this.requestCount++;
+      this.doc.pictureInPictureElement = this;
+      return Promise.resolve();
+    }
+  }
+
+  class FakeCanvas {
+    constructor() {
+      this.width = 640;
+      this.height = 360;
+      this._ctx = new FakeCtx();
+    }
+    getContext() { return this._ctx; }
+    captureStream() {
+      return {
+        getTracks() { return [{ stopped: false, stop() { this.stopped = true; } }]; }
+      };
+    }
+  }
+
+  class FakeCtx {
+    constructor() {
+      this.font = '';
+      this.fillStyle = '';
+      this.strokeStyle = '';
+      this.textAlign = '';
+      this.textBaseline = '';
+      this.lineWidth = 1;
+      this.shadowColor = '';
+      this.shadowBlur = 0;
+      this.drawImageCalls = 0;
+    }
+    createLinearGradient() { return { addColorStop() {} }; }
+    createRadialGradient() { return { addColorStop() {} }; }
+    fillRect() {}
+    beginPath() {}
+    arc() {}
+    fill() {}
+    stroke() {}
+    moveTo() {}
+    arcTo() {}
+    closePath() {}
+    save() {}
+    restore() {}
+    measureText(s) { return { width: String(s).length * 8 }; }
+    fillText() {}
+    drawImage() { this.drawImageCalls++; }
+  }
+
+  const win = {
+    document: doc,
+    isSecureContext: opts.secure !== false,
+    HTMLVideoElement: FakeVideo,
+    I18N: { t: (s) => s },
+    console: { log() {}, warn() {} },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    addEventListener() {}
+  };
+  win.window = win;
+  return { win, doc, appended, FakeVideo };
+}
+
+function load(env) {
+  const code = fs.readFileSync(path.join(root, 'dsc-pip.js'), 'utf8');
+  const ctx = vm.createContext(env.win);
+  vm.runInContext(code, ctx);
+  return ctx;
+}
+
+(async function main() {
+  // 1) 不支持时必须明确返回失败，不能假装打开
+  {
+    const env = makeEnv({ supported: false });
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === false, 'pictureInPictureEnabled=false 时 supported=false');
+    const r = await ctx.KewePip.open('test', {});
+    ok(r.ok === false && !!r.unsupported, '不支持时 open 返回 unsupported');
+    ok(env.appended.length === 0, '不支持时不创建隐藏 video');
+  }
+
+  // 2) 纯音频模块：canvas 状态卡 → 隐藏 video → 原生 PiP
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    ok(ctx.KewePip.supported() === true, '支持时 supported=true');
+    const r = await ctx.KewePip.open('duplex', {
+      title: '语音通话',
+      status: '通话中',
+      lines: () => ['第一句'],
+      elapsed: () => 12
+    });
+    ok(r.ok === true, '纯音频模块可以建立画中画');
+    ok(env.appended.length === 1, '创建了一个隐藏 video');
+    const video = env.appended[0];
+    ok(video.requestCount === 1, '对隐藏 video 调用了 requestPictureInPicture');
+    ok(env.doc.pictureInPictureElement === video, 'document.pictureInPictureElement 指向该 video');
+    ok(ctx.KewePip.isActive('duplex') === true, 'isActive(duplex)=true');
+    const removed = video;
+    await ctx.KewePip.close('duplex');
+    ok(env.doc.pictureInPictureElement === null, 'close 后退出原生画中画');
+    ok(env.appended.indexOf(removed) < 0, 'close 后隐藏 video 已从 DOM 移除');
+    ok(ctx.KewePip.isActive('duplex') === false, 'close 后 isActive=false');
+  }
+
+  // 3) 用户从原生 PiP 窗口关闭：leavepictureinpicture 要清理状态
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    const r = await ctx.KewePip.open('ast', { title: '同传' });
+    ok(r.ok === true, '同传画中画可打开');
+    const video = env.appended[0];
+    env.doc.pictureInPictureElement = null;
+    video.fire('leavepictureinpicture');
+    ok(ctx.KewePip.isActive('ast') === false, '用户关闭 PiP 后 isActive=false');
+    ok(env.appended.length === 0, '用户关闭 PiP 后隐藏 video 被清理');
+  }
+
+  // 4) 视频源存在时，画中画从源 video 取帧（而不是黑屏）
+  {
+    const env = makeEnv();
+    const ctx = load(env);
+    const source = { readyState: 4, videoWidth: 1280, videoHeight: 720 };
+    const r = await ctx.KewePip.open('video', {
+      title: '视频通话',
+      videoSource: () => source
+    });
+    ok(r.ok === true, '视频通话画中画可打开');
+    const entry = ctx.KewePip._debug();
+    ok(!!entry && entry.opts && typeof entry.opts.videoSource === 'function',
+      '画中画保留视频源回调');
+    ok(entry.opts.videoSource() === source, '视频源回调返回当前源');
+    await ctx.KewePip.close('video');
+  }
+
+  // 5) 三处入口的静态接线
+  {
+    const video = fs.readFileSync(path.join(root, 'dsc-realtime-video.js'), 'utf8');
+    const doubao = fs.readFileSync(path.join(root, 'dsc-doubao.js'), 'utf8');
+    const ast = fs.readFileSync(path.join(root, 'dsc-interpret.js'), 'utf8');
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+
+    ok(video.includes('id="dscVcPipTop"'), '视频通话有画中画按钮');
+    ok(video.includes('KewePip.open(\'video\''), '视频通话接入 KewePip.open(video)');
+    ok(video.includes('function prewarmScreenPipOnPointerDown'),
+      '屏幕共享有 pointerdown 预热函数');
+    ok(video.includes("addEventListener('pointerdown', prewarmScreenPipOnPointerDown)"),
+      '屏幕共享按钮绑定 pointerdown 预热');
+    ok(!video.includes('var pipReady = prewarmScreenPip();'),
+      'click 里不再同步启动 PiP（避免抢走 getDisplayMedia 激活）');
+    const shareFn = video.slice(video.indexOf('async function toggleScreenShare'),
+      video.indexOf('async function startBrowserScreenShare'));
+    var browserBranch = shareFn.slice(shareFn.indexOf('browserScreenSupported()'));
+    ok(shareFn.indexOf('await pipReady') < 0 &&
+      browserBranch.indexOf('prewarmScreenPip();') < 0,
+      '浏览器共享 click 不再 prewarm/await PiP');
+    const browserFn = video.slice(video.indexOf('async function startBrowserScreenShare'),
+      video.indexOf('// 手机端：手机浏览器没有 getDisplayMedia'));
+    ok(browserFn.indexOf('getDisplayMedia') < browserFn.indexOf('KewePip.open(\'video\''),
+      '浏览器共享先 getDisplayMedia，再接管 PiP');
+
+    ok(doubao.includes('id = \'dscDbCallPip\''), '语音通话有画中画按钮');
+    ok(doubao.includes('KewePip.open(\'duplex\''), '语音通话接入 KewePip.open(duplex)');
+    ok(doubao.includes('KewePip.close(\'duplex\')'), '语音通话结束时关闭画中画');
+
+    ok(ast.includes('id="dscAstPip"'), '同声传译有画中画按钮');
+    ok(ast.includes('KewePip.open(\'ast\''), '同声传译接入 KewePip.open(ast)');
+    ok(ast.includes('KewePip.close(\'ast\')'), '同声传译结束时关闭画中画');
+
+    ok(html.indexOf('<script src="dsc-pip.js') > 0 &&
+      html.indexOf('<script src="dsc-pip.js') < html.indexOf('<script src="dsc-doubao.js'),
+      'dsc-pip.js 在语音通话模块之前加载');
+    ok(html.indexOf('dsc-pip.css') > 0, '画中画样式已加载');
+  }
+
+  // 6) 六语词条必须齐全，避免某语言直接回退中文
+  {
+    const dict = fs.readFileSync(path.join(root, 'i18n', 'locales', 'dsc-pip.js'), 'utf8');
+    ['zh', 'ja', 'en', 'ko', 'ru', 'fr'].forEach((lang) => {
+      ok(dict.includes("I18N.add('" + lang + "'"), '画中画词条包含 ' + lang);
+    });
+    ['画中画|', '退出画中画|', '豆包语音通话|', '豆包实时视频通话|', '豆包同声传译|']
+      .forEach((key) => ok(dict.indexOf(key) >= 0, '画中画词条包含 ' + key));
+  }
+
+  console.log('PIP_TEST_PASS=' + passed);
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

@@ -2751,7 +2751,7 @@ var EDGE_VOICE_POOL = {
         log.id = 'dscDbCallLog';
         stage.appendChild(log);
 
-        // 底部控制区：三键通话布局（静音 / 挂断 / 打断）
+        // 底部控制区：四键通话布局（静音 / 挂断 / 打断 / 画中画）
         var actions = el('div', 'dsc-db-call-actions');
         var mic = el('button', 'dsc-db-call-btn mic');
         mic.type = 'button';
@@ -2771,9 +2771,18 @@ var EDGE_VOICE_POOL = {
         cxl.title = T('割り込み');
         cxl.appendChild(el('span', 'dsc-db-call-btn-ico', '⏹'));
         cxl.appendChild(el('span', 'dsc-db-call-btn-lbl', T('割り込み')));
+        var pip = el('button', 'dsc-db-call-btn pip');
+        pip.type = 'button';
+        pip.id = 'dscDbCallPip';
+        pip.title = T('画中画');
+        pip.setAttribute('aria-label', T('画中画'));
+        pip.setAttribute('aria-pressed', 'false');
+        pip.appendChild(el('span', 'dsc-db-call-btn-ico', '⧉'));
+        pip.appendChild(el('span', 'dsc-db-call-btn-lbl', T('画中画')));
         actions.appendChild(mic);
         actions.appendChild(hang);
         actions.appendChild(cxl);
+        actions.appendChild(pip);
         stage.appendChild(actions);
 
         // 开始通话大按钮（未连接时突出显示）
@@ -2828,6 +2837,7 @@ var EDGE_VOICE_POOL = {
             setCallStatus(T('待機中'), '');
         });
         mic.addEventListener('click', toggleMic);
+        pip.addEventListener('click', toggleCallPip);
         cxl.addEventListener('click', function () {
             if (S.call && S.call.duplex && window.dscDuplex) {
                 window.dscDuplex.cancel();
@@ -3102,6 +3112,83 @@ var EDGE_VOICE_POOL = {
         };
     }
 
+    function callPipStatus() {
+        var n = $('dscDbCallStatus');
+        var s = n ? String(n.textContent || '').trim() : '';
+        return s || T('全双工通话中');
+    }
+
+    function callPipLines() {
+        var log = $('dscDbCallLog');
+        if (!log) return [];
+        var nodes = log.querySelectorAll('.dsc-call-line.ai');
+        var last = nodes.length ? nodes[nodes.length - 1] : null;
+        if (!last) {
+            nodes = log.querySelectorAll('.dsc-call-line');
+            last = nodes.length ? nodes[nodes.length - 1] : null;
+        }
+        var text = last ? String(last.textContent || '').trim() : '';
+        return text ? [text] : [];
+    }
+
+    function updateCallPipUi(on) {
+        var b = $('dscDbCallPip');
+        if (!b) return;
+        b.classList.toggle('on', !!on);
+        b.title = on ? T('退出画中画') : T('画中画');
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var lbl = b.querySelector('.dsc-db-call-btn-lbl');
+        if (lbl) lbl.textContent = on ? T('退出画中画') : T('画中画');
+        var ico = b.querySelector('.dsc-db-call-btn-ico');
+        if (ico) ico.textContent = on ? '⤡' : '⧉';
+    }
+
+    function callPipOpts() {
+        return {
+            title: T('豆包语音通话'),
+            badge: T('语音通话画中画'),
+            status: callPipStatus,
+            lines: callPipLines,
+            elapsed: function () {
+                var c = S.call;
+                if (!c || !c.startedAt) return 0;
+                return Math.max(0, Math.floor((Date.now() - c.startedAt) / 1000));
+            },
+            mode: 'audio',
+            accent: '#8b5cf6',
+            onState: updateCallPipUi
+        };
+    }
+
+    function toggleCallPip() {
+        if (!(S.call && S.call.active)) {
+            toast(T('请先开始通话'), 'info');
+            return;
+        }
+        if (!window.KewePip) {
+            toast(T('当前浏览器不支持画中画'), 'error');
+            return;
+        }
+        if (!KewePip.supported()) {
+            toast(T('画中画不可用：{0}', KewePip.reason()), 'error');
+            return;
+        }
+        if (KewePip.isActive('duplex')) {
+            KewePip.close('duplex');
+            return;
+        }
+        KewePip.open('duplex', callPipOpts()).then(function (r) {
+            if (r && r.ok) {
+                if (!r.already) toast(T('画中画已开启，切到后台仍会保留媒体窗口'), 'info');
+            } else {
+                toast(T('画中画不可用：{0}', (r && r.error) || ''), 'error');
+            }
+        }).catch(function (e) {
+            toast(T('画中画不可用：{0}', (e && e.message) || e), 'error');
+        });
+    }
+
     async function startCall() {
         if (S.call && S.call.active) return;
 
@@ -3175,6 +3262,12 @@ var EDGE_VOICE_POOL = {
         if (c.meterTimer) clearInterval(c.meterTimer);
         var tick = function () {
             if (!S.call || !S.call.active || !S.call.startedAt) return;
+            // 远端/服务端主动断开时 S.call.active 可能还没回收；计时器
+            // 每秒体检一次，确保语音通话画中画不会留在桌面上。
+            if (window.dscDuplex && !window.dscDuplex.isActive() &&
+                !window.dscDuplex.isConnecting()) {
+                try { if (window.KewePip) KewePip.close('duplex'); } catch (ePip) {}
+            }
             var sec = Math.max(0, Math.floor((Date.now() - S.call.startedAt) / 1000));
             var mm = Math.floor(sec / 60), ss = sec % 60;
             var hh = Math.floor(mm / 60);
@@ -3191,6 +3284,8 @@ var EDGE_VOICE_POOL = {
     function stopCall() {
         var c = S.call;
         if (!c) return;
+        // 通话结束先收掉语音通话画中画，避免悬浮窗残留。
+        try { if (window.KewePip) KewePip.close('duplex'); } catch (ePip) {}
         var historyToSave = null;
         if (c.duplex && window.dscDuplex) {
             try {
@@ -4585,6 +4680,9 @@ var EDGE_VOICE_POOL = {
             qmSyncBtn();
             var ovv = $('dscQmOverlay');
             if (ovv && ovv.classList.contains('open')) qmRender();
+            if ($('dscDbCallPip')) {
+                try { updateCallPipUi(!!(window.KewePip && KewePip.isActive('duplex'))); } catch (ePip) {}
+            }
         });
         purgeLegacyChatModels();
         loadConfig().then(function () {

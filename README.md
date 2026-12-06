@@ -252,6 +252,15 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
 - **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
 
+## 本次新增（2026-12-06：三端原生画中画）
+
+- **入口**：实时音视频通话顶栏右侧 `⧉`；豆包语音通话底部「画中画」；同声传译操作区「⧉ 画中画」。三处都用浏览器原生 `HTMLVideoElement.requestPictureInPicture()`，不伪造悬浮窗。
+- **统一模块**：新增 `dsc-pip.js`。纯音频的语音通话/同传没有视频元素，用 `640×360` canvas 画状态卡（标题、状态、最后一行字幕、波形、计时），`canvas.captureStream(6)` 生成视频轨后交给隐藏 `<video>` 请求画中画；视频通话把 `#dscVcVideo` 的摄像头/屏幕共享帧复制到画中画画布，画中画自身始终使用稳定的 canvas 流，避免切换 `srcObject` 时退出。
+- **屏幕共享手势**：`requestPictureInPicture()` 会消耗一次 transient activation，和 `getDisplayMedia()` 抢同一个 click 会让屏幕选择器打不开。因此共享按钮改为 **pointerdown 先预热 PiP、click 再 `getDisplayMedia`**；两次独立手势各用各的激活。屏幕流拿到后画中画自动从“准备共享”切成真实画面；取消选择、无视频轨、共享结束都会自动收掉本模块开的 PiP，用户手动开的 PiP 不误关。
+- **清理**：原生 PiP 窗口被用户/系统关闭时监听 `leavepictureinpicture`，停掉 canvas 流、移除隐藏 video、恢复按钮状态；语音通话挂断、视频通话结束、同传停止/关闭也会主动退出。
+- **限制（不夸大）**：需要 HTTPS 或 localhost；浏览器不支持时按钮会给出明确原因；Android 的 ADB 屏幕共享没有本地屏幕视频流，画中画只显示“手机屏幕共享中”状态卡，不显示真实屏幕；PC 共享整个屏幕时同样保持状态卡，只有共享单个窗口/标签页才显示真实画面——整屏捕获会把 PiP 窗口自己抓进去形成递归镜像；PiP 是可见媒体锚点，不是麦克风权限，不能保证系统绝不回收麦克风，最终仍取决于机型/系统后台策略。
+- **验证**：`node tool/pip_test.js` 44 项通过；全量 `tool/*_test.js` 全绿；桌面 Chromium 真实执行了打开/原生关闭/重开/画布像素/视频源 PiP。Android 真机与目标 WebView 的 PiP 生命周期、后台麦克风表现尚未实测。
+
 ## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）
 
 - **「点不开」的真正原因**：上一轮给 `.dsc-topbar` 加 `overflow: hidden` 想防换行撑高，结果把顶栏里的 `.dsc-more-menu`（⋯ 菜单，`position:absolute; top:46px`）整块裁掉了——它从 topbar 底边往下展开，超出 60px 的部分全被裁，用户只能看到 4px 白边，表现就是「点了没反应 / 面板不出来」。已删除该 `overflow: hidden`，保留 `flex-wrap: nowrap`。CDP 实测：修复前菜单 rect `245×303` 但 `overflow:hidden`，截图只剩一条白边；修复后同样 rect，菜单 7 项完整可见。☰ 侧边栏本身实测正常（x=0 / 宽 310 / overlay open），未被此改动影响。
