@@ -54,6 +54,15 @@ ok(!/document\.addEventListener\('visibilitychange'[\s\S]{0,500}_bgTtsSpeak/.tes
 ok(!/document\.hidden && _bgTts\.text/.test(chat),
     '消息朗读页面隐藏时也不再走后端');
 
+const chatPlayStart = chat.indexOf('async function playTTSChunks');
+const chatPlayEnd = chat.indexOf('// 把多个 mp3 blob', chatPlayStart);
+const chatPlay = chat.slice(chatPlayStart, chatPlayEnd);
+has(chatPlay, 'new Audio(url)', '消息朗读用单个 HTMLAudioElement 播放');
+ok(!chatPlay.includes('window.AudioContext') && !chatPlay.includes('createBufferSource'),
+    '消息朗读不再使用 AudioContext');
+has(chatPlay, 'fetchTTSBlob(queue[', '消息按块合成并在前端合并');
+has(chatPlay, 'mergeMp3Blobs', '消息多块合并为单个连续音频');
+
 const dart = read('lib/src/doubao.dart');
 has(dart, 'handleDbTtsStatus', '后端朗读状态处理器存在');
 has(dart, 'BackendTts.status()', '状态接口读取真实播放状态');
@@ -73,8 +82,8 @@ has(backup, 'opened?.closeSync()', '删除前先关闭临时归档 fd');
 const html = read('index.html');
 has(html, 'audio-pcm.js?v=20261205-loud4', '音频管线缓存已刷新');
 has(html, 'kewe-voice-out.js?v=20261205-loud6', '通话回环缓存已刷新');
-has(html, 'dsc-doubao.js?v=20261206-browser1', '翻译/音频生成脚本缓存已刷新');
-has(html, 'deepseek-chat.js?v=20261206-browser1', '消息朗读脚本缓存已刷新');
+has(html, 'dsc-doubao.js?v=20261206-browser2', '翻译/音频生成脚本缓存已刷新');
+has(html, 'deepseek-chat.js?v=20261206-browser2', '消息朗读脚本缓存已刷新');
 has(read('dsc-duplex.js'), 'forceSpeaker: false', '语音通话先保证默认出声，不强制切外放');
 has(read('dsc-realtime-video.js'), 'forceSpeaker: false', '视频通话先保证默认出声，不强制切外放');
 has(read('dsc-interpret.js'), 'forceSpeaker: false', '同传先保证默认出声，不强制切外放');

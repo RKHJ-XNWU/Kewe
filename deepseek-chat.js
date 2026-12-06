@@ -922,6 +922,7 @@
         selectMode: false,
         checkedIds: {},
         currentAudio: null,
+        ttsAbort: null,
         // ★ bug2 修复：朗读代际号。每次开始/停止朗读都自增，
         //   旧队列看到代际号变化立刻失效，杜绝「旧任务污染新队列」。
         ttsGen: 0,
@@ -8399,17 +8400,12 @@
     }
 
     // ============================================================
-    // ★ 后台朗读交接（2026-12-05）
-    //   页面里的 AudioContext / <audio> 一进后台就被系统挂起或掐断，
-    //   再回前台也不一定能自己恢复。这里在页面隐藏的一瞬间把「整段文本」
-    //   交给 Termux 侧合成播放，播放器进程不受浏览器后台策略限制。
+    // ★ 朗读轮次状态（2026-12-06：后端交接已停用）
+    //   页面只用一个 HTMLAudioElement 播放整条连续音频；_bgTts 仅保留
+    //   轮次文本/进度等兼容字段，不再向 Termux 发送任何朗读请求。
     // ============================================================
     var _bgTts = { text: '', lang: '', gen: -1, active: false, progress: null };
-    // 默认整条朗读都交给 Termux 后端：前端不再先播一半再切后端，
-    // 从根上消除“前端读过内容被后端从头重读”的交接问题。
-    // 后端播放器在切前台后仍会继续，用户实测已确认。
-    // 朗读固定走浏览器前端：Termux 后端播放器在后台会被系统杀死，
-    // 不能保证完整读完，已停用后端播放链路。
+    // 显式停用标记：旧版本从这里决定是否把正文交给 Termux；当前恒为 false。
     var BACKEND_TTS_FIRST = false;
     function _bgTtsStop() {
         // 前端播放：只清本轮状态，绝不调用 Termux 后端停止接口。
@@ -8419,9 +8415,8 @@
         _bgTts.gen = -1;
         _bgTts.progress = null;
     }
-    // 当前这轮朗读已经真正播完（或已失败/被取消）时，必须清掉后台交接状态。
-    // 否则「前台读完 → 切后台」会命中旧的 _bgTts，把刚读完的整段再交给
-    // 后端重读一遍，表现就是喇叭念完一段又从头念。
+    // 当前这轮朗读已经真正播完（或已失败/被取消）时清掉轮次状态，
+    // 防止下一轮复用旧的文本/进度。
     function _bgTtsClear(gen) {
         if (typeof gen === 'number' && gen !== state.ttsGen) return;
         _bgTts.active = false;
@@ -8430,8 +8425,8 @@
         _bgTts.gen = -1;
         _bgTts.progress = null;
     }
-    // 用音频播放比例估算“已经读到正文的哪里”，从最近一个句末之后交给后端。
-    // 这样即使整段只合成了一块 MP3，切后台也不会把前半段重新念一遍。
+    // 历史断点函数：按音频播放比例估算正文位置。
+    // 当前只保留给回归测试，播放链路不再把剩余正文交给后端。
     function _ttsRemainingAt(text, ratio) {
         var s = String(text == null ? '' : text);
         if (!s) return '';
@@ -8461,8 +8456,7 @@
         }
         return s.slice(start).trim();
     }
-    // 前端已经读到第几块，就把「当前块 + 后面所有块」留给后端。
-    // 切后台时不能总把整段重新交给后端，否则前面读过的内容会从头再读一遍。
+    // 历史辅助函数：曾用于后台交接的剩余队列计算；当前不再调用。
     function _bgTtsSetRemaining(queue, playList, from, gen) {
         if (typeof gen === 'number' && gen !== state.ttsGen) return;
         if (_bgTts.gen !== gen) return;   // 已经交给后端/已停止，不能再回填
@@ -8489,23 +8483,27 @@
         var total = queue.length;
         if (total === 0) { toast(dscT('読み上げる内容がありません'), 'info'); return; }
 
-        // 记录本轮「真正要读的正文」：页面一隐藏就交给 Termux 侧继续读。
-        // ★ 这里绝不能再用 btnText —— 它是喇叭按钮的文案
-        //   （“🔊 読み上げ”），拿它做后台朗读只会读一句按钮字样然后停住，
-        //   正文后半段全部丢失。必须是实际送去合成的 queue 正文本身。
+        // ★ 2026-12-06：按翻译朗读同款播放模型重做。
+        //   根因：旧实现用 AudioContext（Web Audio）把整条消息排程到音频时间轴。
+        //   Android WebView 一切后台就会挂起 AudioContext，表现就是「读到一半突然没声」；
+        //   翻译朗读用的是单个 HTMLAudioElement，属于媒体元素，后台不会被挂起。
+        //   现在仍然逐块合成（保留多语言音色、失败补试），但先把所有块合并成
+        //   一份连续 MP3，只创建一个 <audio> 播放，不再用 AudioContext。
         _bgTts.text = queue.map(function (x) {
             return x && x.text ? String(x.text) : '';
         }).join('\n').trim();
         _bgTts.lang = lang || (list[0] && list[0].lang) || 'zh';
         _bgTts.gen = gen;
         _bgTts.active = !!_bgTts.text;
+        if (!_bgTts.text) { toast(dscT('読み上げる内容がありません'), 'info'); return; }
+
         var ac = (typeof AbortController === 'function') ? new AbortController() : null;
+        state.ttsAbort = ac;
         var blobs = new Array(total);
         var doneCount = 0;
+        var next = 0;
 
         // 先全部下载合成好（并行，限并发 3 条，避免 Edge 按 IP 限流）。
-        // 全部落盘到内存后一次性拼接播放，块间零间隙、音色切换也无停顿。
-        var next = 0;
         async function worker() {
             while (next < total) {
                 var idx = next++;
@@ -8515,9 +8513,7 @@
                     blobs[idx] = b;
                 } catch (e) {
                     if (e && e.name === 'AbortError') break;
-                    // ★ bug2：旧实现失败只 console.error，blobs[idx] 保持 undefined，
-                    //   后面「收集成功的 blob」时静默跳过 → 该整段内容被漏读。
-                    //   这里先记缺口，稍后串行补试；补不上必须让用户看见（不静默）。
+                    // 先记缺口，稍后串行补试；补不上必须让用户看见。
                     blobs[idx] = null;
                     console.error('[TTS] 第 ' + (idx + 1) + '/' + total + ' 段合成失败（稍后补试）：', e);
                 }
@@ -8530,20 +8526,13 @@
         var ws = [];
         for (var w = 0; w < Math.min(3, total); w++) ws.push(worker());
         await Promise.all(ws);
+        if (_ttsAborted(gen)) { if (ac) { try { ac.abort(); } catch (e) {} } return; }
 
-        if (_ttsAborted(gen)) {
-            if (ac) { try { ac.abort(); } catch (e) {} }
-            return;
-        }
-
-        // ★ bug2 修复（第二轮补试）：第一轮失败的段串行逐段再试。
-        //   并发失败多半是 Edge 侧限流，串行重试成功率高得多；
-        //   补上的段仍然放回原下标，播放顺序绝不会变。
+        // 第一轮失败的段串行再试，补上的段放回原下标，顺序不变。
         var missing = [];
         for (var mi = 0; mi < total; mi++) {
             if (!blobs[mi] || blobs[mi].size === 0) missing.push(mi);
         }
-        var lostCount = 0;
         if (missing.length > 0) {
             for (var mj = 0; mj < missing.length; mj++) {
                 if (_ttsAborted(gen)) break;
@@ -8553,12 +8542,9 @@
                     if (b2 && b2.size > 0) {
                         blobs[k2] = b2;
                         doneCount++;
-                    } else {
-                        lostCount++;
                     }
                 } catch (e2) {
                     if (e2 && e2.name === 'AbortError') break;
-                    lostCount++;
                     console.error('[TTS] 第 ' + (k2 + 1) + '/' + total + ' 段补试仍失败：', e2);
                 }
                 if (btnElement && total > 1) {
@@ -8566,24 +8552,19 @@
                 }
             }
         }
-        if (_ttsAborted(gen)) {
-            if (ac) { try { ac.abort(); } catch (e) {} }
-            return;
-        }
+        if (_ttsAborted(gen)) { if (ac) { try { ac.abort(); } catch (e) {} } return; }
+        // 所有合成/补试都结束，前端不再需要中止网络请求。
+        if (state.ttsAbort === ac) state.ttsAbort = null;
 
-        // 拼接所有成功下载的 mp3（去掉各自可能的 ID3 头）为一个连续 mp3
-        var okBlobs = [];
-        lostCount = 0;
+        var playList = [];
+        var lostCount = 0;
         for (var bi = 0; bi < total; bi++) {
-            if (blobs[bi] && blobs[bi].size > 0) okBlobs.push(blobs[bi]);
+            if (blobs[bi] && blobs[bi].size > 0) playList.push({ idx: bi, blob: blobs[bi] });
             else lostCount++;
         }
-        if (okBlobs.length === 0) {
+        if (playList.length === 0) {
             throw new Error(dscT('音声合成に失敗しました'));
         }
-        // ★ bug2：有缺口绝不能静默拼接。旧实现把成功的块直接首尾相接，
-        //   用户听到的就是「中间少了一段」而且毫无提示。
-        //   现在如实提示缺几段，后续段落照常朗读（一段失败不丢全部）。
         if (lostCount > 0) {
             console.error('[TTS] 仍有 ' + lostCount + '/' + total + ' 段合成失败');
             try {
@@ -8591,222 +8572,181 @@
                     + ' (' + lostCount + '/' + total + ')', 'error');
             } catch (e) {}
         }
-        // ★ bug2 修复（第二轮）：不再把多块 mp3 二进制拼成一个 Blob 播放。
-        //   根因：Edge 为每块返回独立的 mp3（各自带 ID3 / 帧头，部分还带 Xing/Info
-        //   时长索引）。首尾相接后，播放器只相信第一块的时长元数据，后续块会被
-        //   当成填充数据丢弃，表现就是「中间整段没读 / 句子被吞 / 只播了第一段」。
-        //   现在逐块串行播放：每块一个 <audio>，onended 后再播下一块，
-        //   顺序固定、每块恰好消费一次、某块失败只跳过该块并继续后面的内容。
-        var playList = [];
-        for (var pi = 0; pi < total; pi++) {
-            if (blobs[pi] && blobs[pi].size > 0) playList.push({ idx: pi, blob: blobs[pi] });
-        }
-        if (!playList.length) throw new Error(dscT('音声合成に失敗しました'));
+
+        // ★ 单 audio 的前提：把各块 mp3 合并成一个连续文件。
+        //   mergeMp3Blobs 会剥掉每块的 ID3v2 / Xing/Info 头，避免播放器只信
+        //   第一块的时长元数据而把后续块当成填充数据。
+        var merged = await mergeMp3Blobs(playList.map(function (x) { return x.blob; }));
         if (_ttsAborted(gen)) return;
+        if (!merged || merged.size === 0) {
+            throw new Error(dscT('音声合成に失敗しました'));
+        }
 
-        if (btnElement) btnElement.textContent = (total > 1 ? ('▶ ' + dscT('msg_speak_playing')) : '⏸ ' + dscT('msg_speak_playing'));
-
-        // ★★ 跨语言不停顿（前端根因修复）
-        //   旧实现每块 new Audio(url) → onended → 再 new 下一块：
-        //   每次新建 <audio> 都要重新初始化解码器与输出管线，
-        //   块与块之间有 80~400ms 真空 —— 英语段读完切中文段时尤其明显。
-        //   现在用 Web Audio 把每个块解码成 AudioBuffer，排在同一条时间轴上
-        //   首尾相接（样本级连续），段与段之间零间隙、零停顿。
-        var AudioCtor = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtor) {
-            var actx = null;
+        var url = URL.createObjectURL(merged);
+        var audio = new Audio(url);
+        audio.preload = 'auto';
+        try { audio.setAttribute('playsinline', ''); } catch (e0) {}
+        state.currentAudio = audio;
+        // 保留进度跟踪，仅用于旧的断点函数/测试，不再有后端交接。
+        _bgTts.progress = function () {
             try {
-                actx = new AudioCtor();
-                if (actx.state === 'suspended') { try { await actx.resume(); } catch (e0) {} }
-                var bufs = [];
-                for (var di = 0; di < playList.length; di++) {
-                    var ab = await playList[di].blob.arrayBuffer();
-                    try {
-                        var buf = await new Promise(function (res, rej) {
-                            var p = actx.decodeAudioData(ab.slice(0), res, rej);
-                            if (p && p.then) p.then(res, rej);
-                        });
-                        if (buf && buf.duration > 0) {
-                            // 记住它在 playList 里的位置：切后台交接时要从
-                            // “当前块 + 后面所有块”开始，不能把前面读过的再读一遍。
-                            bufs.push({ buf: buf, at: di });
-                        }
-                    } catch (de) {
-                        console.error('[TTS] 第 ' + (playList[di].idx + 1) + ' 块解码失败，跳过：', de);
-                    }
-                }
-                if (!bufs.length) throw new Error('no buffer');
-                if (_ttsAborted(gen)) { try { actx.close(); } catch (e) {} return; }
-                // 只把真正解码成功、会出声的块算进交接正文，避免进度比例
-                // 被解码失败的块拉长，切后台时从错误的位置开始。
-                var scheduledList = [];
-                for (var si = 0; si < bufs.length; si++) scheduledList.push(playList[bufs[si].at]);
-                _bgTtsSetRemaining(queue, scheduledList, 0, gen);
-                var sources = [];
-                var t0 = actx.currentTime + 0.06;   // 统一 60ms 起步，避免首块被吞
-                var at = t0;
-                var onAllDone = null;
-                for (var bi2 = 0; bi2 < bufs.length; bi2++) {
-                    var src = actx.createBufferSource();
-                    src.buffer = bufs[bi2].buf;
-                    src.connect(actx.destination);
-                    src.onended = (function (pos) {
-                        return function () {
-                            if (pos === bufs.length - 1 && onAllDone) onAllDone();
-                        };
-                    })(bi2);
-                    src.start(at);
-                    at += bufs[bi2].buf.duration;
-                    sources.push(src);
-                }
-                var totalDur = at - t0;
-                var wallStart = Date.now() + 60;   // 与 t0 的 60ms 起步对齐
-                // 记录整段音频的实时进度：切后台时按这个比例从正文中间续读，
-                // 而不是把已经念完的前半段再从头念一遍。
-                // 有些 WebView 在 visibilitychange 前就把 AudioContext 挂起，
-                // currentTime 会停住；这里同时用墙钟时间兜底，保证进度不为 0。
-                _bgTts.progress = function () {
-                    try {
-                        if (totalDur <= 0) return 0;
-                        var ctxRatio = (actx.currentTime - t0) / totalDur;
-                        var wallRatio = (Date.now() - wallStart) / (totalDur * 1000);
-                        var ratio = Math.max(ctxRatio, wallRatio);
-                        return Math.max(0, Math.min(1, ratio));
-                    } catch (eP) {
-                        return 0;
-                    }
-                };
-                state.currentAudio = {
-                    pause: function () { try { actx.close(); } catch (e) {} },
-                    _ctx: actx
-                };
-                await new Promise(function (resolve) {
-                    var settled = false;
-                    var finish = function () {
-                        if (settled) return;
-                        settled = true;
-                        resolve();
-                    };
-                    onAllDone = finish;
-                    // 最后一块结束即完成；用总时长兜底，防止 ended 丢失导致卡死
-                    setTimeout(finish, Math.ceil(totalDur * 1000) + 400);
-                    var poll = setInterval(function () {
-                        if (_ttsAborted(gen)) {
-                            clearInterval(poll);
-                            try { actx.close(); } catch (e) {}
-                            finish();
-                        }
-                    }, 200);
-                });
-                if (state.currentAudio && state.currentAudio._ctx === actx) state.currentAudio = null;
-                try { actx.close(); } catch (e) {}
-            } catch (eW) {
-                try { if (actx) actx.close(); } catch (e2) {}
-                console.error('[TTS] WebAudio 无损连播失败，回退逐块播放：', eW);
-                if (state.currentAudio && state.currentAudio._ctx) state.currentAudio = null;
-                for (var qi = 0; qi < playList.length; qi++) {
-                    if (_ttsAborted(gen)) return;
-                    _bgTtsSetRemaining(queue, playList, qi, gen);
-                    var item = playList[qi];
-                    var url = URL.createObjectURL(item.blob);
-                    try {
-                        await new Promise(function (resolve, reject) {
-                            var audio = new Audio(url);
-                            state.currentAudio = audio;
-                            var wallStart = Date.now();
-                            _bgTts.progress = function () {
-                                try {
-                                    var d = audio.duration;
-                                    if (!(d > 0)) return 0;
-                                    var r = Math.max(audio.currentTime / d,
-                                        (Date.now() - wallStart) / (d * 1000));
-                                    return Math.max(0, Math.min(1, r));
-                                } catch (eP) { return 0; }
-                            };
-                            var done = false;
-                            var finish = function (err) {
-                                if (done) return;
-                                done = true;
-                                if (state.currentAudio === audio) state.currentAudio = null;
-                                if (err) reject(err); else resolve();
-                            };
-                            audio.onended = function () { finish(null); };
-                            audio.onpause = function () {
-                                if (_ttsAborted(gen)) finish(null);
-                            };
-                            audio.onerror = function () { finish(new Error('音声の再生に失敗')); };
-                            audio.play().catch(function (e) { finish(e); });
-                        });
-                    } catch (e) {
-                        if (_ttsAborted(gen)) return;
-                        console.error('[TTS] 第 ' + (item.idx + 1) + '/' + total + ' 块播放失败，继续下一块：', e);
-                    } finally {
-                        URL.revokeObjectURL(url);
-                    }
-                }
+                var d = audio.duration;
+                if (!(d > 0)) return 0;
+                return Math.max(0, Math.min(1, audio.currentTime / d));
+            } catch (eP) {
+                return 0;
             }
-            // WebAudio 正常播完会走到这里；必须先把后台交接状态清掉再 return。
+        };
+        if (btnElement) btnElement.textContent = '▶ ' + dscT('msg_speak_playing');
+
+        try {
+            await new Promise(function (resolve, reject) {
+                var settled = false;
+                var poll = null;
+                function finish(err) {
+                    if (settled) return;
+                    settled = true;
+                    if (poll) clearInterval(poll);
+                    audio.onplaying = null;
+                    audio.onended = null;
+                    audio.onerror = null;
+                    audio.onpause = null;
+                    if (state.currentAudio === audio) state.currentAudio = null;
+                    if (err) reject(err); else resolve();
+                }
+                audio.onplaying = function () {
+                    if (_ttsAborted(gen)) {
+                        try { audio.pause(); } catch (e) {}
+                        finish(null);
+                        return;
+                    }
+                    if (btnElement) btnElement.textContent = '▶ ' + dscT('msg_speak_playing');
+                };
+                audio.onended = function () { finish(null); };
+                audio.onerror = function () {
+                    if (_ttsAborted(gen)) finish(null);
+                    else finish(new Error('音声の再生に失敗'));
+                };
+                audio.onpause = function () {
+                    // 用户停止/切换朗读会推进代际号；只有取消才结束等待。
+                    // 普通切后台不会 pause 这个媒体元素，而是继续原生播放。
+                    if (_ttsAborted(gen)) finish(null);
+                };
+                // 停止朗读时 <audio> 可能已经处于 paused，onpause 不会再触发；
+                // 用轻量轮询兜底，保证等待中的 Promise 一定结束，不泄漏状态。
+                poll = setInterval(function () {
+                    if (_ttsAborted(gen)) finish(null);
+                }, 200);
+                audio.play().catch(function (e) {
+                    // 用户主动停止时 play() 可能以 AbortError 拒绝，不能弹失败提示。
+                    if (_ttsAborted(gen)) finish(null);
+                    else finish(e);
+                });
+            });
+        } finally {
+            try { audio.pause(); } catch (e) {}
+            try { audio.removeAttribute('src'); } catch (e) {}
+            try { audio.load(); } catch (e) {}
+            try { URL.revokeObjectURL(url); } catch (e) {}
             _bgTtsClear(gen);
-            return;
         }
-        for (var qi2 = 0; qi2 < playList.length; qi2++) {
-            if (_ttsAborted(gen)) return;
-            _bgTtsSetRemaining(queue, playList, qi2, gen);
-            var item2 = playList[qi2];
-            var url2 = URL.createObjectURL(item2.blob);
-            try {
-                await new Promise(function (resolve, reject) {
-                    var audio = new Audio(url2);
-                    state.currentAudio = audio;
-                    var wallStart = Date.now();
-                    _bgTts.progress = function () {
-                        try {
-                            var d = audio.duration;
-                            if (!(d > 0)) return 0;
-                            var r = Math.max(audio.currentTime / d,
-                                (Date.now() - wallStart) / (d * 1000));
-                            return Math.max(0, Math.min(1, r));
-                        } catch (eP) { return 0; }
-                    };
-                    var done = false;
-                    var finish = function (err) {
-                        if (done) return;
-                        done = true;
-                        if (state.currentAudio === audio) state.currentAudio = null;
-                        if (err) reject(err); else resolve();
-                    };
-                    audio.onended = function () { finish(null); };
-                    audio.onpause = function () {
-                        if (_ttsAborted(gen)) finish(null);
-                    };
-                    audio.onerror = function () { finish(new Error('音声の再生に失敗')); };
-                    audio.play().catch(function (e) { finish(e); });
-                });
-            } catch (e) {
-                if (_ttsAborted(gen)) return;
-                console.error('[TTS] 第 ' + (item2.idx + 1) + '/' + total + ' 块播放失败，继续下一块：', e);
-            } finally {
-                URL.revokeObjectURL(url2);
-            }
+    }
+
+    // Edge TTS 输出固定 24kHz / 48kbps / 单声道 MP3。
+    // 每块都带自己的 ID3v2，部分还带 Xing/Info 时长索引；直接首尾相接时，
+    // 播放器可能只相信第一块的时长元数据，把后面的块当填充数据丢弃。
+    // 这里按 MP3 帧头逐块剥掉 ID3v2 + Xing/Info/VBRI 帧，再拼成一份连续音频。
+    var _MP3_BITRATES = {
+        3: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+        2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+        0: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    };
+    var _MP3_RATES = {
+        3: [44100, 48000, 32000],
+        2: [22050, 24000, 16000],
+        0: [11025, 12000, 8000]
+    };
+
+    function _mp3FrameInfo(bytes, off) {
+        if (!bytes || off < 0 || off + 4 > bytes.length) return null;
+        if (bytes[off] !== 0xFF || (bytes[off + 1] & 0xE0) !== 0xE0) return null;
+        var version = (bytes[off + 1] >> 3) & 0x03;   // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+        var layer = (bytes[off + 1] >> 1) & 0x03;     // 1=Layer III
+        if (version === 1 || layer !== 1) return null;
+        var brIdx = (bytes[off + 2] >> 4) & 0x0F;
+        var srIdx = (bytes[off + 2] >> 2) & 0x03;
+        if (brIdx === 0 || brIdx === 15 || srIdx === 3) return null;
+        var rates = _MP3_RATES[version];
+        var bitrates = _MP3_BITRATES[version];
+        if (!rates || !bitrates) return null;
+        var sampleRate = rates[srIdx];
+        var bitrate = bitrates[brIdx] * 1000;
+        if (!sampleRate || !bitrate) return null;
+        var padding = (bytes[off + 2] >> 1) & 0x01;
+        // Layer III：MPEG1 每帧 144 * bitrate / sampleRate，MPEG2/2.5 为 72。
+        var frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate / sampleRate) + padding;
+        if (frameLen < 4) return null;
+        return {
+            len: frameLen,
+            version: version,
+            mono: ((bytes[off + 3] >> 6) & 0x03) === 3
+        };
+    }
+
+    function _mp3HasTag(bytes, off, tag) {
+        if (!bytes || off < 0 || off + tag.length > bytes.length) return false;
+        for (var i = 0; i < tag.length; i++) {
+            if (bytes[off + i] !== tag.charCodeAt(i)) return false;
         }
-        _bgTtsClear(gen);
+        return true;
+    }
+
+    // 返回去掉 ID3v2 / 首帧 Xing(Info) / VBRI / ID3v1 后的 MP3 字节。
+    function _mp3StripMeta(bytes) {
+        if (!bytes || bytes.length === 0) return bytes;
+        var b = bytes;
+        // ID3v1 尾巴：128 字节，以 TAG 开头。
+        if (b.length >= 128 && _mp3HasTag(b, b.length - 128, 'TAG')) {
+            b = b.subarray(0, b.length - 128);
+        }
+        var off = 0;
+        // 可能连续多个 ID3v2（部分代理会叠两层）。
+        for (var guard = 0; guard < 3; guard++) {
+            if (b.length - off < 10 ||
+                b[off] !== 0x49 || b[off + 1] !== 0x44 || b[off + 2] !== 0x33) break;
+            var size = ((b[off + 6] & 0x7f) << 21) | ((b[off + 7] & 0x7f) << 14) |
+                       ((b[off + 8] & 0x7f) << 7) | (b[off + 9] & 0x7f);
+            var flags = b[off + 5];
+            var tagLen = 10 + size + ((flags & 0x10) ? 10 : 0);
+            if (tagLen <= 0 || off + tagLen >= b.length) break;
+            off += tagLen;
+        }
+        // 最多跳 3 个元数据帧，防止异常文件死循环。
+        for (var fg = 0; fg < 3; fg++) {
+            var info = _mp3FrameInfo(b, off);
+            if (!info) break;
+            // Xing/Info 的偏移由 MPEG 版本与声道模式决定。
+            var side = info.version === 3
+                ? (info.mono ? 17 : 32)
+                : (info.mono ? 9 : 17);
+            var xing = off + 4 + side;
+            var meta = _mp3HasTag(b, xing, 'Xing') || _mp3HasTag(b, xing, 'Info') ||
+                       _mp3HasTag(b, off + 4 + 32, 'VBRI');
+            if (!meta) break;
+            off += info.len;
+        }
+        if (off <= 0) return b;
+        if (off >= b.length) return new Uint8Array(0);
+        return b.subarray(off);
     }
 
     // 把多个 mp3 blob 二进制拼成一个连续 mp3。
-    // mp3 是帧流格式，去掉每个 blob 开头的 ID3v2 标签后直接首尾相接即可无缝播放。
     async function mergeMp3Blobs(blobs) {
         var parts = [];
         for (var i = 0; i < blobs.length; i++) {
             var bytes = new Uint8Array(await blobs[i].arrayBuffer());
-            var start = 0;
-            if (bytes.length > 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
-                var sz = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) |
-                         ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
-                start = 10 + sz;
-                if (start >= bytes.length) start = 0;
-            }
-            if (start > 0) parts.push(bytes.subarray(start));
-            else parts.push(bytes);
+            var clean = _mp3StripMeta(bytes);
+            if (clean && clean.length > 0) parts.push(clean);
         }
         var totalLen = 0;
         for (var j = 0; j < parts.length; j++) totalLen += parts[j].length;
@@ -8976,6 +8916,7 @@
             //   把 state.ttsCancelled 重置为 false 之后「复活」继续播放。
             state.ttsGen++;
             state.ttsCancelled = true;
+            if (state.ttsAbort) { try { state.ttsAbort.abort(); } catch (eA) {} state.ttsAbort = null; }
             _bgTtsStop();
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             if (btnElement) { btnElement.textContent = dscT('🔊 読み上げ'); btnElement.classList.remove('speaking'); }
@@ -8985,6 +8926,7 @@
         if (state.currentSpeakBtn) {
             state.ttsGen++;
             state.ttsCancelled = true;
+            if (state.ttsAbort) { try { state.ttsAbort.abort(); } catch (eA) {} state.ttsAbort = null; }
             _bgTtsStop();
             if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
             state.currentSpeakBtn.textContent = dscT('🔊 読み上げ');
@@ -9030,6 +8972,7 @@
                     btnElement.textContent = btnText;
                     btnElement.classList.remove('speaking');
                 }
+                state.ttsAbort = null;
                 state.currentAudio = null;
                 state.currentSpeakBtn = null;
                 state.ttsCancelled = false;

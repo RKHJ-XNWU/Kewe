@@ -238,15 +238,15 @@ function load(env) {
         '页面隐藏时也不再走后端播放');
     ok(chat.indexOf('function _bgTtsClear(gen)') >= 0 &&
         chat.indexOf('_bgTtsClear(gen)') >= 0,
-        '朗读播完后清掉后台交接，避免切后台重读整段');
+        '朗读播完后清理轮次状态，避免下一轮复用旧正文');
     ok(/_bgTts\.text\s*=\s*queue\.map/.test(chat) &&
         !/_bgTts\.text\s*=\s*String\(originalText/.test(chat),
-        '后台交接使用正文，不能把喇叭按钮文案当成朗读内容');
+        '轮次状态保存正文，不能把喇叭按钮文案当成朗读内容');
     ok(chat.indexOf('function _ttsRemainingAt') >= 0 &&
         chat.indexOf('_bgTts.progress = function') >= 0,
-        '切后台按播放进度续读，不从头重读');
+        '历史断点函数仍可独立测试');
     const remMatch = chat.match(/function _ttsRemainingAt\(text, ratio\) \{[\s\S]*?\n    \}/);
-    ok(!!remMatch, '朗读断点切片函数可独立测试');
+    ok(!!remMatch, '历史断点函数可独立测试');
     if (remMatch) {
         const rem = new Function('return (' + remMatch[0] + ')')();
         ok(rem('第一句。第二句。第三句。', 0.5).indexOf('第二句') === 0,
@@ -261,6 +261,40 @@ function load(env) {
     ok(chat.indexOf('var BACKEND_TTS_FIRST = false') >= 0 &&
         chat.indexOf("'/api/doubao/tts/speak'") < 0,
         '消息朗读固定浏览器播放，不再保留后端调用');
+    const chatPlayStart = chat.indexOf('async function playTTSChunks');
+    const chatPlayEnd = chat.indexOf('// 把多个 mp3 blob', chatPlayStart);
+    const chatPlay = chat.slice(chatPlayStart, chatPlayEnd);
+    ok(chatPlay.includes('new Audio(url)') && chatPlay.includes('audio.play()'),
+        '消息朗读用单个 HTMLAudioElement 播放整条连续音频');
+    ok(!chatPlay.includes('window.AudioContext') && !chatPlay.includes('createBufferSource'),
+        '消息朗读不再使用会被后台挂起的 AudioContext');
+    ok(chatPlay.includes('fetchTTSBlob(queue[') && chatPlay.includes('mergeMp3Blobs'),
+        '逐块合成后合并为一份连续音频');
+    ok(chat.indexOf('function _mp3StripMeta') >= 0 &&
+        chat.indexOf("_mp3HasTag(b, xing, 'Xing')") >= 0,
+        '合并前剥掉 Xing/Info 时长头');
+    const stripStart = chat.indexOf('    var _MP3_BITRATES = {');
+    const stripEnd = chat.indexOf('    // 把多个 mp3 blob', stripStart);
+    const stripSrc = chat.slice(stripStart, stripEnd);
+    const stripMeta = new Function(stripSrc + '\nreturn _mp3StripMeta;')();
+    function mp3Frame(meta) {
+        const f = new Uint8Array(144);
+        f[0] = 0xFF; f[1] = 0xF3; f[2] = 0x64; f[3] = 0xC4;
+        if (meta) { f[13] = 0x49; f[14] = 0x6E; f[15] = 0x66; f[16] = 0x6F; }
+        return f;
+    }
+    const two = new Uint8Array(288);
+    two.set(mp3Frame(true), 0); two.set(mp3Frame(false), 144);
+    const clean = stripMeta(two);
+    ok(clean.length === 144 && clean[0] === 0xFF,
+        'MP3 合并器剥掉 Info 帧，只保留音频帧');
+    const withId3 = new Uint8Array(154);
+    withId3.set(new TextEncoder().encode('ID3'), 0);
+    withId3[5] = 0; withId3[6] = 0; withId3[7] = 0; withId3[8] = 0; withId3[9] = 0;
+    withId3.set(mp3Frame(false), 10);
+    ok(stripMeta(withId3).length === 144, 'MP3 合并器剥掉 ID3v2 头');
+    ok(chatPlay.includes('state.ttsAbort') && chat.includes('playTTSChunks(ttsPlayList'),
+        '停止朗读能中止未完成的合成，并保留统一入口');
     const mergeMatch = chat.match(/function mergeTTSSameLang\(list, maxLen\) \{[\s\S]*?\n    \}/);
     ok(!!mergeMatch, '后端朗读前合并同语言句子');
     if (mergeMatch) {

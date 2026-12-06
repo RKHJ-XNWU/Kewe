@@ -226,9 +226,9 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 ### 2. 朗读固定走浏览器前端（2026-12-06 回退）
 
 - **结论**：Termux 后端播放器在后台会被系统杀死，无法保证完整读完；消息朗读、翻译朗读、通话朗读全部固定由浏览器前端播放，运行期不再调用 `/api/doubao/tts/speak`、`/tts/status`、`/tts/stop`。
-- **消息朗读**：`deepseek-chat.js` 的 `BACKEND_TTS_FIRST = false`，`speakMessage` 只走 `playTTSChunks`（Web Audio / `<audio>`），按块下载、失败补试、逐块连续播放。
+- **消息朗读**：`deepseek-chat.js` 的 `BACKEND_TTS_FIRST = false`，`speakMessage` 只走 `playTTSChunks`；仍按语言逐块合成（保留多语言音色与失败补试），但前端会剥掉每块的 ID3v2 / Xing(Info) 时长头后合并成一份连续 MP3，只创建一个 `<audio>` 播放。旧实现用 `AudioContext`（Web Audio）排程，Android WebView 切后台会挂起上下文，这是「读到一半停住」的根因。
 - **翻译/通话朗读**：`window.dscSpeakTrans`、通话人声只走 `POST /api/doubao/tts/raw` 拿 Blob，前端 `<audio>` 播放；播完/停止/切换/退出时 `revokeObjectURL`。
-- **切后台**：不再把剩余正文交给 Termux；页面隐藏时由浏览器自行处理，回到前台继续。`BackendTts` 服务端代码保留用于旧版本兼容与临时文件清理，但当前前端链路不再调用。
+- **切后台**：不再把剩余正文交给 Termux；消息/翻译都只用一个 HTML 媒体元素（`<audio>`）播放，切后台由系统继续原生播放，不依赖页面定时器或 AudioContext。`BackendTts` 服务端代码保留用于旧版本兼容与临时文件清理，但当前前端链路不再调用。
 
 ### 3. 打开页面时顶栏下滑、上方留白
 
@@ -241,7 +241,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 
 ### 回归
 
-- `node tool/voice_out_test.js` 60 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
+- `node tool/voice_out_test.js` 67 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
 - `dart run tool/duplex_player_test.dart` 69 项：通话音频回环、前端播放、朗读接口与 AAudio 回归。
 - 全量：19 个 JS 脚本与 Dart 回归全绿；`dart analyze` 全仓 No issues found。
 
@@ -255,7 +255,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 ## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）
 
 - **「点不开」的真正原因**：上一轮给 `.dsc-topbar` 加 `overflow: hidden` 想防换行撑高，结果把顶栏里的 `.dsc-more-menu`（⋯ 菜单，`position:absolute; top:46px`）整块裁掉了——它从 topbar 底边往下展开，超出 60px 的部分全被裁，用户只能看到 4px 白边，表现就是「点了没反应 / 面板不出来」。已删除该 `overflow: hidden`，保留 `flex-wrap: nowrap`。CDP 实测：修复前菜单 rect `245×303` 但 `overflow:hidden`，截图只剩一条白边；修复后同样 rect，菜单 7 项完整可见。☰ 侧边栏本身实测正常（x=0 / 宽 310 / overlay open），未被此改动影响。
-- **主聊天朗读固定前端播放**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext / `<audio>` 直出；页面隐藏也不再交给 Termux 后端，避免后台播放器被系统杀死导致读到一半。
+- **主聊天朗读固定前端播放**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，逐块合成后剥离 MP3 元数据合并、单个 `<audio>` 播放；页面隐藏也不再交给 Termux 后端，后台播放由媒体元素负责，不再使用会被挂起的 AudioContext。
 - **音色映射**：前端朗读仍按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
 
 ## 本次新增（2026-12-05 第 5 轮：Seed Audio 1.0 / 1.5 可选）
