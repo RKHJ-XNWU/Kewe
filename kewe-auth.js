@@ -1307,20 +1307,15 @@
   // ------------------------------------------------------------
   function injectAccountMenu() {
     if (!state.authenticated) return;
+
+    // 登录名不进菜单：keweadmin 这类账号名与页面功能无关，摆在“更多”
+    // 菜单里属于信息外露，且会挤压菜单首屏。旧版本已注入的节点在这里
+    // 一并摘掉，覆盖缓存页面与热更新残留两种情况。
+    var stale = document.getElementById('keweAccountInfo');
+    if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+
     var menu = document.getElementById('dscMoreMenu');
     if (!menu) return;
-
-    // 当前登录账号必须可见：Edge/OPPO 各自保存 Cookie，用户很容易在
-    // 另一个账号里找原来的数据，却没有任何提示。
-    if (!document.getElementById('keweAccountInfo')) {
-      var info = el('div', 'kewe-account-info');
-      info.id = 'keweAccountInfo';
-      var lab = el('span', 'kewe-account-label', lm('currentAccount'));
-      var uname = el('b', 'kewe-account-name', (state.user && state.user.username) ? state.user.username : '-');
-      info.appendChild(lab);
-      info.appendChild(uname);
-      menu.insertBefore(info, menu.firstChild);
-    }
 
     // 退出登录：只结束会话，账号与数据全部保留。
     if (!document.getElementById('keweSignOutBtn')) {

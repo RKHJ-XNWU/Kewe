@@ -584,7 +584,16 @@ var EDGE_VOICE_POOL = {
             f.appendChild(lb);
         }
         if (inputEl) f.appendChild(inputEl);
-        if (hint) f.appendChild(el('div', 'dsc-db-hint', T(hint)));
+        // 说明文字支持多行：传数组时每项独立成行。
+        //   「接口地址」这种超长 URL 单独占一行，否则整段说明被 URL 拽宽、
+        //   窄屏上直接顶出卡片右边（中文/French/Russian 更明显）。
+        if (hint) {
+            var lines = Array.isArray(hint) ? hint : [hint];
+            for (var i = 0; i < lines.length; i++) {
+                if (!lines[i]) continue;
+                f.appendChild(el('div', 'dsc-db-hint', T(lines[i])));
+            }
+        }
         return f;
     }
 
@@ -667,11 +676,12 @@ var EDGE_VOICE_POOL = {
         var agkInput = input('dscDbAudioGenKey', 'password', 'OpenSpeech API Key を入力');
         card.appendChild(field('豆包オーディオ生成キー（OpenSpeech）', agkInput, 'Seed-Audioの音声生成専用、ARKキーとは別に設定します'));
         card.appendChild(field('豆包搜索 API Key（Global版）',
-            input('dscDbSearchKey', 'password', '豆包搜索控制台 > API Key 管理 > 按量后付费'),
+            input('dscDbSearchKey', 'password', '豆包搜索 API Key'),
             '独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。'));
         card.appendChild(field('同声传译 API Key（AST 2.0）',
-            input('dscDbAstKey', 'password', 'OpenSpeech 新版控制台 API Key'),
-            '官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。'));
+            input('dscDbAstKey', 'password', 'OpenSpeech API Key'),
+            ['接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate',
+             '资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。']));
         card.appendChild(field('ベース URL', input('dscDbBaseUrl', 'text', DB_BASE_PH(), ''), '確定された：https://ark.cn-beijing.volces.com/api/v3'));
 
         var grid = el('div', 'dsc-db-grid');
@@ -904,14 +914,14 @@ var EDGE_VOICE_POOL = {
             sk.value = '';
             sk.placeholder = c.hasDoubaoSearchKey
                 ? T('保存済み（{0}）。空欄なら変更しません', c.maskedDoubaoSearchKey)
-                : T('豆包搜索 API Key（每月 500 次免费）');
+                : T('豆包搜索 API Key');
         }
         var ak = $('dscDbAstKey');
         if (ak) {
             ak.value = '';
             ak.placeholder = c.hasAstKey
                 ? T('保存済み（{0}）。空欄なら変更しません', c.maskedAstKey)
-                : T('同声传译 API Key（可留空回退豆包音声 Key）');
+                : T('OpenSpeech API Key');
         }
         DB_WEB_SOURCES = Array.isArray(c.webSources) ? c.webSources.slice() : [];
         /* v6 修复：总闸只做「首次初始化」，不再被后端配置反复回写。

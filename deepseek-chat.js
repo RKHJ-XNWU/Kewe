@@ -966,6 +966,14 @@
             lastThinkTickTs: 0,
             thinkCarry: 0,
             thinkRate: 0,
+            // ★ 思考チェーン追従スクロールのユーザー意図フラグ
+            //   旧実装は「最下部からの隙間 48px」で手動スクロールを推定していたが、
+            //   大吞吐の思考ストリームでは隙間が常に 48px を超え、毎回
+            //   「読んでいる最中」と誤判定されて一度も追従しなかった。
+            thinkUserDetached: false,
+            thinkTouchActive: false,
+            thinkScrollSetTop: 0,
+            thinkOuterSynced: false,
             // ★ 本文描画の自己調整間隔（renderMarkdown の実測コストから算出）
             renderGap: 0,
             // ★ 豆包モード限定：インタラクティブ引用カードのデータ
@@ -3365,8 +3373,9 @@
         var sess = state.sessions.find(function (s) { return s.id === state.currentSessionId; });
         var titleEl = $('dscChatTitle');
         var subEl = $('dscChatSub');
-        // ★ 上部は常に「未踏の境地を探る」を固定表示し、セッション情報はサブタイトル行へ移動
-        if (titleEl) titleEl.textContent = dscT('未踏の境地を探る');
+        // ★ 2026-12-07 ユーザー指示：上部「聚維 探索未至之境」文案を削除。
+        //   ここで i18n 詞条を引かないため、zh/en/ja/ko/ru/fr 六言語すべてで非表示になる。
+        if (titleEl) titleEl.textContent = '';
         if (sess) {
             if (subEl) subEl.textContent = dscDisplaySessionTitle(sess.title) + dscSessionTotalText(state.sessions.length, dscDimModel());
         } else {
@@ -4354,13 +4363,99 @@
         }
         if (t.thinkPanelEl && t.thinkPanelEl.classList.contains('open')) {
             var now = (window.performance && performance.now) ? performance.now() : Date.now();
-            if (forceScroll || !t.lastThinkScrollTs || now - t.lastThinkScrollTs > 120) {
+            // ★ DOM が実際に伸びた直後は必ず貼り付ける（40ms ≒ 2〜3 フレーム）。
+            //   120ms に間引くと、その間に数百〜数千 px 伸びて
+            //   「下に取り残される」感が出る。
+            if (forceScroll || !t.lastThinkScrollTs || now - t.lastThinkScrollTs > 40) {
                 t.lastThinkScrollTs = now;
-                // ユーザーが上へスクロールして読んでいる間は追従しない
-                var gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-                if (forceScroll || gap < 48) el.scrollTop = el.scrollHeight;
+                dscThinkFollowBottom(t, el, forceScroll);
             }
         }
+    }
+
+    // ★ 思考チェーンの追従スクロール本体
+    //   旧実装は「scrollHeight − scrollTop − clientHeight が 48px 未満か」で
+    //   「ユーザーが上へスクロールして読んでいる」と推定していた。
+    //   ところが Kewe の思考ストリームは 1 フレーム最大 900 字、実測で
+    //   120ms あたり数千 px 伸びるため、隙間は常に 48px を超える。
+    //   すると毎回「読んでいる最中だ」と誤判定され、一度も追従しない
+    //   ＝自動スクロールしない、という症状になっていた。
+    //   ここでは推定をやめ、ユーザーの実操作だけを検出して切り離し、
+    //   それ以外は常に最下部へ貼り付ける。
+    function dscThinkFollowBottom(t, el, force) {
+        if (!el) return;
+
+        // ★ 思考欄が現れた最初の 1 回だけ、メッセージ一覧側も底へ寄せる。
+        //   思考欄が画面外に残ると「止まっている」ように見えるため。
+        if (!t.thinkOuterSynced) {
+            t.thinkOuterSynced = true;
+            var wrap0 = $('dscMessages');
+            if (wrap0 && isNearBottom(wrap0, NEAR_BOTTOM_THRESHOLD + 140)) scrollToBottom(false);
+        }
+
+        // 指で触れている間はスクロールを奪わない（読んでいる位置を保つ）
+        if (!force && t.thinkTouchActive) return;
+
+        var maxTop = el.scrollHeight - el.clientHeight;
+        if (maxTop <= 0) {
+            t.thinkScrollSetTop = 0;
+            return;
+        }
+        if (!force && t.thinkUserDetached) return;
+
+        el.scrollTop = maxTop;
+        // ブラウザが丸めた実値を控える。scroll イベントでこの値と一致するものは
+        // 「自分で起こしたスクロール」なのでユーザー操作とみなさない。
+        t.thinkScrollSetTop = el.scrollTop;
+        // 直後に届く scroll イベント（同一値）を自分のものとして無視する時間窓。
+        // これが無いと、ユーザーが最下部へ戻した瞬間まで「プログラム起因」と
+        // 誤判定して追従が永久に復帰しない。
+        t.thinkScrollGuardUntil = Date.now() + 200;
+    }
+
+    // ★ ユーザーの実操作だけを拾う
+    //   （上へ戻したら追従停止、最下部へ戻したら自動で再開）
+    function dscBindThinkFollow(t, el) {
+        if (!el) return;
+        if (el.__dscThinkFollow === t) return;
+        el.__dscThinkFollow = t;
+
+        function gapNow() {
+            return el.scrollHeight - el.scrollTop - el.clientHeight;
+        }
+        function markByUser() {
+            var gap = gapNow();
+            // すでに最下部（24px 以内）なら、誰が動かしたかにかかわらず追従再開。
+            //   ユーザーが読み終えて戻した操作をここで拾う。
+            if (gap <= 24) {
+                t.thinkUserDetached = false;
+                return;
+            }
+            // 値が直前に設定したものと同じで、かつ保護時間窓の内側なら
+            // 自分（プログラム）が起こしたスクロール。
+            var sameAsSet = Math.abs(el.scrollTop - (t.thinkScrollSetTop || 0)) < 2;
+            if (sameAsSet && t.thinkScrollGuardUntil && Date.now() < t.thinkScrollGuardUntil) return;
+            t.thinkUserDetached = true;
+        }
+
+        el.addEventListener('touchstart', function () { t.thinkTouchActive = true; }, { passive: true });
+        el.addEventListener('touchmove', function () { t.thinkTouchActive = true; }, { passive: true });
+        el.addEventListener('touchend', function () {
+            t.thinkTouchActive = false;
+            markByUser();
+        }, { passive: true });
+        el.addEventListener('touchcancel', function () {
+            t.thinkTouchActive = false;
+            markByUser();
+        }, { passive: true });
+        el.addEventListener('wheel', function (e) {
+            // 上方向のホイールは「読み返したい」意図なので即切り離す
+            if (e && e.deltaY < 0) t.thinkUserDetached = true;
+        }, { passive: true });
+        el.addEventListener('scroll', function () {
+            if (t.thinkTouchActive) return;   // 指操作中は touchend で判定する
+            markByUser();
+        }, { passive: true });
     }
 
     function startTyper() {
@@ -4671,6 +4766,15 @@
         t.thinkBodyEl = thinkBody;
         t.thinkPanelEl = thinkPanel;
         t.thinkLabelEl = thinkLabel;
+        // ★ 追従スクロールの状態を毎ストリームで初期化する。
+        //   旧実装は lastThinkScrollTs だけを他所で消しており、
+        //   ユーザー切り離しフラグを持っていなかったため復帰できなかった。
+        t.thinkUserDetached = false;
+        t.thinkTouchActive = false;
+        t.thinkScrollSetTop = 0;
+        t.thinkOuterSynced = false;
+        t.lastThinkScrollTs = 0;
+        dscBindThinkFollow(t, thinkBody);
         t.msgEl = aiMsgEl;
         // ★ 新しい思考欄 DOM に合わせて差分書き込みの基準をリセット
         t.thinkDomText = thinkBody ? (thinkBody.textContent || '') : '';
@@ -4763,7 +4867,10 @@
                         if (spLine) {
                             t.reasoningBuf += (t.reasoningBuf ? '\n' : '') + spLine;
                             t.reasoningShown = t.reasoningBuf;
-                            if (t.thinkBodyEl) t.thinkBodyEl.textContent = t.reasoningShown;
+                            // ★ 直接 textContent を書くと差分基準（thinkDomText）と
+                            //   ノード参照がずれ、次フレームで作り直しになる。
+                            //   共通経路に流して追従スクロールも同時に効かせる。
+                            dscFlushThinkText(t, true);
                         }
 
                     } else if (currentEvent === 'media_progress') {
@@ -4935,7 +5042,7 @@
                                 t.reasoningBuf = (t.reasoningBuf ? t.reasoningBuf + '\n' : '') + cntLine;
                                 t.reasoningShown = t.reasoningBuf;
                                 if (thinkPanel) thinkPanel.style.display = '';
-                                if (t.thinkBodyEl) t.thinkBodyEl.textContent = t.reasoningShown;
+                                dscFlushThinkText(t, true);
                             }
                             if (!t.srcItems) t.srcItems = [];
                             if (!t.srcSeen) t.srcSeen = {};
@@ -5038,6 +5145,13 @@
             thinkBody.removeAttribute('id');
             thinkBody.style.maxHeight = '';
             thinkBody.style.overflowY = '';
+            // ★ 流式時の内联 max-height（300px）を外して CSS の 420px に戻す際、
+            //   高さが変わるので最新行が見えなくなる。展開状態なら貼り直す。
+            if (thinkPanel.classList.contains('open')) {
+                requestAnimationFrame(function () {
+                    thinkBody.scrollTop = thinkBody.scrollHeight;
+                });
+            }
             // ★ 关闭深度思考时也要保留“正在搜索/已检索 N 个网页”的轨迹，
             //   否则用户只看到答案，完全不知道中间有没有联网。
             var finalReasoning = (state.typer && state.typer.allowReasoning)
@@ -9521,7 +9635,19 @@
                 var header = e.target.closest('.dsc-think-header');
                 if (header) {
                     var panel = header.closest('.dsc-think-panel');
-                    if (panel) panel.classList.toggle('open');
+                    if (panel) {
+                        var willOpen = !panel.classList.contains('open');
+                        panel.classList.toggle('open');
+                        // ★ 展開したら最新の思考が見えるよう最下部へ寄せる
+                        //   （DeepSeek / 豆包 の思考欄と同じ挙動）
+                        if (willOpen) {
+                            var tb = panel.querySelector('.dsc-think-body');
+                            if (tb) {
+                                tb.scrollTop = tb.scrollHeight;
+                                setTimeout(function () { tb.scrollTop = tb.scrollHeight; }, 340);
+                            }
+                        }
+                    }
                     return;
                 }
             });

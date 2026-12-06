@@ -465,7 +465,46 @@
         var searchInput = $('dscFilesSearch');
         var searchClear = $('dscFilesSearchClear');
         if (searchInput) {
+            // —— 阻挡浏览器自动填充（Autofill）把账号/地址误灌进文件名搜索框 ——
+            // 该字段在 HTML 里带 readonly，浏览器启发式会跳过它；用户一碰即解锁。
+            var dsUserTouched = false;
+            var dsUnlockSearch = function () {
+                // 首次交互时字段仍是 readonly —— 说明此前的值是浏览器灌进来的，
+                // 用户在那个状态下根本打不出字，直接清掉即可，不可能是用户输入。
+                if (searchInput.hasAttribute('readonly')) {
+                    if (searchInput.value) {
+                        searchInput.value = '';
+                        dsSearchQ = '';
+                        if (searchClear) searchClear.classList.remove('visible');
+                        renderDsFiles();
+                    }
+                    searchInput.removeAttribute('readonly');
+                    if (searchInput.hasAttribute('autocomplete')) searchInput.setAttribute('autocomplete', 'off');
+                }
+                dsUserTouched = true;
+            };
+            ['pointerdown', 'touchstart', 'keydown', 'focus'].forEach(function (ev) {
+                searchInput.addEventListener(ev, dsUnlockSearch, { passive: true });
+            });
+
+            // 二道防线：若浏览器无视 readonly 仍然灌值，在多个时间点清空
+            var dsPurgeSearchAutofill = function () {
+                if (dsUserTouched) return;
+                if (!searchInput.value) return;
+                searchInput.value = '';
+                dsSearchQ = '';
+                if (searchClear) searchClear.classList.remove('visible');
+                renderDsFiles();
+            };
+            [0, 50, 150, 400, 900, 1800, 3000].forEach(function (ms) {
+                setTimeout(dsPurgeSearchAutofill, ms);
+            });
+            document.addEventListener('visibilitychange', dsPurgeSearchAutofill);
+            window.addEventListener('pageshow', dsPurgeSearchAutofill);
+            window.addEventListener('focus', function () { setTimeout(dsPurgeSearchAutofill, 100); });
+
             searchInput.addEventListener('input', function () {
+                dsUserTouched = true;
                 dsSearchQ = searchInput.value.trim();
                 if (searchClear) searchClear.classList.toggle('visible', dsSearchQ.length > 0);
                 renderDsFiles();

@@ -32,6 +32,9 @@
     color: #6b7280;
     line-height: 1.6;
     margin-bottom: 12px;
+    /* 长模型名 / 长 URL 一律允许断行，杜绝顶出卡片 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 .dsc-db-grid {
     display: grid;
@@ -102,6 +105,10 @@
     font-size: 0.76rem;
     color: #4b5563;
     font-weight: 600;
+    line-height: 1.45;
+    /* 俄语 / 法语标签更长，窄屏必须能换行 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 .dsc-db-field input,
 .dsc-db-field select,
@@ -116,6 +123,14 @@
     font-family: inherit;
     outline: none;
     box-sizing: border-box;
+    /* 输入内容 / 占位文案超长时显示省略号，而不是被硬切一半 */
+    text-overflow: ellipsis;
+}
+.dsc-db-field input::placeholder,
+.dsc-db-field textarea::placeholder {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
 }
 .dsc-db-field textarea {
     resize: vertical;
@@ -132,6 +147,9 @@
     font-size: 0.7rem;
     color: #9ca3af;
     line-height: 1.5;
+    /* wss:// 这类无空格长串必须能断，否则整行超出卡片宽度 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 .dsc-db-row {
     display: flex;
@@ -148,6 +166,8 @@
     border-radius: 10px;
     background: #f9fafb;
     border: 1px dashed #e5e7eb;
+    overflow-wrap: anywhere;
+    word-break: break-word;
     min-height: 18px;
     word-break: break-word;
 }

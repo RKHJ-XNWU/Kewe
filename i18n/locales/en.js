@@ -1191,7 +1191,7 @@ I18N.add('en',`
     カスタムモデル値（例：doubao-seed-2-2-pro）|Custom model value (e.g. doubao-seed-2-2-pro)
     ✅ 豆包 Key 設定済み · 対話モデル：{0}|✅ Doubao key configured · Chat model: {0}
     ⚠️ 豆包 Key 未設定|⚠️ Doubao key not set
-    保存済み（{0}）。空欄なら変更しません|Saved ({0}). Leave blank to keep it
+    保存済み（{0}）。空欄なら変更しません|Saved ({0}) · blank = keep
     ARK API Key を入力|Enter the ARK API key
     保存中…|Saving…
     ✅ 豆包設定を保存しました|✅ Doubao settings saved

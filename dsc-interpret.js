@@ -772,19 +772,40 @@
         var cur = kind === 'source' ? V.srcText : V.tgtText;
         var parts = String(hist || '').split('\n');
         var out = [];
+        // ★ 2026-12-06 同文去重：上游重发的 final 常被别的行隔开，只比相邻行会漏。
+        // ★ 2026-12-07 改成“近邻窗口”（最近 4 行）：上游重发通常只隔一两行，
+        //   而用户隔一会儿真的又说了一遍同样的话（“好的。”）必须照常上屏，
+        //   否则又变成“语音读两遍、字幕只有一遍”的反向割裂。
+        var recent = [];
+        var seenRecent = function (k) {
+            if (!k || k.length < 2) return false;
+            for (var j = 0; j < recent.length; j++) if (recent[j] === k) return true;
+            return false;
+        };
+        var remember = function (k) {
+            if (!k || k.length < 2) return;
+            recent.push(k);
+            if (recent.length > 4) recent.shift();
+        };
         for (var i = 0; i < parts.length; i++) {
             var line = parts[i].trim();
             if (!line) continue;
+            var nk = normSub(line);
+            if (seenRecent(nk)) continue;
             if (!out.length) {
+                remember(nk);
                 out.push(line);
                 continue;
             }
             var prev = out[out.length - 1];
             if (normSub(prev) === normSub(line)) continue;
             if (isSentenceSuffixDuplicate(prev, line)) {
-                out[out.length - 1] = tightenSuffix(prev, line);
+                var tightened = tightenSuffix(prev, line);
+                out[out.length - 1] = tightened;
+                remember(normSub(tightened));
                 continue;
             }
+            remember(nk);
             out.push(line);
         }
         var shownCur = String(cur || '');
@@ -867,6 +888,26 @@
     // 判重仍设门槛：中文至少 3 字、英文至少 8 个字符且优先多词；
     // 有 startTime/上一段 finalEnd 时，只接受 1.6 秒内到达的片段，
     // 避免把用户隔了很久真的重复说的话吞掉。
+    // 行尾是否是“被空格拆开的同一个词”的上游断词版。
+    // 例：cur 结尾 “Trans lator”、text 为 “Translator”，归一化后相等，
+    // 但字面永远对不上 literal、长度也只有一个词。只从行尾往前凑够归一化
+    // 长度，且凑出来的片段必须真的含空格断点，所以 “Hello” 这类独立新词
+    // 不会被误判成上一句的尾巴。
+    function isSplitWordTail(cur, text) {
+        var c = String(cur || '').replace(/\s+$/, '');
+        var t = String(text || '').trim();
+        if (!c || !t || /\s/.test(t)) return false;
+        var nt = normSub(t);
+        if (!nt || nt.length < 3) return false;
+        if (c.length <= t.length) return false;
+        var tail = '';
+        for (var i = c.length - 1; i >= 0 && normSub(tail).length < nt.length; i--) {
+            tail = c.charAt(i) + tail;
+        }
+        if (normSub(tail) !== nt) return false;
+        return /\s/.test(tail);
+    }
+
     function isSentenceSuffixDuplicate(cur, text, startTime, cutAt) {
         var c = String(cur || '').trim();
         var t = String(text || '').trim();
@@ -877,20 +918,36 @@
         if (nc.slice(-nt.length) !== nt) return false;
         var cjk = /[\u3400-\u9fff]/.test(t);
         var literal = c.slice(-t.length) === t;
-        if (nt.length < (cjk ? 3 : 8)) return false;
-        // 英文只靠归一化后缀时，要求是多词短语；单个单词容易与上一行
-        // 尾部碰巧相同（Hello, Doubao. → Doubao.），不能误吞。
-        if (!cjk && !literal && !/\s/.test(t)) return false;
+        // ★ 2026-12-06 断词修订：上游把同一个英文词从中间断开又重发
+        //   （Trans lator → Translator），归一化后同词、字面永远对不上
+        //   literal、长度也常常只有一个词。这类必须并回上一行，
+        //   否则屏幕上就是“语音读一遍、译文显示两行”。
+        var splitWord = !cjk && isSplitWordTail(c, t);
+        // 中文 2 字（“你好”）、英文短词（“Translator”）都可能是一句的尾巴；
+        // 门槛只用来挡单个字符这种无意义碎片。
+        if (nt.length < (cjk ? 2 : 4)) return false;
+        // 英文只靠归一化后缀时，必须是断词修订或带空格的多词短语；
+        // 单个完整单词容易与上一行尾部碰巧相同（Hello, Doubao. → Doubao.）。
+        if (!cjk && !literal && !splitWord && !/\s/.test(t)) return false;
         // 上一行太长、待判片段又只是它很长一段尾巴时，优先当新句；
-        // 真机这类重复通常只重复句尾的一小段。
-        if (!cjk && nc.length - nt.length > 24) return false;
+        // 真机这类重复通常只重复句尾的一小段。断词修订不受此限。
+        if (!cjk && !splitWord && nc.length - nt.length > 24) return false;
+        // ★ 2026-12-07：只有归一化后缀相同、字面却不相同的片段，如果它自己
+        //   以句末标点收尾、上一行也已经以句末标点收尾，那就是两句各自完整的
+        //   句子，不是同一句的断词修订（Hello, Doubao. → 用户独立说 Dou bao.）。
+        //   这种情况必须另起一行，绝不能被“尾部修订”吞进上一行。
+        var endsStop = function (x) { return /[.!?。！？]["'”’）)\]]*\s*$/.test(String(x).trim()); };
+        if (!literal && endsStop(t) && endsStop(c)) return false;
         if (literal) {
             var before = c.slice(0, c.length - t.length);
             if (/[.!?。！？]["'”’）)\]]*\s*$/.test(before)) return true;
         }
         if (Number.isFinite(startTime) && Number.isFinite(cutAt)) {
             var gap = startTime - cutAt;
-            if (gap < -100 || gap > 1600) return false;
+            // ★ 2026-12-06 负向不设限：同一句的多个 final 会重发“早于上一行
+            //   结束时间”的分句起点（gap 可达 -数秒），那不是新句，必须按重复
+            //   拦下。正向仍只认 1.6 秒内，隔久了才是用户真的重复说同一句。
+            if (gap < -10000 || gap > 1600) return false;
         }
         return true;
     }
@@ -1160,12 +1217,23 @@
         // 已收行后迟到的重复尾句（同一句被上游拆成多段 final）：
         // 无论 startTime 是否变化，都不能在下面再起一行。
         var cutAt = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
+        // ★ 2026-12-07：已收行的最后一行与新片段归一化后完全相同，就是同一句
+        //   被上游又发了一遍（分句边界被切成两片、后一片与上一行末尾一致）。
+        //   直接并回最后一行，绝不能在下一行再显示一遍同样的内容。
+        if (normSub(last.text) === normSub(text)) {
+            if (isFinal) markLineFinal(kind, endTime);
+            renderText(kind);
+            return true;
+        }
         if (isSentenceSuffixDuplicate(last.text, text, startTime, cutAt)) {
             if (isFinal) markLineFinal(kind, endTime);
             renderText(kind);
             return true;
         }
+        // ★ 2026-12-07：整场时间戳都是 0（上游没给 start_time）时没法判断
+        //   “这是同一句的迟到分片”，一律按新句处理，否则每句都并回最后一行。
         if (!Number.isFinite(startTime) || !Number.isFinite(last.start)) return false;
+        if (startTime === 0 && last.start === 0) return false;
         if (Math.abs(startTime - last.start) > 40) return false;
         // 上一句已经收行后，又迟到一个同 startTime 的碎片：
         // 必须并回最后一行，不能另起一行让译文比原文多一截。
@@ -1239,8 +1307,12 @@
                 var lineStart0 = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
                 // startTime 与当前行一致才是同句修订；不同 startTime 是上游
                 // 明确开始的新句，不能再用“后缀/子序列”规则把新句吞掉。
-                var sameSegBeforeFlush = !(Number.isFinite(startTime) && Number.isFinite(lineStart0)) ||
-                    Math.abs(startTime - lineStart0) <= 40;
+                // ★ 2026-12-07：时间戳不可用（缺失，或整场都是 0）时，绝不能默认
+                //   “这就是同一句”。旧写法在这种情况下直接放行后缀/子序列规则，
+                //   于是每一句新话都被当成上一句的修订吞掉，屏幕上一行越滚越长。
+                var hasClock0 = Number.isFinite(startTime) && Number.isFinite(lineStart0) &&
+                    !(startTime === 0 && lineStart0 === 0);
+                var sameSegBeforeFlush = hasClock0 ? Math.abs(startTime - lineStart0) <= 40 : false;
                 var rev = sameSentenceRevision(cur, text, sameSegBeforeFlush);
                 // 字面完全相同 + 已经判定是新的一段（间隔 >1.4s）：
                 // 这是用户真的又说了同一句，必须落成两行，不能被当成修订覆盖。
@@ -1253,12 +1325,27 @@
                     renderText(kind);
                     return;
                 }
-                // ★ 被硬切开的半句：上一行没有句末标点，且这一片紧跟着就来了
-                //   （间隔 < 300ms）。这是服务端在长句中途强制切段留下的碎片，
-                //   不是用户说完了一句。直接并回上一行，用户不必为了它改说话方式。
-                var glued = !/[.!?。！？]\s*$/.test(String(cur).trim()) &&
-                    Number.isFinite(startTime) && Number.isFinite(cutAt) &&
-                    startTime - cutAt >= 0 && startTime - cutAt < 300;
+                // ★ 2026-12-07 根治“说好几句却只有一行”：旧规则只要上一行没有
+                //   句末标点、下一片在 300ms 内到达，就整段并回上一行。客户端短
+                //   停顿桥接会把 0.6 秒内的停顿压成 80ms，于是每一句都满足条件，
+                //   原文和译文被永久粘成一行（真机：豆包 / 大模型 / 大语言模型 /
+                //   你好 全被拼进同一行）。新口径是「有停顿就分行」：
+                //   · 两片之间音频完全连续（< 60ms）= 服务端在连续语音里硬切一刀，
+                //     并回上一行；
+                //   · 只要有停顿（含被桥接的 80ms）= 用户说完了这一句，另起一行；
+                //   · 英文额外要求片段以小写/续接标点开头、上一行停在未收句状态。
+                var nextHead = String(text).trim().charAt(0);
+                var openTail = /[，、：；,;:（(—\-]$/.test(String(cur).trim());
+                var contHead = /^[a-z]/.test(nextHead) || /^[，、,;:）)]/.test(nextHead);
+                var onlyAscii = !/[\u3400-\u9fff]/.test(String(cur) + String(text));
+                // 时间戳不可用（缺失 / 整场为 0）时不能算“音频连续”，
+                // 否则每一句都会被当成硬切碎片拼进上一行。
+                var clockOk = Number.isFinite(startTime) && Number.isFinite(cutAt) &&
+                    cutAt >= 0 && !(startTime === 0 && cutAt === 0);
+                var contGap = clockOk ? startTime - cutAt : NaN;
+                var glued = Number.isFinite(contGap) && contGap >= -20 && contGap < 60 &&
+                    !/[.!?。！？]\s*$/.test(String(cur).trim()) &&
+                    (onlyAscii ? (openTail && contHead) : true);
                 if (glued && rev === '') {
                     var gfull = mergeText(cur, text, sameSegBeforeFlush);
                     if (kind === 'source') V.srcText = gfull; else V.tgtText = gfull;
@@ -1332,10 +1419,21 @@
         // ★ 2026-12-06：同一个 startTime 的 Start 事件只是同句分片的重复
         // 通知，不能把它标成新句；否则下一片译文会被强行换行。
         var lineStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
-        if (Number.isFinite(startTime) && Number.isFinite(lineStart) &&
-            Math.abs(startTime - lineStart) <= 40) {
+        var hasClock = Number.isFinite(startTime) && Number.isFinite(lineStart) &&
+            !(startTime === 0 && lineStart === 0);
+        if (hasClock && Math.abs(startTime - lineStart) <= 40) {
             if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
             return;
+        }
+        // ★ 2026-12-07：上游没给 start_time（整场都是 0）时，靠“当前行是否
+        //   已经收句”区分新句：行已 final 又来了新的 Start，就是下一句；
+        //   行还没 final，则只是同一句分片的重复 Start 通知，不能换行。
+        if (!hasClock) {
+            var finalAt0 = kind === 'source' ? V.srcFinalAt : V.tgtFinalAt;
+            if (!finalAt0) {
+                if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
+                return;
+            }
         }
         // 换行不再看时间间隔，也不立即收行；Start 事件只标记“可能出现了新句”，
         // 真正的切分推迟到正文到达后按 startTime + 文本相似度裁决。

@@ -324,37 +324,49 @@ I18N.add('fr', `
 // ---- 搜索 / 同传设置提示（六语） ----
 I18N.add('zh', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。
+    豆包搜索 API Key|豆包搜索 API Key
     全双工の言語（37 言語）|全双工语言（37 种）
     豆包搜索 API Key（每月 500 次免费）|豆包搜索 API Key（每月 500 次免费）
 `);
 I18N.add('ja', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|方舟/DeepSeek Key とは独立。毎月 500 回無料（Global/Custom 共通）、超過分は 0.020 元/回。豆包次元のネット検索はこの Key のみ使用。
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|公式 wss://openspeech.bytedance.com/api/v4/ast/v2/translate、リソース ID は volc.service_type.10053 固定。空欄なら豆包音声 API Key を使用。
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|エンドポイント：wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|リソース ID は volc.service_type.10053 固定；空欄なら豆包音声 Key にフォールバック。
+    豆包搜索 API Key|豆包検索 API Key
     全双工の言語（37 言語）|全二重の言語（37 言語）
     豆包搜索 API Key（每月 500 次免费）|豆包検索 API Key（毎月 500 回無料）
 `);
 I18N.add('en', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Separate from the Ark/DeepSeek key. 500 free calls per month (shared by Global/Custom), then ¥0.020 per call. Doubao web search uses only this key.
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Official endpoint wss://openspeech.bytedance.com/api/v4/ast/v2/translate; resource ID is fixed to volc.service_type.10053. Leave blank to fall back to the Doubao voice API key.
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|Endpoint: wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|Resource ID is fixed to volc.service_type.10053; leave blank to fall back to the Doubao voice key.
+    豆包搜索 API Key|Doubao Search API Key
     全双工の言語（37 言語）|Full-duplex language (37 languages)
     豆包搜索 API Key（每月 500 次免费）|Doubao Search API Key (500 free/month)
 `);
 I18N.add('ko', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Ark/DeepSeek Key와 별개입니다. 월 500회 무료(Global/Custom 공용), 초과 시 0.020위안/회. 두바오 웹 검색은 이 Key만 사용합니다.
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|공식 wss://openspeech.bytedance.com/api/v4/ast/v2/translate, 리소스 ID는 volc.service_type.10053 고정. 비워 두면 두바오 음성 API Key를 사용합니다.
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|엔드포인트: wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|리소스 ID는 volc.service_type.10053 고정, 비워 두면 두바오 음성 Key를 사용합니다.
+    豆包搜索 API Key|두바오 검색 API Key
     全双工の言語（37 言語）|전이중 언어(37개)
     豆包搜索 API Key（每月 500 次免费）|두바오 검색 API Key(월 500회 무료)
 `);
 I18N.add('ru', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Отдельно от ключа Ark/DeepSeek. 500 бесплатных вызовов в месяц (Global/Custom), далее 0,020 юаня за вызов. Поиск Doubao использует только этот ключ.
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Официальный wss://openspeech.bytedance.com/api/v4/ast/v2/translate; resource ID фиксирован: volc.service_type.10053. Пусто — используется ключ голосового API Doubao.
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|Эндпоинт: wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|Resource ID фиксирован: volc.service_type.10053; пусто — резервный ключ голоса Doubao.
+    豆包搜索 API Key|API-ключ поиска Doubao
     全双工の言語（37 言語）|Полнодуплексный язык (37 языков)
     豆包搜索 API Key（每月 500 次免费）|API-ключ поиска Doubao (500 бесплатно/мес.)
 `);
 I18N.add('fr', `
     独立于方舟/DeepSeek Key。每月 500 次免费（Global/Custom 共用），超出 0.020 元/次。豆包维度联网搜索只走此 Key。|Indépendant de la clé Ark/DeepSeek. 500 appels gratuits par mois (Global/Custom), puis 0,020 ¥ par appel. La recherche Doubao utilise uniquement cette clé.
-    官方 wss://openspeech.bytedance.com/api/v4/ast/v2/translate；资源 ID 固定 volc.service_type.10053。留空则回退使用豆包音声 API Key。|Point de terminaison officiel wss://openspeech.bytedance.com/api/v4/ast/v2/translate ; resource ID fixe volc.service_type.10053. Vide : utilise la clé API vocale Doubao.
+    接口地址：wss://openspeech.bytedance.com/api/v4/ast/v2/translate|Point de terminaison : wss://openspeech.bytedance.com/api/v4/ast/v2/translate
+    资源 ID 固定为 volc.service_type.10053；留空则回退使用豆包语音 Key。|Resource ID fixe : volc.service_type.10053 ; vide : repli sur la clé vocale Doubao.
+    豆包搜索 API Key|Clé API Doubao Search
     全双工の言語（37 言語）|Langue full-duplex (37 langues)
     豆包搜索 API Key（每月 500 次免费）|Clé API Doubao Search (500 gratuits/mois)
 `);

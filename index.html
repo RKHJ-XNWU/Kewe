@@ -7,6 +7,9 @@
     <link rel="icon" type="image/png" href="kewe.png">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%0A%3Cdefs%3E%3CradialGradient%20id%3D%22g%22%20cx%3D%2250%25%22%20cy%3D%2245%25%22%20r%3D%2260%25%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%238b5cf6%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%234c1d95%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%231e1b4b%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%0A%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2248%22%20fill%3D%22url%28%23g%29%22%2F%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23c4b5fd%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%3E%0A%3Cellipse%20cx%3D%2250%22%20cy%3D%2250%22%20rx%3D%2241%22%20ry%3D%2212%22%20transform%3D%22rotate%28-24%2050%2050%29%22%20opacity%3D%220.95%22%2F%3E%0A%3Cellipse%20cx%3D%2250%22%20cy%3D%2250%22%20rx%3D%2241%22%20ry%3D%2212%22%20transform%3D%22rotate%2838%2050%2050%29%22%20opacity%3D%220.55%22%2F%3E%0A%3Cellipse%20cx%3D%2250%22%20cy%3D%2250%22%20rx%3D%2227%22%20ry%3D%228%22%20transform%3D%22rotate%288%2050%2050%29%22%20opacity%3D%220.85%22%2F%3E%0A%3C%2Fg%3E%0A%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%223.2%22%20fill%3D%22%23fde68a%22%2F%3E%0A%3Cpath%20d%3D%22M50%2022%20L53.4%2041%20L72%2044%20L53.4%2047%20L50%2066%20L46.6%2047%20L28%2044%20L46.6%2041%20Z%22%20fill%3D%22%23fbbf24%22%2F%3E%0A%3C%2Fsvg%3E" sizes="any">
     <title>聚维</title>
+    <meta name="mobile-web-app-capable" content="yes">
+    <script src="dsc-host-hop.js?v=20261207-hosthop1"></script>
+    <script src="dsc-title-guard.js?v=20261207-title1"></script>
     <link rel="stylesheet" href="deepseek-chat.css?v=20261206-noautofill1">
     <link rel="stylesheet" href="ds-files.css?v=8">
     <link rel="stylesheet" href="dsc-realtime-video.css?v=20261206-videosubs1">
@@ -14,7 +17,7 @@
     <link rel="stylesheet" href="ds-devtools.css?v=3">
     <link rel="stylesheet" href="dsc-forum.css?v=1">
     <link rel="stylesheet" href="dsc-vocab.css?v=1">
-    <link rel="stylesheet" href="dsc-doubao.css?v=20261206-callsubs1">
+    <link rel="stylesheet" href="dsc-doubao.css?v=20261207-copyfit1">
     <link rel="stylesheet" href="kewe-auth.css?v=20261206-account1">
     <link rel="stylesheet" href="kewe-toplang.css?v=20261123-auth1">
     <link rel="stylesheet" href="dsc-pip.css?v=20261206-fix7">
@@ -45,9 +48,9 @@
         .dsc-model-tab.active { background: #ffffff; color: #4f46e5; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
         .dsc-model-empty { padding: 18px 8px; text-align: center; font-size: 0.8rem; color: #9ca3af; }
     </style>
-    <link rel="stylesheet" href="kewe-ui.css?v=20261205-menufix3">
+    <link rel="stylesheet" href="kewe-ui.css?v=20261207-noslogan1">
     <link rel="stylesheet" href="kewe-empire.css?v=20261126-ustack1">
-    <script src="kewe-auth.js?v=20261206-account1"></script>
+    <script src="kewe-auth.js?v=20261206-noaccount1"></script>
 </head>
 <body>
     <div id="dscTopProbe"></div>
@@ -82,7 +85,7 @@
                 </svg>
             </div>
             <div class="dsc-title-wrap">
-                <div class="dsc-title" id="dscChatTitle">未踏の境地を探る・新版</div>
+                <div class="dsc-title" id="dscChatTitle"></div>
                 <div class="dsc-subtitle" id="dscChatSub">DeepSeek チャット · 左上をタップしてセッション切替</div>
             </div>
             <div class="dsc-toplang">
@@ -232,7 +235,7 @@
                 </div>
                 <div class="dsc-files-search">
                     <div class="wrap">
-                        <input type="text" id="dscFilesSearch" placeholder="ファイル名を検索..." autocomplete="off">
+                        <input type="text" id="dscFilesSearch" name="dsc-files-search" placeholder="ファイル名を検索..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" readonly>
                         <button class="s-clear" id="dscFilesSearchClear">✕</button>
                     </div>
                 </div>
@@ -268,7 +271,7 @@
                     <div class="dsc-settings-sec-title">接続情報</div>
                     <div class="dsc-field">
                         <label for="dscApiKeyInput">DeepSeek API Key</label>
-                        <input type="password" id="dscApiKeyInput" placeholder="sk-..." autocomplete="off">
+                        <input type="password" id="dscApiKeyInput" name="dsc-api-key" placeholder="sk-..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true">
                     </div>
                     <div class="dsc-field">
                         <label for="dscModelSelect">DeepSeek モデル（ds ディメンション · 公式 + カスタム）
@@ -312,7 +315,7 @@
                     </div>
                     <div class="dsc-field">
                         <label for="dscImgKeyInput">画像生成キー <span class="dsc-field-opt">任意</span></label>
-                        <input type="password" id="dscImgKeyInput" placeholder="サードパーティの画像生成キー（空欄可）" autocomplete="off">
+                        <input type="password" id="dscImgKeyInput" name="dsc-img-key" placeholder="サードパーティの画像生成キー（空欄可）" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true">
                     </div>
                 </div>
 
@@ -320,7 +323,7 @@
                     <div class="dsc-settings-sec-title" style="opacity:.55;">リレー設定（停止中 · プライバシー上の懸念により全面停止。DeepSeek / Doubao は影響を受けません）</div>
                     <div class="dsc-field">
                         <label for="dscRelayApiKeyInput">リレー API Key</label>
-                        <input type="password" id="dscRelayApiKeyInput" placeholder="⛔ このチャネルは停止しました" autocomplete="off" disabled aria-disabled="true">
+                        <input type="password" id="dscRelayApiKeyInput" name="dsc-relay-key" placeholder="⛔ このチャネルは停止しました" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" disabled aria-disabled="true">
                     </div>
                     <div class="dsc-field">
                         <label for="dscRelayBaseUrlInput">リレー Base URL（/v1 を含む）</label>
@@ -734,27 +737,27 @@
     <!-- i18n：6 言語対応（既定＝簡体字中国語 zh）。コア→言語パック→AI 言語固定プロンプトの順で読み込む -->
     <script src="i18n/i18n.js?v=20261206-i18nskip1"></script>
     <script src="kewe-toplang.js?v=20261203-i18nfull3"></script>
-    <script src="i18n/locales/ja.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/ja.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/ja-extra.js?v=20261206-i18n5"></script>
-    <script src="i18n/locales/zh.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/zh.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/zh-extra.js?v=20261206-i18n5"></script>
-    <script src="i18n/locales/en.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/en.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/en-extra.js?v=20261206-i18n5"></script>
-    <script src="i18n/locales/ko.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/ko.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/ko-extra.js?v=20261206-i18n5"></script>
-    <script src="i18n/locales/ru.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/ru.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/ru-extra.js?v=20261206-i18n5"></script>
-    <script src="i18n/locales/fr.js?v=20261206-i18n5"></script>
+    <script src="i18n/locales/fr.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/fr-extra.js?v=20261206-i18n5"></script>
     <script src="i18n/locales/ds-devtools.js?v=20261124-1"></script>
     <script src="i18n/locales/download.js?v=20261124-1"></script>
-    <script src="i18n/locales/dsc-doubao.js?v=20261206-fix7"></script>
+    <script src="i18n/locales/dsc-doubao.js?v=20261207-copyfit1"></script>
     <script src="i18n/locales/dsc-pip.js?v=20261206-fix7"></script>
     <script src="i18n/locales/fixes.js?v=20261203-callfix1"></script>
     <script src="i18n/ai-prompts.js?v=20261123-1"></script>
-    <script src="ds-files.js?v=20261202-i18n2"></script>
+    <script src="ds-files.js?v=20261206-noautofill1"></script>
     <script src="ds-devtools.js?v=20261124-i18n1"></script>
-    <script src="deepseek-chat.js?v=20261206-noautofill1"></script>
+    <script src="deepseek-chat.js?v=20261207-noslogan1"></script>
     <script src="dsc-control-center.js?v=20261203-i18nfull3"></script>
 
     <!-- ★ データ復元：完全用内联脚本接管，不改 deepseek-chat.js -->
@@ -1033,7 +1036,7 @@
 <script src="dsc-vocab.js?v=20261203-i18nfull3"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-pip.js?v=20261206-videopip1"></script>
-<script src="dsc-doubao.js?v=20261206-callsubs1"></script>
+<script src="dsc-doubao.js?v=20261207-copyfit1"></script>
 <script src="audio-pcm.js?v=20261206-videopip1"></script>
 <script src="kewe-voice-out.js?v=20261206-callstable1"></script>
 <script src="dsc-realtime-video.js?v=20261206-videopip1"></script>
@@ -1062,7 +1065,7 @@
     <script src="dsc-doubao-plugins.js?v=13"></script>
 <script src="dsc-ja-fix.js?v=20261123-perf1"></script>
 <script src="dsc-duplex.js?v=20261206-callstable1"></script>
-<script src="dsc-interpret.js?v=20261206-astdedup4"></script>
+<script src="dsc-interpret.js?v=20261207-onesentence1"></script>
 <script src="kewe-empire.js?v=20261126-ustack1"></script>
 </body>
 </html>

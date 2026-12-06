@@ -754,15 +754,18 @@ test('真机截图：同传重复尾句和断词修订都不再另起一行', ()
     T.appendText('source', '豆包你好，同传译', true, 1200, 0);
     T.beginLine('source', 1400);
     T.appendText('source', '大模型语言', true, 3000, 1400);
+    // 2026-12-07 产品口径变更：上游给了新的 Start（1400），就是新的一句，
+    // 必须另起一行 —— 「用户说一句、屏幕显一行」。旧版把这种无标点续段并回
+    // 上一行，真机上就出现「说了好几句、屏幕只有一行」。
     T.beginLine('source', 3400);
     T.appendText('source', '大模型语言', true, 4200, 3400);
-    assert.strictEqual(V.srcText, '豆包你好，同传译大模型语言',
-        '中文无标点尾句重复时不能把当前行换成重复片段，实际=' + V.srcText);
+    assert.strictEqual(V.srcText, '大模型语言',
+        '同一句被重复分片时只保留一条，不能再叠一遍，实际=' + V.srcText);
     T.flushCurrent('source');
-    assert.strictEqual(V.srcHist, '豆包你好，同传译大模型语言\n',
-        '中文尾句不能落成第二行，实际=' + V.srcHist.replace(/\n/g, '|'));
-    assert.strictEqual(T.visibleSubtitle('source'), '豆包你好，同传译大模型语言\n',
-        '渲染快照不能把中文重复尾句带进 DOM');
+    assert.strictEqual(V.srcHist, '豆包你好，同传译\n大模型语言\n',
+        '每个 Start 一段、重复片段不重复落行，实际=' + V.srcHist.replace(/\n/g, '|'));
+    assert.strictEqual(T.visibleSubtitle('source'), '豆包你好，同传译\n大模型语言\n',
+        '渲染快照应为两行且无重复');
 
     T.beginLine('translation', 0);
     T.appendText('translation', 'Hello, Doubao. Sim ult aneous interpretation', true, 1200, 0);
@@ -928,17 +931,90 @@ test('译文行数不会超过原文，多出的碎片并回上一行', () => {
 });
 
 
-test('被硬切开的半句自动并回上一行，不逼用户改说话方式', () => {
+test('被硬切开的半句（音频连续、无停顿）自动并回上一行', () => {
+    // 只有「上一片结束 → 这一片开始」之间完全没有停顿（< 60ms）时才合并：
+    // 那是服务端在连续语音流里硬切了一刀，不是用户说完了。
     V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
     V.srcLast = V.tgtLast = null;
+    V.srcFinalAt = 0; V.srcFinalEnd = -1;
     T.beginLine('source', 0);
     T.appendText('source', '这是一句还没说完的话', true, 1500, 0);
-    T.flushCurrent === 'function'; // no-op guard
-    T.beginLine('source', 1600);
-    T.appendText('source', '后半截到了。', true, 1900, 1600);
+    T.beginLine('source', 1520);
+    T.appendText('source', '后半截到了。', true, 1900, 1520);
     T.flushCurrent('source');
     var lines = V.srcHist.split('\n').filter(function (x) { return x.trim(); });
-    assert.strictEqual(lines.length, 1, '硬切碎片必须合成一行');
+    assert.strictEqual(lines.length, 1, '连续音频的硬切碎片必须合成一行');
+});
+
+test('说一句显一行：有停顿的下一句必须另起一行', () => {
+    // 2026-12-07 真机：连续说「豆包」「大模型」「大语言模型」「你好」，每个
+    // 片段都是一个独立 Start、中间都有停顿，屏幕却把它们拼成一行
+    // 「豆包大模型大语言模型你好」。现在只要有停顿就分行。
+    V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
+    V.srcLast = V.tgtLast = null;
+    V.srcSegStart = V.tgtSegStart = NaN;
+    V.srcFinalAt = V.tgtFinalAt = 0;
+    V.srcFinalEnd = V.tgtFinalEnd = -1;
+    V.srcPendingNew = V.tgtPendingNew = false;
+    V.srcRepeatArmed = V.tgtRepeatArmed = false;
+    var segs = [['豆包', 0, 800], ['大模型', 1000, 1800], ['大语言模型', 2000, 2800], ['你好', 3000, 3600]];
+    for (var i = 0; i < segs.length; i++) {
+        T.beginLine('source', segs[i][1]);
+        T.appendText('source', segs[i][0], true, segs[i][2], segs[i][1]);
+    }
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '豆包\n大模型\n大语言模型\n你好\n',
+        '四句必须四行，实际=' + V.srcHist.replace(/\n/g, '|'));
+});
+
+test('译文同样一句一行，不把多句拼成一行', () => {
+    V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
+    V.srcLast = V.tgtLast = null;
+    V.srcSegStart = V.tgtSegStart = NaN;
+    V.srcFinalAt = V.tgtFinalAt = 0;
+    V.srcFinalEnd = V.tgtFinalEnd = -1;
+    V.srcPendingNew = V.tgtPendingNew = false;
+    V.srcRepeatArmed = V.tgtRepeatArmed = false;
+    var segs = [['Doubao large model', 0, 800], ['large language model', 1000, 1800],
+        ['Hello', 2000, 2600]];
+    for (var i = 0; i < segs.length; i++) {
+        T.beginLine('translation', segs[i][1]);
+        T.appendText('translation', segs[i][0], true, segs[i][2], segs[i][1]);
+    }
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist, 'Doubao large model\nlarge language model\nHello\n',
+        '译文三句必须三行，实际=' + V.tgtHist.replace(/\n/g, '|'));
+});
+
+test('近处重复的整行被压掉，隔了几行真的重复照常显示', () => {
+    V.srcHist = '好的。\n打开设置。\n好的。\n';
+    V.srcText = '';
+    assert.strictEqual(T.visibleSubtitle('source'), '好的。\n打开设置。\n',
+        '隔一行重发的同一句不能再上屏');
+
+    V.srcHist = '好的。\n打开设置。\n再点确认。\n继续。\n保存。\n退出。\n好的。\n';
+    var shown = T.visibleSubtitle('source').split('\n').filter(function (x) { return x.trim(); });
+    assert.strictEqual(shown.length, 7, '隔了五行的同一句是用户真的又说了一遍，必须显示，实际=' + shown.length);
+});
+
+test('上游不给 start_time（全程 0）时依然一句一行', () => {
+    // 时间戳不可用时，旧逻辑把每个 startTime 都当成“同一句”，于是永远不换行；
+    // 现在以“上一行是否已收句”为准，缺时间戳也必须分行。
+    V.srcHist = V.tgtHist = ''; V.srcText = V.tgtText = '';
+    V.srcLast = V.tgtLast = null;
+    V.srcSegStart = V.tgtSegStart = NaN;
+    V.srcFinalAt = V.tgtFinalAt = 0;
+    V.srcFinalEnd = V.tgtFinalEnd = -1;
+    V.srcPendingNew = V.tgtPendingNew = false;
+    T.beginLine('source', 0);
+    T.appendText('source', '第一句话', true, 0, 0);
+    T.beginLine('source', 0);
+    T.appendText('source', '第二句话', true, 0, 0);
+    T.beginLine('source', 0);
+    T.appendText('source', '第三句话', true, 0, 0);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '第一句话\n第二句话\n第三句话\n',
+        '缺时间戳也要分行，实际=' + V.srcHist.replace(/\n/g, '|'));
 });
 
 test('字幕卡片会把最新译文滚进可视区，而不是只滚文本节点', () => {

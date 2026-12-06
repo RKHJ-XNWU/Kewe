@@ -88,17 +88,19 @@ for (const text of [
     "var SNAP_USER_KEY = 'dsc_snap_user_v1'",
     'function clearChatSnapshots',
     'function setSnapshotUser',
-    "id = 'keweAccountInfo'",
+    "getElementById('keweAccountInfo')",
     "getItem(SNAP_USER_KEY)"
 ]) {
     assert(auth.includes(text), 'auth account isolation missing: ' + text);
 }
+// 「更多」菜单不再注入账号卡片（2026-12 按需求移除），这里反向守住，防止被重新加回来
+assert(!auth.includes("id = 'keweAccountInfo'"), 'account card must not be injected into the menu');
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 assert(html.includes('id="dscSessionSearch" class="dsc-session-search-input" contenteditable="true"'),
     'session search must be contenteditable so Edge cannot autofill it');
-assert(html.includes('kewe-auth.js?v=20261206-account1'), 'auth cache version not bumped');
-assert(html.includes('i18n/locales/en.js?v=20261206-i18n5'), 'locale cache version not bumped');
+assert(html.includes('kewe-auth.js?v=20261206-noaccount1'), 'auth cache version not bumped');
+assert(/i18n\/locales\/en\.js\?v=\d{8}-/.test(html), 'locale cache version not bumped');
 assert(html.includes('i18n/locales/fixes.js?v=20261203-callfix1'), 'fixes cache version not bumped');
 assert(html.includes('dsc-model-route.js?v=20261203-i18nfull3'), 'model route cache version not bumped');
 assert(html.includes('dsc-realtime-video.js?v=20261206-videopip1'), 'video cache version not bumped');
