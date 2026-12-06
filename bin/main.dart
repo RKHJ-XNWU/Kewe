@@ -144,6 +144,7 @@ void registerRoutes() {
   _register('/api/doubao/tts', handleDbTts);
   _register('/api/doubao/tts/raw', handleDbTtsRaw);
   _register('/api/doubao/tts/speak', handleDbTtsSpeak);
+  _register('/api/doubao/tts/status', handleDbTtsStatus);
   _register('/api/doubao/tts/stop', handleDbTtsStop);
   _register('/api/doubao/seed-audio', handleDbSeedAudio);
   _register("/api/doubao/audio-generate", handleDbAudioGenerate);

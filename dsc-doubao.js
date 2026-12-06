@@ -4911,7 +4911,7 @@ var EDGE_VOICE_POOL = {
     //        （音频被自动播放策略静默拦截、mp3 分片追加失败导致无声），
     //        现按要求回退到最稳妥的落盘播放，行为可预期、出错能看见。
     // ------------------------------------------------------------
-    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0, objectUrl: '', token: 0 };
+    var TRANS_AUDIO = { audio: null, text: '', voice: '', backend: false, restore: null, startedAt: 0, objectUrl: '', token: 0, btn: null };
 
     /// 停掉通话中正在播放的人声（换新语音前必须先停，避免两段叠在一起）
     function stopCallAudio() {
@@ -4963,6 +4963,61 @@ var EDGE_VOICE_POOL = {
         TRANS_AUDIO.restore = null;
         TRANS_AUDIO.startedAt = 0;
         TRANS_AUDIO.objectUrl = '';
+        TRANS_AUDIO.btn = null;
+    }
+
+    /// 翻译朗读真正开始播放：按钮切到“播放中”，并允许再次点击停止。
+    function transPlaying(btn) {
+        if (!btn) return;
+        btn.innerHTML = '▶ ' + T('msg_speak_playing');
+        btn.classList.add('is-playing');
+        btn.disabled = false;
+    }
+
+    /// 后端播放结束/失败：恢复按钮，清掉本轮状态。
+    function transFinishBackend(token) {
+        if (token !== TRANS_AUDIO.token) return;
+        var restore = TRANS_AUDIO.restore;
+        var url = TRANS_AUDIO.objectUrl;
+        TRANS_AUDIO.audio = null;
+        TRANS_AUDIO.backend = false;
+        TRANS_AUDIO.restore = null;
+        TRANS_AUDIO.startedAt = 0;
+        TRANS_AUDIO.text = '';
+        TRANS_AUDIO.voice = '';
+        TRANS_AUDIO.objectUrl = '';
+        TRANS_AUDIO.btn = null;
+        if (url) {
+            try { URL.revokeObjectURL(url); } catch (e) {}
+        }
+        if (restore) {
+            try { restore(); } catch (e) {}
+        }
+    }
+
+    /// /tts/speak 返回只代表播放器启动，不能当读完；轮询后端状态。
+    function waitTransBackend(token) {
+        var misses = 0;
+        function tick() {
+            if (token !== TRANS_AUDIO.token) return;
+            api('/tts/status').then(function (d) {
+                if (token !== TRANS_AUDIO.token) return;
+                if (!d || d.playing !== true) {
+                    transFinishBackend(token);
+                    return;
+                }
+                setTimeout(tick, 450);
+            }).catch(function () {
+                if (token !== TRANS_AUDIO.token) return;
+                misses++;
+                if (misses >= 3) {
+                    transFinishBackend(token);
+                    return;
+                }
+                setTimeout(tick, 500);
+            });
+        }
+        setTimeout(tick, 300);
     }
 
     /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
@@ -5014,23 +5069,33 @@ var EDGE_VOICE_POOL = {
             }
         } catch (eP) {}
         if (!remaining) {
-            st.backend = true;
+            // 已经在页面里读完了：直接恢复按钮，不要无意义地启动后端。
             try { st.audio.pause(); } catch (e0) {}
-            try { if (typeof st.restore === 'function') st.restore(); } catch (e2) {}
+            transFinishBackend(st.token);
             return;
         }
         st.backend = true;
         st.text = remaining;
         try { st.audio.pause(); } catch (e) {}
-        try { if (typeof st.restore === 'function') st.restore(); } catch (e2) {}
+        var token = st.token;
         try {
             api('/tts/speak', {
                 method: 'POST',
                 body: { text: remaining, voice: st.voice }
             }).then(function (d) {
-                if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
+                if (token !== TRANS_AUDIO.token) return;
+                if (!d || !d.success) {
+                    toast(T('音声の再生に失敗しました'), 'error');
+                    transFinishBackend(token);
+                    return;
+                }
+                // 后端已启动，不能立刻 restore，否则按钮会停在“加载中”。
+                transPlaying(st.btn);
+                waitTransBackend(token);
             }).catch(function () {
+                if (token !== TRANS_AUDIO.token) return;
                 toast(T('音声の再生に失敗しました'), 'error');
+                transFinishBackend(token);
             });
         } catch (e3) {}
     }
@@ -5042,6 +5107,17 @@ var EDGE_VOICE_POOL = {
 
     /// 朗读翻译结果：内存直传 → Blob URL 播放（服务端不落盘）
     window.dscSpeakTrans = function (btn, text, lang) {
+        // 同一个按钮正在播放/后端朗读：第二次点击是“停止”，
+        // 不能又合成一遍，更不能把按钮永久锁在加载态。
+        if (TRANS_AUDIO.btn === btn &&
+            (TRANS_AUDIO.audio || TRANS_AUDIO.backend)) {
+            var prevRestore = TRANS_AUDIO.restore;
+            stopTransAudio();
+            if (prevRestore) {
+                try { prevRestore(); } catch (e) {}
+            }
+            return;
+        }
         var orig = btn.innerHTML;
         btn.innerHTML = T('⏳ 読み込み中...');
         btn.classList.add('is-playing');
@@ -5057,26 +5133,31 @@ var EDGE_VOICE_POOL = {
         // 用户连续点几行、或在加载中关闭翻译页时，迟到返回的 Blob 不能再出声。
         stopTransAudio(false);
         var token = ++TRANS_AUDIO.token;
+        TRANS_AUDIO.btn = btn;
+        TRANS_AUDIO.restore = restore;
+        TRANS_AUDIO.text = text;
+        TRANS_AUDIO.voice = useVoice;
         // ★ 页面已在后台：不要再走 <audio>（会被系统立刻掐掉），
         //   直接让 Termux 侧合成并播放，切回前台也能听到尾音。
         //   Termux 侧仍写 .tts_tmp，但播放结束/停止/启动时都会清理。
         if (typeof document !== 'undefined' && document.hidden) {
-            stopTransAudio();
-            token = ++TRANS_AUDIO.token;
             TRANS_AUDIO.backend = true;
-            TRANS_AUDIO.text = text;
-            TRANS_AUDIO.voice = useVoice;
             api('/tts/speak', {
                 method: 'POST',
                 body: { text: text, voice: useVoice, lang: lang }
             }).then(function (d) {
                 if (token !== TRANS_AUDIO.token) return;
-                if (!d || !d.success) toast(T('音声の再生に失敗しました'), 'error');
-                restore();
+                if (!d || !d.success) {
+                    toast(T('音声の再生に失敗しました'), 'error');
+                    transFinishBackend(token);
+                    return;
+                }
+                transPlaying(btn);
+                waitTransBackend(token);
             }).catch(function (e) {
                 if (token !== TRANS_AUDIO.token) return;
                 toast(T('音声生成に失敗：{0}', e.message), 'error');
-                restore();
+                transFinishBackend(token);
             });
             return;
         }
@@ -5094,6 +5175,11 @@ var EDGE_VOICE_POOL = {
             TRANS_AUDIO.backend = false;
             TRANS_AUDIO.restore = restore;
             TRANS_AUDIO.startedAt = Date.now();
+            TRANS_AUDIO.btn = btn;
+            audio.onplaying = function () {
+                if (token !== TRANS_AUDIO.token) return;
+                transPlaying(btn);
+            };
             audio.onended = function () {
                 if (token !== TRANS_AUDIO.token) return;
                 stopTransAudio();
@@ -5105,7 +5191,11 @@ var EDGE_VOICE_POOL = {
                 toast(T('音声の読み込みに失敗しました。しばらくしてから再試行してください'), 'error');
                 restore();
             };
-            audio.play().catch(function () {
+            audio.play().then(function () {
+                // 部分 WebView 不派发 onplaying，play() resolve 也代表开始出声。
+                if (token !== TRANS_AUDIO.token) return;
+                transPlaying(btn);
+            }).catch(function () {
                 if (token !== TRANS_AUDIO.token) return;
                 stopTransAudio();
                 toast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
@@ -5114,7 +5204,7 @@ var EDGE_VOICE_POOL = {
         }).catch(function (e) {
             if (token !== TRANS_AUDIO.token) return;
             toast(T('音声生成に失敗：{0}', e.message), 'error');
-            restore();
+            transFinishBackend(token);
         });
     };
 

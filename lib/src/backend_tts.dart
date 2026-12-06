@@ -16,6 +16,7 @@
 // ============================================================
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'globals.dart';
@@ -39,6 +40,13 @@ class BackendTts {
   static bool _mediaPlayer = false;
   static Timer? _cleanupTimer;
   static Timer? _janitor;
+  // 播放状态给前端轮询用：/tts/speak 是“启动播放”就返回，不能靠它判断读完。
+  static bool _playing = false;
+  static String _player = '';
+  static int _startedAtMs = 0;
+  static int _durationMs = 0;
+  static Timer? _mediaInfoTimer;
+  static bool _infoBusy = false;
 
   static Future<String?> _which(String bin) async {
     try {
@@ -104,6 +112,20 @@ class BackendTts {
     if (cleanDir && !gone) await _removeEmptyTempDir();
   }
 
+  /// 前端按钮状态轮询：`/tts/speak` 只代表播放器已启动，
+  /// 不代表读完；必须由这里报告真实播放是否仍在进行。
+  static Map<String, dynamic> status() {
+    final elapsed = _startedAtMs > 0
+        ? DateTime.now().millisecondsSinceEpoch - _startedAtMs
+        : 0;
+    return <String, dynamic>{
+      'playing': _playing,
+      'player': _player,
+      'durationMs': _durationMs,
+      'elapsedMs': elapsed < 0 ? 0 : elapsed,
+    };
+  }
+
   /// 进程内兜底巡检：每 5 分钟清一次孤儿文件。
   /// 正在播放（_proc/_mediaPlayer/_file 非空）时跳过，绝不打断当前朗读。
   static void startJanitor() {
@@ -166,20 +188,167 @@ class BackendTts {
     }
   }
 
-  /// termux-media-player 的 play 命令会立刻返回，没有播放结束回调；
-  /// Edge TTS 固定 24kHz/48kbps，按 6000 B/s 估算实际时长，
-  /// 再加 3 秒释放余量。旧实现按 16kbps（/2000）估算，会把文件多留 3 倍时长，
-  /// 用户看到的就是「读完很久 .tts_tmp 还在」。
-  static void _scheduleCleanup(String path, int bytes) {
+  /// termux-media-player 的 play 命令会立刻返回，没有播放结束回调。
+  /// 旧实现按“字节 / 6000 B/s + 3 秒”估算后直接 stop，估算偏短就会
+  /// 在读到一半时把播放器掐掉（用户看到的就是“读到一半卡住”）。
+  /// 现在正常结束交给 `info` 轮询判断；定时器只做 info 不可用时的长兜底。
+  static Future<Map<String, dynamic>?> _mediaPlayerInfo() async {
+    try {
+      final r = await Process.run(
+        'termux-media-player',
+        const <String>['info'],
+      ).timeout(const Duration(milliseconds: 1500));
+      if (r.exitCode != 0) return null;
+      final raw = '${r.stdout}'.trim();
+      if (raw.isEmpty) return null;
+      final begin = raw.indexOf('{');
+      final end = raw.lastIndexOf('}');
+      if (begin >= 0 && end > begin) {
+        try {
+          final v = jsonDecode(raw.substring(begin, end + 1));
+          if (v is Map) {
+            final out = <String, dynamic>{};
+            v.forEach((k, val) => out['$k'] = val);
+            return out;
+          }
+        } catch (_) {}
+      }
+      // 旧版 Termux:API 的 info 是纯文本：
+      //   Status: Playing
+      //   Current Position: 00:27 / 13:39
+      // 这里一并兼容；否则只能等长兜底，读完后文件会多留两分钟。
+      final stateMatch =
+          RegExp(r'Status:\s*([A-Za-z]+)', caseSensitive: false).firstMatch(raw);
+      final posMatch = RegExp(
+        r'Current Position:\s*([0-9:]+)\s*/\s*([0-9:]+)',
+        caseSensitive: false,
+      ).firstMatch(raw);
+      if (stateMatch == null && posMatch == null &&
+          !raw.toLowerCase().contains('no track')) {
+        return null;
+      }
+      final out = <String, dynamic>{};
+      if (raw.toLowerCase().contains('no track')) {
+        out['state'] = 'stopped';
+      } else if (stateMatch != null) {
+        out['state'] = stateMatch.group(1)!.toLowerCase();
+      }
+      if (posMatch != null) {
+        out['current_position'] = _clockMs(posMatch.group(1)!);
+        out['duration'] = _clockMs(posMatch.group(2)!);
+      }
+      return out;
+    } catch (_) {}
+    return null;
+  }
+
+  static int _intOf(dynamic v) {
+    if (v is num) return v.round();
+    return int.tryParse('${v ?? ''}') ?? 0;
+  }
+
+  /// mm:ss / hh:mm:ss → 毫秒。
+  static int _clockMs(String s) {
+    final parts = s.split(':').map((x) => int.tryParse(x) ?? 0).toList();
+    if (parts.isEmpty) return 0;
+    var secs = 0;
+    for (final p in parts) {
+      secs = secs * 60 + p;
+    }
+    return secs * 1000;
+  }
+
+  static Future<void> _finishMediaPlayer(String path) async {
+    // 只收尾“当前正在播的这个文件”。旧 info 轮询可能在 await 期间
+    // 已经切到下一段朗读；此时 _mediaPlayer 仍为 true，但 _file 已是
+    // 新文件，绝不能把新朗读 stop 掉。
+    if (_file != path) return;
+    _mediaInfoTimer?.cancel();
+    _mediaInfoTimer = null;
     _cleanupTimer?.cancel();
-    final secs = (bytes / 6000).ceil() + 3;
-    _cleanupTimer = Timer(Duration(seconds: secs.clamp(5, 7200)), () async {
-      if (_file != path) return;
-      await _stopPlaybackOnly();
-      _file = '';
-      _files.remove(path);
-      await _removeFile(path);
+    _cleanupTimer = null;
+    _playing = false;
+    _player = '';
+    _startedAtMs = 0;
+    _durationMs = 0;
+    await _stopPlaybackOnly();
+    if (_file == path) _file = '';
+    _files.remove(path);
+    await _removeFile(path);
+  }
+
+  /// 轮询 termux-media-player info：state=stopped/idle/completed/ended
+  /// 或 position 到达 duration 才算真正读完。info 不可用时绝不猜结束、
+  /// 更不会提前 stop；只把按钮状态落下，文件交给长兜底清理。
+  static void _pollMediaPlayerInfo(String path, int durationMs) {
+    _mediaInfoTimer?.cancel();
+    var misses = 0;
+    _mediaInfoTimer =
+        Timer.periodic(const Duration(milliseconds: 700), (t) async {
+      if (!_mediaPlayer || _file != path) {
+        t.cancel();
+        return;
+      }
+      if (_infoBusy) return;
+      _infoBusy = true;
+      final info = await _mediaPlayerInfo();
+      _infoBusy = false;
+      // 等待 info 期间可能已经切到下一段；旧轮询绝不能碰新播放的状态。
+      if (!_mediaPlayer || _file != path) {
+        t.cancel();
+        return;
+      }
+      if (info == null) {
+        misses++;
+        // info 不可用时不能凭“查不到”就判定读完：至少等到估算时长
+        // 过去（+1.5 秒余量），否则长音频会在十几秒后被误恢复成“朗读”。
+        final elapsed = _startedAtMs > 0
+            ? DateTime.now().millisecondsSinceEpoch - _startedAtMs
+            : 0;
+        if (misses >= 3 && elapsed >= durationMs + 1500) {
+          _playing = false;
+        }
+        return;
+      }
+      misses = 0;
+      final state = '${info['state'] ?? info['status'] ?? ''}'.trim().toLowerCase();
+      final pos = _intOf(info['current_position'] ?? info['position']);
+      final dur = _intOf(info['duration'] ?? info['total']);
+      // 刚调用 play 的前 1.5 秒，MediaPlayer 可能还没进入 playing，
+      // info 会短暂返回 idle/stopped；此时绝不能把它当成“已读完”而 stop。
+      final elapsed = _startedAtMs > 0
+          ? DateTime.now().millisecondsSinceEpoch - _startedAtMs
+          : 0;
+      if (elapsed < 1500) return;
+      final terminal = state == 'completed' ||
+          state == 'ended' ||
+          state == 'error';
+      final idle = state == 'stopped' || state == 'idle';
+      // idle/stopped 至少等到估算时长过去才算结束；这样即使 info 在
+      // 启动阶段短暂报 idle，也不会把刚开头的朗读掐掉。
+      final ended = terminal || (idle && elapsed >= durationMs + 1500);
+      final reachedEnd =
+          dur > 0 && pos >= dur - 300 && elapsed >= (durationMs - 2000).clamp(1000, 7200000);
+      if (ended || reachedEnd) {
+        t.cancel();
+        _mediaInfoTimer = null;
+        await _finishMediaPlayer(path);
+      }
     });
+  }
+
+  static void _scheduleCleanup(String path, int durationMs) {
+    _cleanupTimer?.cancel();
+    // info 可用时会在真实结束后立即收尾；这里只兜底 info 不可用的情况，
+    // 必须晚于音频时长，绝不能在读到一半时 stop。
+    _cleanupTimer = Timer(
+      Duration(milliseconds: (durationMs + 120000).clamp(15000, 7200000)),
+      () async {
+        if (_file != path || !_mediaPlayer) return;
+        await _finishMediaPlayer(path);
+      },
+    );
+    _pollMediaPlayerInfo(path, durationMs);
   }
 
   /// 只停播放器，不动文件清单；stop() 与定时清理共用。
@@ -219,6 +388,12 @@ class BackendTts {
     _seq++;
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
+    _mediaInfoTimer?.cancel();
+    _mediaInfoTimer = null;
+    _playing = false;
+    _player = '';
+    _startedAtMs = 0;
+    _durationMs = 0;
     await _stopPlaybackOnly();
     final paths = <String>{..._files, if (_file.isNotEmpty) _file};
     _file = '';
@@ -249,7 +424,6 @@ class BackendTts {
       final t = seg.text.trim();
       if (t.isEmpty) continue;
       clean.add(BackendTtsSegment(text: t, voice: seg.voice.trim()));
-      if (clean.length >= 40) break;   // 防御超长队列，避免一次请求卡太久
     }
     if (clean.isEmpty) {
       return const BackendTtsResult(false, 'empty_text', '没有可朗读的文本');
@@ -257,7 +431,7 @@ class BackendTts {
     await stop();
     final id = _seq;
 
-    final bytes = <int>[];
+    final parts = <List<int>?>[];
     var okCount = 0;
     var failCount = 0;
     for (final seg in clean) {
@@ -278,20 +452,58 @@ class BackendTts {
       }
       if (!ok || buf.length < 200) {
         failCount++;
-        logp('⚠️ 后端朗读分段失败（${seg.text.length} 字，voice=${seg.voice}），继续后续段');
+        parts.add(null);
+        logp('⚠️ 后端朗读分段失败（${seg.text.length} 字，voice=${seg.voice}），稍后补试');
         continue;
       }
-      // Edge 每段都是独立 mp3，各自带 ID3 头；直接首尾相接会让
-      // 部分解码器在流中间重置。只剥标签，不重编码、不丢音频帧。
-      bytes.addAll(_stripMp3Id3(buf));
+      parts.add(_stripMp3Id3(buf));
       okCount++;
+    }
+
+    // 第一轮失败的分段串行补试一次，仍失败则明确报错。
+    // 绝不能把缺口静默跳过：那会让用户听到“读到一半就没了”，
+    // 却不知道少的是哪一段。宁可提示失败让用户重读。
+    if (failCount > 0) {
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i] != null) continue;
+        if (id != _seq) {
+          return const BackendTtsResult(false, 'cancelled', '朗读已被新的请求取消');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        final buf = <int>[];
+        var ok = false;
+        try {
+          ok = await synthesizeEdgeTts(clean[i].text, clean[i].voice, (chunk) async {
+            buf.addAll(chunk);
+          });
+        } catch (e) {
+          logp('⚠️ 后端朗读补试异常（voice=${clean[i].voice}）：$e');
+        }
+        if (id != _seq) {
+          return const BackendTtsResult(false, 'cancelled', '朗读已被新的请求取消');
+        }
+        if (ok && buf.length >= 200) {
+          parts[i] = _stripMp3Id3(buf);
+          failCount--;
+          okCount++;
+        }
+      }
+    }
+    if (failCount > 0) {
+      logp('⚠️ 后端朗读有 $failCount/${clean.length} 段补试仍失败，取消本次朗读');
+      return BackendTtsResult(
+        false,
+        'edge_synthesis_failed',
+        '有 $failCount/${clean.length} 段语音合成失败，本次朗读已取消，请重试',
+      );
+    }
+    final bytes = <int>[];
+    for (final p in parts) {
+      if (p != null) bytes.addAll(p);
     }
     if (bytes.length < 200) {
       return BackendTtsResult(
           false, 'edge_synthesis_failed', '语音合成失败（${bytes.length} 字节）');
-    }
-    if (failCount > 0) {
-      logp('⚠️ 后端朗读有 $failCount/${clean.length} 段合成失败，已播放其余段');
     }
 
     final dir = Directory('$DATA_DIR/.tts_tmp');
@@ -309,6 +521,8 @@ class BackendTts {
     }
     _file = file.path;
     _files.add(file.path);
+    // Edge 固定 24kHz/48kbps：6000 B/s = 6 B/ms。
+    final durationMs = (bytes.length / 6).round().clamp(1000, 7200000).toInt();
 
     // 1) termux-media-player：走 Android 原生 MediaPlayer，不依赖
     //    PulseAudio，切后台/锁屏不会被 sox/ffplay 的音频连接错误打断。
@@ -332,15 +546,23 @@ class BackendTts {
           return const BackendTtsResult(false, 'cancelled', '朗读已被新的请求取消');
         }
         if (r.exitCode == 0) {
+          _playing = true;
+          _player = 'termux-media-player';
+          _startedAtMs = DateTime.now().millisecondsSinceEpoch;
+          _durationMs = durationMs;
           logp('🔊 后端朗读开始（termux-media-player，${bytes.length} 字节，'
-              '$okCount 段）');
-          _scheduleCleanup(file.path, bytes.length);
+              '$okCount 段，约 ${(durationMs / 1000).toStringAsFixed(1)} 秒）');
+          _scheduleCleanup(file.path, durationMs);
           return const BackendTtsResult(true, '', 'termux-media-player');
         }
         _mediaPlayer = false;
+        _playing = false;
+        _player = '';
         logp('⚠️ termux-media-player 退出码 ${r.exitCode}：${r.stderr}');
       } catch (e) {
         _mediaPlayer = false;
+        _playing = false;
+        _player = '';
         try {
           await Process.run(mp, const <String>['stop'])
               .timeout(const Duration(seconds: 2));
@@ -376,22 +598,33 @@ class BackendTts {
         }
         p.stdout.drain<void>().catchError((_) {});
         p.stderr.drain<void>().catchError((_) {});
+        _playing = true;
+        _player = 'ffplay';
+        _startedAtMs = DateTime.now().millisecondsSinceEpoch;
+        _durationMs = durationMs;
         unawaited(p.exitCode.then((_) async {
           if (!identical(_proc, p)) return;
           _proc = null;
+          _playing = false;
+          _player = '';
           final f = _file;
           _file = '';
           await _removeFile(f);
         }));
-        logp('🔊 后端朗读开始（ffplay，${bytes.length} 字节，$okCount 段）');
+        logp('🔊 后端朗读开始（ffplay，${bytes.length} 字节，$okCount 段，'
+            '约 ${(durationMs / 1000).toStringAsFixed(1)} 秒）');
         return const BackendTtsResult(true, '', 'ffplay');
       } catch (e) {
+        _playing = false;
+        _player = '';
         logp('⚠️ 后端朗读 ffplay 启动失败：$e');
       }
     }
 
     await _removeFile(_file);
     _file = '';
+    _playing = false;
+    _player = '';
     return const BackendTtsResult(false, 'backend_tts_unavailable',
         '没有可用的后端播放器：请执行 pkg install ffmpeg（或安装 Termux:API）');
   }

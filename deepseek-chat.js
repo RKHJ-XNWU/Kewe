@@ -8444,6 +8444,35 @@
             }).catch(function () {});
         } catch (e) {}
     }
+    // 后端 /turn/speak 只代表播放器启动，不代表读完。按钮必须等
+    // /tts/status 报告 playing=false 才恢复，否则会永远停在“加载中”。
+    function _bgTtsStatus() {
+        try {
+            return fetch('/api/doubao/tts/status', {
+                cache: 'no-store', credentials: 'same-origin'
+            }).then(function (r) { return r.json(); }).catch(function () { return null; });
+        } catch (e) { return Promise.resolve(null); }
+    }
+    function _bgTtsSleep(ms) {
+        return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    }
+    async function _bgTtsWait(gen) {
+        var misses = 0;
+        while (gen === state.ttsGen && !state.ttsCancelled) {
+            await _bgTtsSleep(450);
+            if (gen !== state.ttsGen || state.ttsCancelled) return;
+            var st = await _bgTtsStatus();
+            if (!st) {
+                misses++;
+                // 老服务端没有状态接口：最多等 1.5 秒就恢复按钮，
+                // 不能把 UI 永久锁在“播放中”。
+                if (misses >= 3) return;
+                continue;
+            }
+            misses = 0;
+            if (st.playing !== true) return;
+        }
+    }
     // 当前这轮朗读已经真正播完（或已失败/被取消）时，必须清掉后台交接状态。
     // 否则「前台读完 → 切后台」会命中旧的 _bgTts，把刚读完的整段再交给
     // 后端重读一遍，表现就是喇叭念完一段又从头念。
@@ -9080,7 +9109,18 @@
                 if (!bgParts.length) throw new Error(dscT('読み上げる内容がありません'));
                 var br = await _bgTtsSpeak(bgParts.join('\n'),
                     bgQueue[0].lang, bgSegs);
-                if (br && br.success) return;
+                if (br && br.success) {
+                    if (gen !== state.ttsGen || state.ttsCancelled) return;
+                    // 后端已真正启动：切到“播放中”，并轮询到读完为止。
+                    // 旧代码在这里直接 return，finally 立刻把按钮恢复成
+                    // “朗读”，用户永远看不到播放中状态。
+                    if (btnElement) {
+                        btnElement.textContent = '▶ ' + dscT('msg_speak_playing');
+                        btnElement.classList.add('speaking');
+                    }
+                    await _bgTtsWait(gen);
+                    return;
+                }
                 if (gen !== state.ttsGen || state.ttsCancelled) return;
                 // 后端错误文案是中文/日文内部文本，不能直接显示到其他语言 UI；
                 // 详细信息只写控制台，界面统一走本地化提示。

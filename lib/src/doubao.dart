@@ -1769,7 +1769,7 @@ Future<List<int>> edgeSpeechBytes(
       if (!ok || buf.isEmpty) {
         failedPieces++;
         logp('⚠️ Edge TTS 片段失败（lang=${seg.lang}, voice=$segVoice）：'
-            '继续后续片段（旧实现会丢弃整段 → 漏读）');
+            '稍后拒绝整段音频，绝不返回缺段结果');
         continue;
       }
       out.addAll(_stripMp3Id3(buf));
@@ -1778,6 +1778,13 @@ Future<List<int>> edgeSpeechBytes(
 
   if (out.isEmpty) {
     logp('⚠️ Edge TTS 全部片段失败（voice=$baseVoice）');
+    return <int>[];
+  }
+  // 不允许把“少了中间几段”的音频交给前端：用户听到的就是读到一半
+  // 突然跳段或结束。失败就让 dbSpeech 走豆包 TTS 整段回退；回退也
+  // 不可用时明确报错，绝不静默返回半截。
+  if (failedPieces > 0) {
+    logp('⚠️ Edge TTS 有 $failedPieces/$totalPieces 片段失败，拒绝返回半截音频');
     return <int>[];
   }
   logp('🔊 Edge TTS 完了: $baseVoice / ${out.length} bytes'
@@ -2925,7 +2932,6 @@ Future<void> handleDbTtsSpeak(HttpRequest req) async {
           text: t,
           voice: trimOr('${item['voice'] ?? ''}', 'zh-CN-XiaoxiaoNeural'),
         ));
-        if (segs.length >= 40) break;
       }
     }
     if (segs.isNotEmpty) {
@@ -2957,6 +2963,24 @@ Future<void> handleDbTtsStop(HttpRequest req) async {
   try {
     await BackendTts.stop();
     await dsJSONOk(res, 200, {'success': true});
+  } catch (e) {
+    await dsJSONErr(res, 500, '$e');
+  }
+}
+
+/// 后台朗读状态：前端按钮用它判断“启动成功”之后是否仍在播放。
+/// `/tts/speak` 在播放器启动时就返回，不能拿它当读完信号。
+Future<void> handleDbTtsStatus(HttpRequest req) async {
+  final res = req.response;
+  if (req.method != 'GET' && req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  try {
+    await dsJSONOk(res, 200, <String, dynamic>{
+      'success': true,
+      ...BackendTts.status(),
+    });
   } catch (e) {
     await dsJSONErr(res, 500, '$e');
   }
