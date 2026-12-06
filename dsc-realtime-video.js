@@ -127,6 +127,8 @@
         // 字幕是否全屏展开：默认只占画面顶部一小块，点顶部按钮后
         // 放开 24vh 的上限，长句和跨轮字幕可以完整查看。
         subsExpanded: false,
+        // 用户手动收起后，自动展开不再抢回；下一次通话重置。
+        subsUserCollapsed: false,
         histOpen: false,
         histRecords: [],
         histSelected: {},
@@ -822,6 +824,7 @@
         V.seq = 0;
         V.expandedSeqs = {};
         V.subsExpanded = false;
+        V.subsUserCollapsed = false;
         setSubsExpanded(false);
         V.micOn = true;
         V.camOn = false;
@@ -2875,8 +2878,22 @@
         if (V.subsExpanded) renderSubs();
     }
 
+    function autoExpandSubsIfNeeded() {
+        if (!V.open || V.subsExpanded || V.subsUserCollapsed) return;
+        var box = $('dscVcSubs');
+        if (!box || !box.children.length) return;
+        // 内容超过 24vh 的紧凑高度就自动放开，不需要用户再点一次。
+        // 短句仍保持紧凑，避免整块深色字幕长期盖住摄像头画面。
+        if (box.scrollHeight > box.clientHeight + 2) {
+            setSubsExpanded(true);
+        }
+    }
+
     function toggleSubsExpanded() {
-        setSubsExpanded(!V.subsExpanded);
+        var next = !V.subsExpanded;
+        // 用户主动收起后，后续字幕不再自动弹开；主动展开则恢复自动。
+        V.subsUserCollapsed = !next;
+        setSubsExpanded(next);
     }
 
     function renderSubs() {
@@ -2919,6 +2936,7 @@
         for (var k = 0; k < recent.length; k++) if (recent[k].live) { hasLive = true; break; }
         box.classList.toggle('has-live', hasLive);
         box.scrollTop = box.scrollHeight;
+        autoExpandSubsIfNeeded();
     }
 
     // ------------------------------------------------------------

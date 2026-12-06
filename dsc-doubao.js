@@ -59,6 +59,7 @@
         pollTimer: null,
         call: null,
         callSubsExpanded: false,
+        callSubsUserCollapsed: false,
         asrBusy: false,
         editBusy: false
     };
@@ -3100,8 +3101,19 @@ var EDGE_VOICE_POOL = {
         if (log) log.scrollTop = log.scrollHeight;
     }
 
+    function autoExpandCallSubsIfNeeded() {
+        if (!S.call || !S.call.active) return;
+        if (S.callSubsExpanded || S.callSubsUserCollapsed) return;
+        var log = $('dscDbCallLog');
+        if (!log || !log.children.length) return;
+        // 超出紧凑高度就自动展开，不需要用户点“展开字幕”。
+        if (log.scrollHeight > log.clientHeight + 2) setCallSubExpanded(true);
+    }
+
     function toggleCallSubExpanded() {
-        setCallSubExpanded(!S.callSubsExpanded);
+        var next = !S.callSubsExpanded;
+        S.callSubsUserCollapsed = !next;
+        setCallSubExpanded(next);
     }
 
     function addBubble(kind, text) {
@@ -3111,6 +3123,7 @@ var EDGE_VOICE_POOL = {
         var b = el('div', 'dsc-call-line ' + kind, text);
         log.appendChild(b);
         log.scrollTop = log.scrollHeight;
+        autoExpandCallSubsIfNeeded();
     }
 
     var CALL_MODE_KEY = 'dsc_doubao_call_mode';
@@ -3256,6 +3269,7 @@ var EDGE_VOICE_POOL = {
         var logBox = $('dscDbCallLog');
         if (logBox) logBox.innerHTML = '';
         S.callSubsExpanded = false;
+        S.callSubsUserCollapsed = false;
         setCallSubExpanded(false);
         addBubble('sys', T('全二重サービスに接続中…'));
 
