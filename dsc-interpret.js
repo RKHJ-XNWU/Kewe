@@ -818,15 +818,39 @@
 
     // 一句话被上游切成“前半句 + 后半句”后，后半句又作为新段重复发一次：
     // 当前行已经是“麦克风。小米之家。”，新段又是“小米之家。”。
-    // 只有重复片段紧跟在句末标点之后时才判为重复；逗号/空格后的
-    // “Hello, Doubao.” + “Dou bao.” 是独立新句，不能吞。
-    function isSentenceSuffixDuplicate(cur, text) {
+    // 真机还出现过没有句末标点的中文（“豆包你好，同传译大模型语言” →
+    // “大模型语言”），以及英文只是空格/断词被修订（“Sim ult aneous
+    // interpretation” → “Simultaneous interpretation”）。这两种都必须
+    // 按归一化后的后缀判重，不能只比较字面后缀。
+    // 判重仍设门槛：中文至少 4 字、英文至少 8 个字符且优先多词；
+    // 有 startTime/上一段 finalEnd 时，只接受 1.6 秒内到达的片段，
+    // 避免把用户隔了很久真的重复说的话吞掉。
+    function isSentenceSuffixDuplicate(cur, text, startTime, cutAt) {
         var c = String(cur || '').trim();
         var t = String(text || '').trim();
-        if (!c || !t || t.length < 2 || c.length <= t.length) return false;
-        if (c.slice(-t.length) !== t) return false;
-        var before = c.slice(0, c.length - t.length);
-        return /[.!?。！？]["'”’）)\]]*\s*$/.test(before);
+        if (!c || !t || c.length <= t.length) return false;
+        var nc = normSub(c);
+        var nt = normSub(t);
+        if (!nc || !nt || nc.length <= nt.length) return false;
+        if (nc.slice(-nt.length) !== nt) return false;
+        var cjk = /[\u3400-\u9fff]/.test(t);
+        var literal = c.slice(-t.length) === t;
+        if (nt.length < (cjk ? 4 : 8)) return false;
+        // 英文只靠归一化后缀时，要求是多词短语；单个单词容易与上一行
+        // 尾部碰巧相同（Hello, Doubao. → Doubao.），不能误吞。
+        if (!cjk && !literal && !/\s/.test(t)) return false;
+        // 上一行太长、待判片段又只是它很长一段尾巴时，优先当新句；
+        // 真机这类重复通常只重复句尾的一小段。
+        if (!cjk && nc.length - nt.length > 24) return false;
+        if (literal) {
+            var before = c.slice(0, c.length - t.length);
+            if (/[.!?。！？]["'”’）)\]]*\s*$/.test(before)) return true;
+        }
+        if (Number.isFinite(startTime) && Number.isFinite(cutAt)) {
+            var gap = startTime - cutAt;
+            if (gap < -100 || gap > 1600) return false;
+        }
+        return true;
     }
 
     // 上游会对同一句先给初稿、再给修订稿（拼写/断词/个别字调整），
@@ -964,18 +988,23 @@
         return cur + text;
     }
 
-    function pushHistory(kind, text, allowRepeat, startTime) {
+    function pushHistory(kind, text, allowRepeat, startTime, endTime) {
         text = repairAstText(kind, String(text || '')).trim();
         if (!text) return;
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var last = kind === 'source' ? V.srcLast : V.tgtLast;
         var lastStart = last && Number.isFinite(last.start) ? last.start : NaN;
+        var lastEnd = last && Number.isFinite(last.end) && last.end > 0 ? last.end : lastStart;
         var sameSeg = !(Number.isFinite(startTime) && Number.isFinite(lastStart)) ||
             Math.abs(startTime - lastStart) <= 40;
         // 同一句的修订稿（字面不同、归一化后只差断词/个别虚词）已经上屏：
         // 替换最后一行，不能新增一行造成“文字两遍、语音一遍”。
         // 完全相同的原文仍允许重复，那是用户真的说了两遍。
         var exactRepeat = !!(last && String(last.text || '').trim() === text);
+        // 归一化尾句重复：英文只差空格/断词、中文没有句末标点也算。
+        // 当前行是上一行完整尾句时直接丢弃，不能等到 flush 后多出一行。
+        if (last && last.text && last.text !== text &&
+            isSentenceSuffixDuplicate(last.text, text, startTime, lastEnd)) return;
         var revised = (last && last.text && last.text !== text && !(allowRepeat && exactRepeat))
             ? sameSentenceRevision(last.text, text, sameSeg) : '';
         if (revised !== '') {
@@ -986,10 +1015,10 @@
             var keepStart = lastStart;
             if (kind === 'source') {
                 V.srcHist = hist;
-                V.srcLast = { text: revised, norm: nn, start: keepStart };
+                V.srcLast = { text: revised, norm: nn, start: keepStart, end: lastEnd };
             } else {
                 V.tgtHist = hist;
-                V.tgtLast = { text: revised, norm: nn, start: keepStart };
+                V.tgtLast = { text: revised, norm: nn, start: keepStart, end: lastEnd };
             }
             return;
         }
@@ -998,12 +1027,13 @@
         hist += text + '\n';
         var tn = normSub(text);
         var lineStart = Number.isFinite(startTime) ? startTime : lastStart;
+        var lineEnd = Number.isFinite(endTime) && endTime > 0 ? endTime : lineStart;
         if (kind === 'source') {
             V.srcHist = hist;
-            V.srcLast = { text: text, norm: tn, start: lineStart };
+            V.srcLast = { text: text, norm: tn, start: lineStart, end: lineEnd };
         } else {
             V.tgtHist = hist;
-            V.tgtLast = { text: text, norm: tn, start: lineStart };
+            V.tgtLast = { text: text, norm: tn, start: lineStart, end: lineEnd };
         }
     }
 
@@ -1033,7 +1063,8 @@
         // 允许短暂行数不一致，绝不吞掉新句。
         if (cur && cur.trim()) {
             var lineStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
-            pushHistory(kind, cur, armed, lineStart);
+            var lineEnd = kind === 'source' ? V.srcEndTime : V.tgtEndTime;
+            pushHistory(kind, cur, armed, lineStart, lineEnd);
         }
         if (kind === 'source') {
             V.srcText = '';
@@ -1067,7 +1098,8 @@
         if (!hist || !last || !last.text) return false;
         // 已收行后迟到的重复尾句（同一句被上游拆成多段 final）：
         // 无论 startTime 是否变化，都不能在下面再起一行。
-        if (isSentenceSuffixDuplicate(last.text, text)) {
+        var cutAt = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
+        if (isSentenceSuffixDuplicate(last.text, text, startTime, cutAt)) {
             if (isFinal) markLineFinal(kind, endTime);
             renderText(kind);
             return true;
@@ -1127,10 +1159,11 @@
         }
         var pendingNew = kind === 'source' ? V.srcPendingNew : V.tgtPendingNew;
         if (pendingNew) {
+            var cutAt = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
             // ★ 2026-12-06：一句话被上游重复拆出“后半句”时，新段文本
             // 往往是当前行的完整尾句（麦克风。小米之家。→ 小米之家。）。
             // 这不是用户新说的一句，不能先收行再另起一行；保留当前行。
-            if (cur && cur.trim() && isSentenceSuffixDuplicate(cur, text)) {
+            if (cur && cur.trim() && isSentenceSuffixDuplicate(cur, text, startTime, cutAt)) {
                 if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
                 if (isFinal) markLineFinal(kind, endTime);
                 renderText(kind);
@@ -1158,7 +1191,6 @@
                 // ★ 被硬切开的半句：上一行没有句末标点，且这一片紧跟着就来了
                 //   （间隔 < 300ms）。这是服务端在长句中途强制切段留下的碎片，
                 //   不是用户说完了一句。直接并回上一行，用户不必为了它改说话方式。
-                var cutAt = kind === 'source' ? V.srcFinalEnd : V.tgtFinalEnd;
                 var glued = !/[.!?。！？]\s*$/.test(String(cur).trim()) &&
                     Number.isFinite(startTime) && Number.isFinite(cutAt) &&
                     startTime - cutAt >= 0 && startTime - cutAt < 300;

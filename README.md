@@ -18,6 +18,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 回声门控把 `AudioContext.outputLatency/baseLatency` 计入播放终点，避免 AI 自己的外放被当成用户抢答，导致回复被反复取消。
 - 新增 `tool/call_stability_test.js` 38 项；全量 `tool/*_test.js` 通过。静态资源版本提升到 `20261206-callstable1`。
 - 修复同传“一句话变两行、译文也跟着重复”：上游把同一句拆成“麦克风。小米之家。”后再发一次尾句“小米之家。”时，按句末标点后的完整后缀判定为重复，保留当前行不再另起一行；逗号/空格后的独立短句（Hello, Doubao. → Dou bao.）仍然分句。新增 3 个真机序列回归，`AST_FRONTEND_TESTS_PASS=53`。
+- 2026-12-06 追加修复同传截图中的两类漏网重复：① 中文尾句没有句末标点（“豆包你好，同传译大模型语言”后再来“大模型语言”）；② 英文只是空格/断词被修订（“Hello, Doubao. Sim ult aneous interpretation”后再来“Simultaneous interpretation”）。去重改为归一化后缀比对，中文≥4 字、英文≥8 字符且优先多词，并用 `startTime` 与上一段 `finalEnd` 限制在 1.6 秒内，避免吞掉隔很久真的重复说的话；当前行和已收行历史两处都拦截。新增真机截图回归，`AST_FRONTEND_TESTS_PASS=54`，缓存版本提升到 `20261206-astdedup2`。
 - 语音/视频通话字幕去掉“展开/收起”：语音字幕默认按内容完整展开，不再限制为 240px 小窗，长对话交给外层通话舞台滚动；视频通话删除顶栏 `↕` 按钮和 `24vh` 限高，字幕默认占到上下控件之间，只有超长内容才在容器内滚动。静态资源版本提升到 `20261206-callsubs1` / `20261206-videosubs1`，`PIP_TEST_PASS=74`、`REALTIME_VIDEO_UI_TESTS_PASS=12`。
 - 修复视频通话原生画中画字幕：进入 PiP 后同时绘制「用户刚说的」和「豆包正在流式回复的」两行，豆包不再等整轮说完才出现；字幕 delta 每 100ms 主动刷新 PiP，不依赖被后台节流的 260ms tick。
 - 修复视频通话回复音频卡顿/无声：下行 PCM 单独加厚到 120–300ms 抖动缓冲；PiP 打开时不再清空正在播放的音频队列；播放异常会计数并在连续 25 块失败后重锚时间轴；播放上下文被系统 close 后自动重建；会话建立时强制后端回到 remote 播放，避免 `output_audio.delta` 被 Termux 本地播放器吞掉；PiP 期间每秒恢复一次 AudioContext/回环 `<audio>`。

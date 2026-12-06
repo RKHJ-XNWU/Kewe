@@ -224,7 +224,7 @@ function load(env) {
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     ok(html.includes('kewe-voice-out.js'), '页面已加载回环模块');
     ok(html.includes('dsc-duplex.js?v=20261206-callstable1'), '语音通话脚本版本已刷新');
-    ok(html.includes('dsc-interpret.js?v=20261206-astdedup1'), '同传脚本版本已刷新');
+    ok(html.includes('dsc-interpret.js?v=20261206-astdedup2'), '同传脚本版本已刷新');
     ok(html.includes('dsc-realtime-video.js?v=20261206-videopip1'), '视频通话脚本版本已刷新');
     const css = fs.readFileSync(path.join(__dirname, '..', 'kewe-ui.css'), 'utf8');
     const base = /#deepseekChatApp \.dsc-topbar \{[^}]*\}/.exec(css);

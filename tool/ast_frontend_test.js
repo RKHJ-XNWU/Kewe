@@ -736,6 +736,46 @@ test('英文一句话被重复尾句切开时同样只留一条', () => {
         '译文重复尾句不能另起一行，实际=' + V.tgtHist.replace(/\n/g, '|'));
 });
 
+test('真机截图：同传重复尾句和断词修订都不再另起一行', () => {
+    // 2026-12-06 真机：原文“豆包你好，同传译大模型语言”后又出现“大模型语言”，
+    // 译文“Hello, Doubao. Sim ult aneous interpretation”后又出现
+    // “Simultaneous interpretation”。前者没有句末标点，后者只是空格/断词不同。
+    V.srcText = V.srcHist = V.tgtText = V.tgtHist = '';
+    V.srcSegStart = V.tgtSegStart = NaN;
+    V.srcSegBase = V.tgtSegBase = 0;
+    V.srcPendingNew = V.tgtPendingNew = false;
+    V.srcEndTime = V.tgtEndTime = -1;
+    V.srcFinalAt = V.tgtFinalAt = 0;
+    V.srcLast = V.tgtLast = null;
+    V.srcFinalEnd = V.tgtFinalEnd = -1;
+    V.srcRepeatArmed = V.tgtRepeatArmed = false;
+
+    T.beginLine('source', 0);
+    T.appendText('source', '豆包你好，同传译', true, 1200, 0);
+    T.beginLine('source', 1400);
+    T.appendText('source', '大模型语言', true, 3000, 1400);
+    T.beginLine('source', 3400);
+    T.appendText('source', '大模型语言', true, 4200, 3400);
+    assert.strictEqual(V.srcText, '豆包你好，同传译大模型语言',
+        '中文无标点尾句重复时不能把当前行换成重复片段，实际=' + V.srcText);
+    T.flushCurrent('source');
+    assert.strictEqual(V.srcHist, '豆包你好，同传译大模型语言\n',
+        '中文尾句不能落成第二行，实际=' + V.srcHist.replace(/\n/g, '|'));
+
+    T.beginLine('translation', 0);
+    T.appendText('translation', 'Hello, Doubao. Sim ult aneous interpretation', true, 1200, 0);
+    T.beginLine('translation', 1400);
+    T.appendText('translation', 'Simultaneous interpretation', true, 3000, 1400);
+    assert.strictEqual(V.tgtText, 'Hello, Doubao. Sim ult aneous interpretation',
+        '英文断词修订不能把当前行换成短片段，实际=' + V.tgtText);
+    T.beginLine('translation', 3400);
+    T.appendText('translation', 'large language model', true, 4200, 3400);
+    T.flushCurrent('translation');
+    assert.strictEqual(V.tgtHist,
+        'Hello, Doubao. Sim ult aneous interpretation\nlarge language model\n',
+        '英文断词重复不能落成第二行，实际=' + V.tgtHist.replace(/\n/g, '|'));
+});
+
 test('真正的独立短句仍然另起一行', () => {
     // 不能为了去重把所有“上一行尾部”都吞掉：Hello, Doubao. 之后
     // 用户独立说 Dou bao.，中间是逗号/空格而不是句末，必须保留两行。
