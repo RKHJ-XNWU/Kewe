@@ -4954,10 +4954,6 @@ var EDGE_VOICE_POOL = {
         if (TRANS_AUDIO.objectUrl) {
             try { URL.revokeObjectURL(TRANS_AUDIO.objectUrl); } catch (e2) {}
         }
-        if (TRANS_AUDIO.backend) {
-            // 后台朗读在 Termux 侧播放，只有后端能停
-            try { api('/tts/stop', { method: 'POST' }).catch(function () {}); } catch (e3) {}
-        }
         TRANS_AUDIO.audio = null;
         TRANS_AUDIO.backend = false;
         TRANS_AUDIO.restore = null;
@@ -4974,143 +4970,13 @@ var EDGE_VOICE_POOL = {
         btn.disabled = false;
     }
 
-    /// 后端播放结束/失败：恢复按钮，清掉本轮状态。
-    function transFinishBackend(token) {
-        if (token !== TRANS_AUDIO.token) return;
-        var restore = TRANS_AUDIO.restore;
-        var url = TRANS_AUDIO.objectUrl;
-        TRANS_AUDIO.audio = null;
-        TRANS_AUDIO.backend = false;
-        TRANS_AUDIO.restore = null;
-        TRANS_AUDIO.startedAt = 0;
-        TRANS_AUDIO.text = '';
-        TRANS_AUDIO.voice = '';
-        TRANS_AUDIO.objectUrl = '';
-        TRANS_AUDIO.btn = null;
-        if (url) {
-            try { URL.revokeObjectURL(url); } catch (e) {}
-        }
-        if (restore) {
-            try { restore(); } catch (e) {}
-        }
-    }
-
-    /// /tts/speak 返回只代表播放器启动，不能当读完；轮询后端状态。
-    function waitTransBackend(token) {
-        var misses = 0;
-        function tick() {
-            if (token !== TRANS_AUDIO.token) return;
-            api('/tts/status').then(function (d) {
-                if (token !== TRANS_AUDIO.token) return;
-                if (!d || d.playing !== true) {
-                    transFinishBackend(token);
-                    return;
-                }
-                setTimeout(tick, 450);
-            }).catch(function () {
-                if (token !== TRANS_AUDIO.token) return;
-                misses++;
-                if (misses >= 3) {
-                    transFinishBackend(token);
-                    return;
-                }
-                setTimeout(tick, 500);
-            });
-        }
-        setTimeout(tick, 300);
-    }
-
-    /// 页面被切到后台时，把正在放的人声交给 Termux 继续读。
-    /// 浏览器的 <audio> 一进后台就被系统掐掉，且不会自己恢复；
-    /// 按当前播放进度切出剩余正文，不能把前面已经读完的部分重新读。
-    function transRemainingAt(text, ratio) {
-        var s = String(text == null ? '' : text);
-        if (!s) return '';
-        var r = Number(ratio);
-        if (!isFinite(r)) return s;
-        if (r <= 0) return s.trim();
-        if (r >= 1) return '';
-        var pos = Math.min(Math.floor(s.length * r), s.length - 1);
-        var start = -1;
-        for (var i = pos; i >= 0; i--) {
-            if (/[。！？!?\.\n]/.test(s.charAt(i))) {
-                start = i + 1;
-                break;
-            }
-        }
-        if (start < 0) {
-            var next = s.slice(pos).search(/[。！？!?\.\n]/);
-            if (next >= 0 && s.slice(pos + next + 1).trim()) {
-                start = 0;
-            } else {
-                start = pos;
-            }
-        }
-        return s.slice(start).trim();
-    }
-
-    function handTransToBackend() {
-        var st = TRANS_AUDIO;
-        if (!st.audio || st.backend || !st.text) return;
-        // 页面隐藏时浏览器可能已经把 audio 自动 pause，paused 不能作为
-        // “没在播放”的依据；currentTime 才是已经读到的位置。
-        var cur = Number(st.audio.currentTime);
-        if (!isFinite(cur) || cur < 0) return;
-        var remaining = st.text;
-        try {
-            var dur = Number(st.audio.duration);
-            if (dur > 0) {
-                // 页面隐藏时 currentTime 可能被浏览器冻住；用墙钟补一次，
-                // 取较大值，避免进度变成 0 又从整段开头读。
-                if (st.startedAt > 0) {
-                    cur = Math.max(cur, (Date.now() - st.startedAt) / 1000);
-                }
-                remaining = transRemainingAt(st.text, cur / dur);
-            }
-        } catch (eP) {}
-        if (!remaining) {
-            // 已经在页面里读完了：直接恢复按钮，不要无意义地启动后端。
-            try { st.audio.pause(); } catch (e0) {}
-            transFinishBackend(st.token);
-            return;
-        }
-        st.backend = true;
-        st.text = remaining;
-        try { st.audio.pause(); } catch (e) {}
-        var token = st.token;
-        try {
-            api('/tts/speak', {
-                method: 'POST',
-                body: { text: remaining, voice: st.voice }
-            }).then(function (d) {
-                if (token !== TRANS_AUDIO.token) return;
-                if (!d || !d.success) {
-                    toast(T('音声の再生に失敗しました'), 'error');
-                    transFinishBackend(token);
-                    return;
-                }
-                // 后端已启动，不能立刻 restore，否则按钮会停在“加载中”。
-                transPlaying(st.btn);
-                waitTransBackend(token);
-            }).catch(function () {
-                if (token !== TRANS_AUDIO.token) return;
-                toast(T('音声の再生に失敗しました'), 'error');
-                transFinishBackend(token);
-            });
-        } catch (e3) {}
-    }
-    try {
-        document.addEventListener('visibilitychange', function () {
-            if (document.hidden) handTransToBackend();
-        });
-    } catch (e4) {}
-
+    // 翻译朗读固定走浏览器：/tts/raw 拿 Blob 后由 <audio> 播放。
+    // Termux 后端播放链路已停用，不再在页面隐藏时把剩余正文交给后端。
     /// 朗读翻译结果：内存直传 → Blob URL 播放（服务端不落盘）
     window.dscSpeakTrans = function (btn, text, lang) {
-        // 同一个按钮正在播放/后端朗读：第二次点击是“停止”，
+        // 同一个按钮正在播放：第二次点击是“停止”，
         // 不能又合成一遍，更不能把按钮永久锁在加载态。
-        if (TRANS_AUDIO.btn === btn &&
-            (TRANS_AUDIO.audio || TRANS_AUDIO.backend)) {
+        if (TRANS_AUDIO.btn === btn && TRANS_AUDIO.audio) {
             var prevRestore = TRANS_AUDIO.restore;
             stopTransAudio();
             if (prevRestore) {
@@ -5137,30 +5003,8 @@ var EDGE_VOICE_POOL = {
         TRANS_AUDIO.restore = restore;
         TRANS_AUDIO.text = text;
         TRANS_AUDIO.voice = useVoice;
-        // ★ 页面已在后台：不要再走 <audio>（会被系统立刻掐掉），
-        //   直接让 Termux 侧合成并播放，切回前台也能听到尾音。
-        //   Termux 侧仍写 .tts_tmp，但播放结束/停止/启动时都会清理。
-        if (typeof document !== 'undefined' && document.hidden) {
-            TRANS_AUDIO.backend = true;
-            api('/tts/speak', {
-                method: 'POST',
-                body: { text: text, voice: useVoice, lang: lang }
-            }).then(function (d) {
-                if (token !== TRANS_AUDIO.token) return;
-                if (!d || !d.success) {
-                    toast(T('音声の再生に失敗しました'), 'error');
-                    transFinishBackend(token);
-                    return;
-                }
-                transPlaying(btn);
-                waitTransBackend(token);
-            }).catch(function (e) {
-                if (token !== TRANS_AUDIO.token) return;
-                toast(T('音声生成に失敗：{0}', e.message), 'error');
-                transFinishBackend(token);
-            });
-            return;
-        }
+        // 固定走浏览器播放：页面在后台也继续用 WebView 的 <audio>，
+        // 不再把正文交给 Termux 后端播放器。
         apiAudio('/tts/raw', {
             text: text, voice: useVoice, lang: lang
         }).then(function (blob) {
@@ -5204,7 +5048,8 @@ var EDGE_VOICE_POOL = {
         }).catch(function (e) {
             if (token !== TRANS_AUDIO.token) return;
             toast(T('音声生成に失敗：{0}', e.message), 'error');
-            transFinishBackend(token);
+            stopTransAudio();
+            restore();
         });
     };
 

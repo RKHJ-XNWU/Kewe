@@ -229,8 +229,13 @@ function load(env) {
     ok(!!base && !/overflow:\s*hidden/.test(base[0]), '顶栏不得 overflow:hidden（会裁掉子菜单）');
     ok(!!base && /flex-wrap:\s*nowrap/.test(base[0]), '顶栏保持单行不换行');
     const chat = fs.readFileSync(path.join(__dirname, '..', 'deepseek-chat.js'), 'utf8');
-    ok(chat.indexOf('_bgTtsSpeak') >= 0 && chat.indexOf("'/api/doubao/tts/speak'") >= 0,
-        '主聊天朗读切后台后交给后端');
+    ok(chat.indexOf('var BACKEND_TTS_FIRST = false') >= 0 &&
+        chat.indexOf('playTTSChunks(ttsPlayList') >= 0,
+        '主聊天朗读固定走浏览器前端播放');
+    ok(!/document\.addEventListener\('visibilitychange'[\s\S]{0,500}_bgTtsSpeak/.test(chat),
+        '切后台不再把正文交给 Termux 后端');
+    ok(!/document\.hidden && _bgTts\.text/.test(chat),
+        '页面隐藏时也不再走后端播放');
     ok(chat.indexOf('function _bgTtsClear(gen)') >= 0 &&
         chat.indexOf('_bgTtsClear(gen)') >= 0,
         '朗读播完后清掉后台交接，避免切后台重读整段');
@@ -253,9 +258,9 @@ function load(env) {
         ok(tail.length > 0 && tail.length < long.length,
             '无标点长句也从中间续读，不回到开头');
     }
-    ok(chat.indexOf('var BACKEND_TTS_FIRST = true') >= 0 &&
-        chat.indexOf('bgSegs.push') >= 0,
-        '消息朗读默认整条交给后端，从根上取消前后端交接');
+    ok(chat.indexOf('var BACKEND_TTS_FIRST = false') >= 0 &&
+        chat.indexOf("'/api/doubao/tts/speak'") < 0,
+        '消息朗读固定浏览器播放，不再保留后端调用');
     const mergeMatch = chat.match(/function mergeTTSSameLang\(list, maxLen\) \{[\s\S]*?\n    \}/);
     ok(!!mergeMatch, '后端朗读前合并同语言句子');
     if (mergeMatch) {
@@ -276,9 +281,12 @@ function load(env) {
         backendTts.indexOf('_stripMp3Id3') >= 0,
         '后端支持多语言段连续合成播放');
     const doubao = fs.readFileSync(path.join(__dirname, '..', 'dsc-doubao.js'), 'utf8');
-    ok(doubao.indexOf('function transRemainingAt') >= 0 &&
-        doubao.indexOf('cur / dur') >= 0,
-        '翻译朗读切后台也按 currentTime 续读，不从头重读');
+    ok(doubao.indexOf("'/tts/speak'") < 0 &&
+        doubao.indexOf('handTransToBackend') < 0,
+        '翻译朗读不再交给 Termux 后端');
+    ok(doubao.indexOf("apiAudio('/tts/raw'") >= 0 &&
+        doubao.indexOf('new Audio(url)') >= 0,
+        '翻译朗读固定走浏览器 Blob 播放');
   }
 
   console.log('VOICE_OUT_TEST_PASS=' + passed);

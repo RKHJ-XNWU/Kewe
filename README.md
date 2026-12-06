@@ -223,15 +223,12 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **防杂音**：回环 SDP 把 opus 调成 `maxaveragebitrate=128000;stereo=0;sprop-stereo=0;useinbandfec=1`（默认码率偏低，经通话链路重采样后高频先被砍，听感是持续沙沙声）；`close()` 会停掉源音轨，避免重建后两条通路同时出声形成梳状滤波。
 - **已知取舍**：`MediaStreamDestination → <audio>` 曾因两条时钟漂移产生滋滋声（`dsc-realtime-video.js` 有记录），WebRTC 的 NetEq 自适应缓冲理论上能吸收漂移，但本环境无法真机验证；真机上若出现杂音，用上面的开关先退回媒体音量，确认是否回环引起。
 
-### 2. Edge TTS 后台不再被杀死
+### 2. 朗读固定走浏览器前端（2026-12-06 回退）
 
-- **根因**：`<audio>` 播 blob/URL 属于页面媒体元素，页面一隐藏就被系统掐断，之后重新合成本地也不响，必须切回前台。
-- **修复**：新增 `lib/src/backend_tts.dart`——Edge 合成 MP3 落 `$DATA_DIR/.tts_tmp/`，`ffplay -nodisp -autoexit` 播放（缺失时退回 `termux-media-player play`），进程级播放不受浏览器后台策略约束；`stop()` 杀进程并删临时文件，用 `_seq` 做取消语义。
-- **三条链路接上**：
-  - 通话兜底朗读：`dscSpeakCallText()` 固定走 `POST /api/doubao/tts/raw`，前端拿 Blob 播放；不再发 `{type:'kewe.tts'}`，Termux 后端不参与通话人声。切句/挂断/退出都会 revoke Blob URL，服务端不生成文件。
-  - 消息朗读（朗读按钮）：`dscSpeakTrans()` 在页面已隐藏时直接 `POST /api/doubao/tts/speak`；**播放中被切到后台**时由 `visibilitychange` 把这一句交给后端从本句开头重读（`handTransToBackend()`），不再需要回前台才能再播。停止走 `/api/doubao/tts/stop`。
-  - 错误码：`edge_synthesis_failed` / `backend_tts_unavailable` / `tmp_write_failed` / `cancelled`，失败照旧弹「音声の再生に失敗しました」（六语词条复用）。
-- **部署前提**：`pkg install ffmpeg`（或 `pkg install termux-api` 用 `termux-media-player`）；都没有时如实返回 `backend_tts_unavailable`。
+- **结论**：Termux 后端播放器在后台会被系统杀死，无法保证完整读完；消息朗读、翻译朗读、通话朗读全部固定由浏览器前端播放，运行期不再调用 `/api/doubao/tts/speak`、`/tts/status`、`/tts/stop`。
+- **消息朗读**：`deepseek-chat.js` 的 `BACKEND_TTS_FIRST = false`，`speakMessage` 只走 `playTTSChunks`（Web Audio / `<audio>`），按块下载、失败补试、逐块连续播放。
+- **翻译/通话朗读**：`window.dscSpeakTrans`、通话人声只走 `POST /api/doubao/tts/raw` 拿 Blob，前端 `<audio>` 播放；播完/停止/切换/退出时 `revokeObjectURL`。
+- **切后台**：不再把剩余正文交给 Termux；页面隐藏时由浏览器自行处理，回到前台继续。`BackendTts` 服务端代码保留用于旧版本兼容与临时文件清理，但当前前端链路不再调用。
 
 ### 3. 打开页面时顶栏下滑、上方留白
 
@@ -244,13 +241,13 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 
 ### 回归
 
-- `node tool/voice_out_test.js` 35 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
-- `dart run tool/duplex_player_test.dart` 46 项：新增 `duplexTtsControl` 解析、后台朗读接线、朗读按钮交接与接口注册。
-- 全量：15 个 JS 脚本（`audio_pcm` 61、`duplex_audio` 25、`ast_frontend` 45、`i18n_dict` 2321 等）与 8 个 Dart 脚本全绿；`dart analyze` 全仓 No issues found。
+- `node tool/voice_out_test.js` 60 项：无 WebRTC / 开关关闭 / `?voice=0` / SDP 失败 / 自动播放被拒 / `ontrack` 接线 / `close()` 清理与停源轨 / `setSink()` 三次切换 / opus 参数 / 顶栏安全区规则。
+- `dart run tool/duplex_player_test.dart` 69 项：通话音频回环、前端播放、朗读接口与 AAudio 回归。
+- 全量：19 个 JS 脚本与 Dart 回归全绿；`dart analyze` 全仓 No issues found。
 
 ### 5. 朗读临时文件与音频扩展名（同轮补充）
 
-- **翻译朗读不再落盘**：`window.dscSpeakTrans` 的页内路径从 `/api/doubao/tts` 改为 `/api/doubao/tts/raw`，后端直接返回音频字节，不 `saveDbBlob`、不进 `ds_files`；前端 Blob URL 在播完/停止/切换文本/退出翻译页/播放失败时全部 `revokeObjectURL`。页面已隐藏时才走 `/api/doubao/tts/speak`，由 `BackendTts` 的临时文件生命周期兜底。
+- **翻译朗读不再落盘**：`window.dscSpeakTrans` 的页内路径从 `/api/doubao/tts` 改为 `/api/doubao/tts/raw`，后端直接返回音频字节，不 `saveDbBlob`、不进 `ds_files`；前端 Blob URL 在播完/停止/切换文本/退出翻译页/播放失败时全部 `revokeObjectURL`。页面已隐藏时也不再走 `/api/doubao/tts/speak`，固定由浏览器播放。
 - **消息朗读临时文件零残留**：`BackendTts` 增加 `_files` 清单、每 5 分钟 `startJanitor()` 巡检、`stop()` 批量删除；`_removeFile()` 在 unlink 失败时按 0/120/300/700ms 退避重试并 `rm -f` 兜底，最后才截断 0 字节；清理定时从 16kbps 的 `bytes/2000` 修正为 48kbps 的 `bytes/6000 + 3s`，读完不会再多留约 3 倍时长。写入失败产生半截文件也会立即删除。
 - **`.backup_tmp` 运行期清理**：启动仍整目录删除，新增每 10 分钟清理超过 1 小时的临时归档与空 staging 目录；备份 `finally` 先关 `RandomAccessFile` 再删 tar；恢复过程的活动 staging 目录不会被巡检误删。
 - **音频扩展名按真实文件头**：新增 `lib/src/audio_format.dart`，按 `RIFF/WAVE`、`ID3`、MPEG 帧同步、`OggS`、`fLaC`、`ftyp`、ADTS AAC 识别真实格式。Seed Audio 默认请求 WAV，落盘前用文件头复核文件名/MIME/返回 `format`；`saveDbBlob` 对 `category='audio'` 强制扩展名服从 MIME，避免再把 WAV 写成 `.mp3`。历史 `ds_files` 音频下载时也会读前 64 字节，真实 WAV 则以 `audio/wav` 和 `.wav` 下载，不重编码、不改原文件。
@@ -258,8 +255,8 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 ## 本次热修（2026-12-05 第 3 轮：菜单被裁 · 朗读后台）
 
 - **「点不开」的真正原因**：上一轮给 `.dsc-topbar` 加 `overflow: hidden` 想防换行撑高，结果把顶栏里的 `.dsc-more-menu`（⋯ 菜单，`position:absolute; top:46px`）整块裁掉了——它从 topbar 底边往下展开，超出 60px 的部分全被裁，用户只能看到 4px 白边，表现就是「点了没反应 / 面板不出来」。已删除该 `overflow: hidden`，保留 `flex-wrap: nowrap`。CDP 实测：修复前菜单 rect `245×303` 但 `overflow:hidden`，截图只剩一条白边；修复后同样 rect，菜单 7 项完整可见。☰ 侧边栏本身实测正常（x=0 / 宽 310 / overlay open），未被此改动影响。
-- **主聊天朗读切后台仍被掐**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext 缓冲直出，页面一隐藏就被挂起，和 Edge TTS 的 `<audio>` 是两套链路。现在 `playTTSChunks` 记录本轮原文与语种，`visibilitychange` 一进后台就把整段文本 POST 到 `/api/doubao/tts/speak`，由 Termux 侧合成播放；停止/切换消息/关闭应用同步 `/api/doubao/tts/stop`，并用 `ttsGen` 代际号防止把上一轮已停的内容重读。
-- **音色映射**：后台朗读按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
+- **主聊天朗读固定前端播放**：消息里的「🔊 朗读」走 `deepseek-chat.js` 的 `playTTSChunks`，用 AudioContext / `<audio>` 直出；页面隐藏也不再交给 Termux 后端，避免后台播放器被系统杀死导致读到一半。
+- **音色映射**：前端朗读仍按语种选 Edge 标准音色（ja→Nanami / en→Aria / ko→SunHi / ru→Svetlana / fr→Denise / 其余 Xiaoxiao），避免中文音色读日语。
 
 ## 本次新增（2026-12-05 第 5 轮：Seed Audio 1.0 / 1.5 可选）
 

@@ -167,8 +167,10 @@ Future<void> main() async {
   check(!chat.contains('dscDuplex.stopRemoteTts'), '不再维护后端朗读停止链路');
   check(chat.contains("'/tts/raw'") && chat.contains('playCallAudio'),
       '通话人声走内存直传并在前端播放');
-  check(chat.contains("'/tts/speak'") && chat.contains('handTransToBackend'),
-      '消息朗读在后台/被中断时交给后端');
+  check(!chat.contains("'/tts/speak'") && !chat.contains('handTransToBackend'),
+      '消息/翻译朗读不再交给 Termux 后端');
+  check(chat.contains("apiAudio('/tts/raw'") && chat.contains('new Audio(url)'),
+      '翻译朗读固定走浏览器 Blob 播放');
   final main = File('bin/main.dart').readAsStringSync();
   check(main.contains("'/api/doubao/tts/speak'"), '后端朗读接口已注册');
   final db = File('lib/src/doubao.dart').readAsStringSync();

@@ -8408,70 +8408,16 @@
     // 默认整条朗读都交给 Termux 后端：前端不再先播一半再切后端，
     // 从根上消除“前端读过内容被后端从头重读”的交接问题。
     // 后端播放器在切前台后仍会继续，用户实测已确认。
-    var BACKEND_TTS_FIRST = true;
-    function _bgVoiceOf(lang) {
-        var l = String(lang || '').toLowerCase();
-        if (l.indexOf('ja') === 0) return 'ja-JP-NanamiNeural';
-        if (l.indexOf('en') === 0) return 'en-US-AriaNeural';
-        if (l.indexOf('ko') === 0) return 'ko-KR-SunHiNeural';
-        if (l.indexOf('ru') === 0) return 'ru-RU-SvetlanaNeural';
-        if (l.indexOf('fr') === 0) return 'fr-FR-DeniseNeural';
-        return 'zh-CN-XiaoxiaoNeural';
-    }
-    function _bgTtsSpeak(text, lang, segments) {
-        var t = String(text || '').trim();
-        if (!t) return Promise.resolve(null);
-        var payload = { text: t, voice: _bgVoiceOf(lang), lang: lang || '' };
-        if (segments && segments.length) payload.segments = segments;
-        try {
-            return fetch('/api/doubao/tts/speak', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body: JSON.stringify(payload)
-            }).then(function (r) { return r.json(); }).catch(function () { return null; });
-        } catch (e) { return Promise.resolve(null); }
-    }
+    // 朗读固定走浏览器前端：Termux 后端播放器在后台会被系统杀死，
+    // 不能保证完整读完，已停用后端播放链路。
+    var BACKEND_TTS_FIRST = false;
     function _bgTtsStop() {
+        // 前端播放：只清本轮状态，绝不调用 Termux 后端停止接口。
         _bgTts.active = false;
         _bgTts.text = '';
         _bgTts.lang = '';
         _bgTts.gen = -1;
         _bgTts.progress = null;
-        try {
-            fetch('/api/doubao/tts/stop', {
-                method: 'POST', credentials: 'same-origin'
-            }).catch(function () {});
-        } catch (e) {}
-    }
-    // 后端 /turn/speak 只代表播放器启动，不代表读完。按钮必须等
-    // /tts/status 报告 playing=false 才恢复，否则会永远停在“加载中”。
-    function _bgTtsStatus() {
-        try {
-            return fetch('/api/doubao/tts/status', {
-                cache: 'no-store', credentials: 'same-origin'
-            }).then(function (r) { return r.json(); }).catch(function () { return null; });
-        } catch (e) { return Promise.resolve(null); }
-    }
-    function _bgTtsSleep(ms) {
-        return new Promise(function (resolve) { setTimeout(resolve, ms); });
-    }
-    async function _bgTtsWait(gen) {
-        var misses = 0;
-        while (gen === state.ttsGen && !state.ttsCancelled) {
-            await _bgTtsSleep(450);
-            if (gen !== state.ttsGen || state.ttsCancelled) return;
-            var st = await _bgTtsStatus();
-            if (!st) {
-                misses++;
-                // 老服务端没有状态接口：最多等 1.5 秒就恢复按钮，
-                // 不能把 UI 永久锁在“播放中”。
-                if (misses >= 3) return;
-                continue;
-            }
-            misses = 0;
-            if (st.playing !== true) return;
-        }
     }
     // 当前这轮朗读已经真正播完（或已失败/被取消）时，必须清掉后台交接状态。
     // 否则「前台读完 → 切后台」会命中旧的 _bgTts，把刚读完的整段再交给
@@ -8528,28 +8474,7 @@
         _bgTts.text = parts.join('\n').trim();
         _bgTts.active = !!_bgTts.text;
     }
-    try {
-        document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) return;
-            if (!_bgTts.active || !_bgTts.text) return;
-            if (_bgTts.gen !== state.ttsGen) return;   // 已经停了 / 换了一轮
-            _bgTts.active = false;
-            var t = _bgTts.text, lg = _bgTts.lang;
-            // 前端已经读到哪，后端就从那之后接着读；不能整段重来。
-            try {
-                if (typeof _bgTts.progress === 'function') {
-                    t = _ttsRemainingAt(t, _bgTts.progress());
-                }
-            } catch (eP) {}
-            _bgTts.text = '';
-            _bgTts.lang = '';
-            _bgTts.gen = -1;
-            _bgTts.progress = null;
-            if (!t) return;
-            if (state.currentAudio) { try { state.currentAudio.pause(); } catch (e) {} state.currentAudio = null; }
-            _bgTtsSpeak(t, lg);
-        });
-    } catch (e0) {}
+    // 切后台不再把剩余正文交给 Termux：朗读固定由浏览器继续播放。
 
     async function playTTSChunks(input, btnElement, lang, gen) {
         var list;
@@ -8574,13 +8499,6 @@
         _bgTts.lang = lang || (list[0] && list[0].lang) || 'zh';
         _bgTts.gen = gen;
         _bgTts.active = !!_bgTts.text;
-        if (document.hidden && _bgTts.text) {
-            // 已经在后台：本地播放必被掐，直接走后端
-            _bgTts.active = false;
-            _bgTtsSpeak(_bgTts.text, _bgTts.lang);
-            return;
-        }
-
         var ac = (typeof AbortController === 'function') ? new AbortController() : null;
         var blobs = new Array(total);
         var doneCount = 0;
@@ -9092,41 +9010,8 @@
         var btnText = btnElement ? (btnElement.textContent || '🔊 読み上げ') : '🔊 読み上げ';
         if (btnElement) { btnElement.textContent = dscT('⏳ 読み込み中...'); btnElement.classList.add('speaking'); }
         try {
-            // 默认后端整条朗读：不再走「前端播一半 → 切后台 → 后端重读」
-            // 的交接链路。后端按段使用各自的音色，混排也不会读错。
-            if (BACKEND_TTS_FIRST) {
-                // 先按原有规则清洗、按 2000 字切块；一块只保留一种语言/音色。
-                // 不能直接拿逐句的 ttsPlayList 发后端，否则长文会被 40 段上限截断。
-                var bgQueue = planTTSPieces(mergeTTSSameLang(ttsPlayList, TTS_PIECE_MAX));
-                var bgSegs = [];
-                var bgParts = [];
-                for (var bgi = 0; bgi < bgQueue.length; bgi++) {
-                    var bgt = String(bgQueue[bgi].text || '').trim();
-                    if (!bgt) continue;
-                    bgParts.push(bgt);
-                    bgSegs.push({ text: bgt, voice: ttsVoiceFor(bgQueue[bgi].lang) || _bgVoiceOf(bgQueue[bgi].lang) });
-                }
-                if (!bgParts.length) throw new Error(dscT('読み上げる内容がありません'));
-                var br = await _bgTtsSpeak(bgParts.join('\n'),
-                    bgQueue[0].lang, bgSegs);
-                if (br && br.success) {
-                    if (gen !== state.ttsGen || state.ttsCancelled) return;
-                    // 后端已真正启动：切到“播放中”，并轮询到读完为止。
-                    // 旧代码在这里直接 return，finally 立刻把按钮恢复成
-                    // “朗读”，用户永远看不到播放中状态。
-                    if (btnElement) {
-                        btnElement.textContent = '▶ ' + dscT('msg_speak_playing');
-                        btnElement.classList.add('speaking');
-                    }
-                    await _bgTtsWait(gen);
-                    return;
-                }
-                if (gen !== state.ttsGen || state.ttsCancelled) return;
-                // 后端错误文案是中文/日文内部文本，不能直接显示到其他语言 UI；
-                // 详细信息只写控制台，界面统一走本地化提示。
-                try { console.warn('[TTS] 后端朗读启动失败:', br && br.code, br && br.message); } catch (e) {}
-                throw new Error('__tts_backend_failed__');
-            }
+            // 固定走浏览器前端朗读：Termux 后端播放器在后台会被系统
+            // 杀死，无法保证完整读完；不再在运行期调用后端播放。
             await playTTSChunks(ttsPlayList, btnElement, null, gen);
         } catch (err) {
             console.error('[DSC] TTS 失敗:', err);

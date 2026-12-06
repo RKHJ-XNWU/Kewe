@@ -38,7 +38,7 @@ ok('多选态隐藏改名按钮', css.includes('.dsc-sidebar.select-mode .dsc-se
 ok('按钮固定尺寸 flex-shrink:0', /\.dsc-s-edit \{[^}]*width: 26px; height: 26px;[^}]*flex-shrink: 0;/.test(css));
 
 // 5. 缓存版本号
-ok('js 版本号已更新', html.includes('deepseek-chat.js?v=20261206-ttsread1'));
+ok('js 版本号已更新', html.includes('deepseek-chat.js?v=20261206-browser1'));
 ok('css 版本号已更新', html.includes('deepseek-chat.css?v=20261205-rename1'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
