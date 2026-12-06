@@ -764,14 +764,56 @@
         if (typeof raf === 'function') raf(apply);
     }
 
-    function renderText(kind) {
+    // 渲染前做最后一道“快照归一化”：历史行里连续重复的整行、
+    // 或当前行只是历史最后一行的重复尾句，都不再进入 DOM。
+    // 这里只影响显示，不销毁原始状态，避免把还在流式增长的内容提前清掉。
+    function visibleSubtitle(kind) {
         var hist = kind === 'source' ? V.srcHist : V.tgtHist;
         var cur = kind === 'source' ? V.srcText : V.tgtText;
+        var parts = String(hist || '').split('\n');
+        var out = [];
+        for (var i = 0; i < parts.length; i++) {
+            var line = parts[i].trim();
+            if (!line) continue;
+            if (!out.length) {
+                out.push(line);
+                continue;
+            }
+            var prev = out[out.length - 1];
+            if (normSub(prev) === normSub(line)) continue;
+            if (isSentenceSuffixDuplicate(prev, line)) {
+                out[out.length - 1] = tightenSuffix(prev, line);
+                continue;
+            }
+            out.push(line);
+        }
+        var shownCur = String(cur || '');
+        if (out.length && shownCur.trim()) {
+            var last = out[out.length - 1];
+            var lastRec = kind === 'source' ? V.srcLast : V.tgtLast;
+            var lastEnd = lastRec && Number.isFinite(lastRec.end) ? lastRec.end : undefined;
+            var curStart = kind === 'source' ? V.srcSegStart : V.tgtSegStart;
+            if (normSub(last) === normSub(shownCur)) {
+                shownCur = '';
+            } else if (isSentenceSuffixDuplicate(last, shownCur, curStart, lastEnd)) {
+                out[out.length - 1] = tightenSuffix(last, shownCur);
+                shownCur = '';
+            }
+        }
+        return (out.length ? out.join('\n') + '\n' : '') + shownCur;
+    }
+
+    function renderText(kind) {
+        var content = visibleSubtitle(kind);
         var n = $(kind === 'source' ? 'dscAstSrcText' : 'dscAstTgtText');
         if (n) {
-            n.textContent = hist + cur;
-            n.scrollTop = n.scrollHeight;
-            pinSubtitle(n);
+            // 同一个快照不重复写 DOM：textContent 是覆盖式写入，
+            // 重复写不会叠字，但会打断滚动/无谓刷新。
+            if (n.textContent !== content) {
+                n.textContent = content;
+                n.scrollTop = n.scrollHeight;
+                pinSubtitle(n);
+            }
         }
         // 画中画有自己的 260ms 定时器，但部分手机浏览器切后台后会把定时器
         // 冻结到 1 秒一次；字幕一到就立即重绘，保证悬浮窗不会停在上一句。
@@ -851,6 +893,25 @@
             if (gap < -100 || gap > 1600) return false;
         }
         return true;
+    }
+
+    // 把同一句的“较干净修订版”替换进原行，而不是丢掉修订、继续保留
+    // “Sim ult aneous interpretation”这种上游断词版。
+    // 只替换归一化后完全相同的尾部，找不到就原样返回。
+    function tightenSuffix(cur, text) {
+        var c = String(cur || '');
+        var t = String(text || '').trim();
+        if (!c || !t) return c;
+        var nt = normSub(t);
+        if (!nt) return c;
+        for (var len = t.length; len <= c.length; len++) {
+            var tail = c.slice(c.length - len);
+            if (normSub(tail) !== nt) continue;
+            var kept = c.slice(0, c.length - len);
+            if (kept && /[A-Za-z0-9]$/.test(kept) && /^[A-Za-z0-9]/.test(t)) kept += ' ';
+            return kept + t;
+        }
+        return c;
     }
 
     // 上游会对同一句先给初稿、再给修订稿（拼写/断词/个别字调整），
@@ -1164,6 +1225,10 @@
             // 往往是当前行的完整尾句（麦克风。小米之家。→ 小米之家。）。
             // 这不是用户新说的一句，不能先收行再另起一行；保留当前行。
             if (cur && cur.trim() && isSentenceSuffixDuplicate(cur, text, startTime, cutAt)) {
+                // 重复片段可能正好是更干净的修订版（去掉断词空格）；
+                // 用它替换当前行尾部，不能为了去重把修订版丢掉。
+                var tightened = tightenSuffix(cur, text);
+                if (kind === 'source') V.srcText = tightened; else V.tgtText = tightened;
                 if (kind === 'source') V.srcPendingNew = false; else V.tgtPendingNew = false;
                 if (isFinal) markLineFinal(kind, endTime);
                 renderText(kind);
@@ -2562,6 +2627,7 @@
         _test: {
             mergeText: mergeText,
             repairAstText: repairAstText,
+            visibleSubtitle: visibleSubtitle,
             pushHistory: pushHistory,
             flushCurrent: flushCurrent,
             beginLine: beginLine,

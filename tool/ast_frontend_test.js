@@ -761,19 +761,55 @@ test('真机截图：同传重复尾句和断词修订都不再另起一行', ()
     T.flushCurrent('source');
     assert.strictEqual(V.srcHist, '豆包你好，同传译大模型语言\n',
         '中文尾句不能落成第二行，实际=' + V.srcHist.replace(/\n/g, '|'));
+    assert.strictEqual(T.visibleSubtitle('source'), '豆包你好，同传译大模型语言\n',
+        '渲染快照不能把中文重复尾句带进 DOM');
 
     T.beginLine('translation', 0);
     T.appendText('translation', 'Hello, Doubao. Sim ult aneous interpretation', true, 1200, 0);
     T.beginLine('translation', 1400);
     T.appendText('translation', 'Simultaneous interpretation', true, 3000, 1400);
-    assert.strictEqual(V.tgtText, 'Hello, Doubao. Sim ult aneous interpretation',
-        '英文断词修订不能把当前行换成短片段，实际=' + V.tgtText);
+    assert.strictEqual(V.tgtText, 'Hello, Doubao. Simultaneous interpretation',
+        '英文断词修订应替换尾部，不能保留“Sim ult aneous”，实际=' + V.tgtText);
+    assert.strictEqual(T.visibleSubtitle('translation'),
+        'Hello, Doubao. Simultaneous interpretation',
+        '渲染快照不能把英文重复尾句带进 DOM');
     T.beginLine('translation', 3400);
     T.appendText('translation', 'large language model', true, 4200, 3400);
     T.flushCurrent('translation');
     assert.strictEqual(V.tgtHist,
-        'Hello, Doubao. Sim ult aneous interpretation\nlarge language model\n',
+        'Hello, Doubao. Simultaneous interpretation\nlarge language model\n',
         '英文断词重复不能落成第二行，实际=' + V.tgtHist.replace(/\n/g, '|'));
+    assert.strictEqual(T.visibleSubtitle('translation'),
+        'Hello, Doubao. Simultaneous interpretation\nlarge language model\n',
+        '最终渲染快照只能有两条');
+});
+
+test('渲染快照会压掉历史里的重复尾句和断词尾句', () => {
+    V.srcHist = '麦克风。小米之家。\n小米之家。\n';
+    V.srcText = '';
+    assert.strictEqual(T.visibleSubtitle('source'), '麦克风。小米之家。\n',
+        '历史里连续重复的尾句不能进 DOM');
+
+    V.tgtHist = 'Hello, Doubao. Sim ult aneous interpretation\nSimultaneous interpretation\n';
+    V.tgtText = '';
+    assert.strictEqual(T.visibleSubtitle('translation'),
+        'Hello, Doubao. Simultaneous interpretation\n',
+        '历史里的断词修订应替换尾部而不是保留两行');
+
+    V.srcHist = '好的。\n好的。\n';
+    V.srcText = '';
+    assert.strictEqual(T.visibleSubtitle('source'), '好的。\n',
+        '历史里完全相同的两行只能显示一行');
+
+    V.srcHist = '豆包你好，同传译大模型语言\n';
+    V.srcText = '大模型语言';
+    V.srcSegStart = 3400;
+    V.srcLast = { text: '豆包你好，同传译大模型语言', norm: '豆包你好同传译大模型语言', start: 0, end: 3000 };
+    assert.strictEqual(T.visibleSubtitle('source'), '豆包你好，同传译大模型语言\n',
+        '当前行是历史尾句时也不能再次进入 DOM');
+    V.srcHist = V.srcText = V.tgtHist = V.tgtText = '';
+    V.srcLast = null;
+    V.srcSegStart = NaN;
 });
 
 test('真正的独立短句仍然另起一行', () => {
