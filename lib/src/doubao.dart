@@ -3142,20 +3142,20 @@ Future<Map<String, dynamic>> dbSeedAudioGenerate({
   //   音声参照で言語留空 → 既定で中文（zh）。
   //   参照がない場合、このブロックには入らない。
   if (video.isNotEmpty || refs.isNotEmpty) {
-    const okLangs = {
-      'zh', 'en', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'th', 'id', 'vi',
-      'ms', 'fil', 'it', 'ru', 'nl', 'pl', 'tr', 'sv', 'es-ES', 'es-MX',
-      'ar', 'ro', 'hi',
-    };
-    var lang = targetLanguage.trim();
-    if (refs.isNotEmpty && lang.isEmpty) lang = 'zh';
-    if (okLangs.contains(lang)) {
-      body['dubbing_config'] = <String, dynamic>{'target_language': lang};
-    }
+  const okLangs = {
+    'zh', 'en', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'th', 'id', 'vi',
+    'ms', 'fil', 'it', 'ru', 'nl', 'pl', 'tr', 'sv', 'es-ES', 'es-MX',
+    'ar', 'ro', 'hi',
+  };
+  var lang = targetLanguage.trim().toLowerCase();
+
+  if (refs.isNotEmpty && lang.isEmpty) lang = 'zh';
+
+  if (video.isNotEmpty && refs.isEmpty && okLangs.contains(lang)) {
+    body['dubbing_config'] = <String, dynamic>{'target_language': lang};
   }
-  if (subtitles && fmt != 'pcm') {
-    body['include'] = <String>['subtitles.srt'];
-  }
+}
+
 
   final cfg = getDbConfig();
   // 1.5 只认方舟 Key；OpenSpeech Key 属于 1.0，不能拿来试 1.5，避免串额度
