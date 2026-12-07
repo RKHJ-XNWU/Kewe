@@ -98,9 +98,6 @@
         // 会被服务端 VAD 误判为「还在说话」，导致打断后识别不到用户语音。
         // 打断后丢弃约 200ms（10 帧 × 20ms）采集，让回声消散再恢复上行。
         skipFrames: 0,
-        // 外放自激门控：AI 播报期间丢上行帧（见 echoGate）
-        echoGateUntil: 0,
-        echoHits: 0,
         // ★ 防抢答（2026-12-03）：服务端只按静音时长判停，用户话没说完
         //   （长句/唱歌的句中停顿）会提前开新一轮。这里用本地麦克风能量
         //   二次确认：触发时人还在说 → 压住音频观察 320ms，仍在说就取消。
@@ -291,28 +288,6 @@
         }
     }
 
-    // ------------------------------------------------------------
-    // 外放自激门控（2026-12-07）
-    // ------------------------------------------------------------
-    // AI 正在喇叭里说话时，麦克风收进来的就是它自己的声音。服务端拿不到
-    // 回声参考，会把这部分当成「用户还在说」→ 自问自答、越说越大声，
-    // 外放时还会形成啸叫（用户听到的「喇叭声」）。
-    // 播报期间直接丢上行帧；本地能量明显高于回声门限时立刻开门，
-    // 保证抢话只丢开头 ~40ms，不会把用户打断吞掉。
-    function echoGate(now, rms) {
-        if (now >= (D.playUntilWall || 0) + 160) { D.echoHits = 0; return false; }
-        if (now < (D.echoGateUntil || 0)) return false;
-        var th = Math.max(0.030, (D.micFloor || 0.004) * 8);
-        if (rms >= th) D.echoHits = (D.echoHits || 0) + 1;
-        else D.echoHits = 0;
-        if (D.echoHits >= 2) {
-            D.echoHits = 0;
-            D.echoGateUntil = now + 1200;
-            return false;
-        }
-        return true;
-    }
-
     function onAudioProcess(ev) {
         if (!D.active || !D.micOn) return;
         D.lastAudioAt = Date.now();
@@ -320,9 +295,7 @@
         if (D.skipFrames > 0) { D.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, D.inRate, IN_RATE);
-        var rms = rmsOf(f32);
-        noteMicLevel(rms);
-        if (echoGate(Date.now(), rms)) { D.pend.length = 0; return; }
+        noteMicLevel(rmsOf(f32));
         for (var i = 0; i < f32.length; i++) D.pend.push(f32[i]);
         while (D.pend.length >= FRAME) {
             var chunk = D.pend.slice(0, FRAME);
@@ -371,10 +344,7 @@
                 sink = null;
             }
         }
-        // ★ 底增益回到 2.0（2026-12-07）：12 倍（+21.6dB）叠加 12:1 限峰，
-        //   等于把整段语音压成一条平线 —— 底噪被抬 12 倍、峰值全削平，
-        //   听感就是持续沙沙 + 破音。安静句子由句级 AGC（≤2.5 倍）补足。
-        D.play = window.KewePcm.create(ctx, { baseGain: 2.0, sink: sink || undefined });
+        D.play = window.KewePcm.create(ctx, { baseGain: 12.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
                 var dead = !!(D.voiceOut && D.voiceOut.isClosed && D.voiceOut.isClosed());

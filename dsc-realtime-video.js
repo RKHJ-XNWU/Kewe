@@ -90,17 +90,13 @@
         src: null,
         pend: [],
         skipFrames: 0,
-        // 外放自激门控（见 echoGate）
-        echoGateUntil: 0,
-        echoHits: 0,
         playCtx: null,
         play: null,
         playGain: null,
         playComp: null,
         playDest: null,
         playEl: null,
-        // 底增益 2.0：12 倍会把底噪放大 12 倍并顶满限峰器（破音/沙沙）。
-        playBaseGain: 2.0,
+        playBaseGain: 12.0,
         voiceOut: null,
         voiceDest: null,
         sources: [],
@@ -1410,31 +1406,13 @@
         }
     }
 
-    // 外放自激门控：AI 播报期间丢上行帧，本地能量明显超过回声门限时立刻开门
-    // （详见 dsc-duplex.js 同名函数注释；语音通话与视频通话同策略）。
-    function echoGate(now, rms) {
-        if (now >= (V.playUntilWall || 0) + 160) { V.echoHits = 0; return false; }
-        if (now < (V.echoGateUntil || 0)) return false;
-        var th = Math.max(0.030, (V.micFloor || 0.004) * 8);
-        if (rms >= th) V.echoHits = (V.echoHits || 0) + 1;
-        else V.echoHits = 0;
-        if (V.echoHits >= 2) {
-            V.echoHits = 0;
-            V.echoGateUntil = now + 1200;
-            return false;
-        }
-        return true;
-    }
-
     function onAudioProcess(ev) {
         if (!V.active || !V.micOn) return;
         V.micLastAt = Date.now();
         if (V.skipFrames > 0) { V.skipFrames--; return; }
         var input = ev.inputBuffer.getChannelData(0);
         var f32 = downsample(input, V.inRate, IN_RATE);
-        var rms = rmsOf(f32);
-        noteMicLevel(rms);
-        if (echoGate(Date.now(), rms)) { V.pend.length = 0; return; }
+        noteMicLevel(rmsOf(f32));
         for (var i = 0; i < f32.length; i++) V.pend.push(f32[i]);
         while (V.pend.length >= FRAME) {
             var chunk = V.pend.slice(0, FRAME);
