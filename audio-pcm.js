@@ -34,11 +34,16 @@
     var FADE_OUT_MS = 3;
     var STOP_FADE_MS = 30;
     var JUMP_DELTA = 0.012;       // 块首与上一块末样本差超过此值即视为跳变
-    var LIMITER = { threshold: -1.2, knee: 0, ratio: 12, attack: 0.002, release: 0.12 };
+    // 只削峰值、不做整体压缩：拐点 4dB 让正常语音完全不被压，
+    // 只有接近满刻度的峰值才被 8:1 收住（旧值 -1.2dB/0:1/12:1 会把整段
+    // 语音压成一条平线，听感就是破音 + 沙沙）。
+    var LIMITER = { threshold: -3.0, knee: 4, ratio: 8, attack: 0.005, release: 0.12 };
     // 实时人声自适应增益：固定底增益仍不足以覆盖小声说话/远场输入。
     // 只在“本块峰值 × 底增益”明显低于满刻度时补，最多补 2.5 倍；
     // 同一句话内保持峰值包络，句间静音超过 450ms 才重新起算，避免抽气式忽大忽小。
-    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.95, maxBoost: 3.0,
+    // 目标峰值 0.55（约 -5dBFS）：归一化后仍留 ~5dB 峰值余量，
+    // 再经限峰器不会顶到 0dBFS。旧值 0.95 + 12 倍底增益正是削波的来源。
+    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.55, maxBoost: 2.5,
                 holdMs: 450 };
 
     function bytesFromB64(b64) {
@@ -123,6 +128,20 @@
         return pipe.agcGain;
     }
 
+    /// 30Hz 一阶高通：去掉解码/上游带来的直流偏移，顺带压掉低频嗡声。
+    /// 状态挂在 pipe 上，跨块连续，不会在块边产生新的阶跃。
+    function dcBlock(pipe, ch, rate) {
+        var r = 1 - (2 * Math.PI * 30) / (rate || 24000);
+        var x1 = pipe.dcX || 0, y1 = pipe.dcY || 0;
+        for (var i = 0; i < ch.length; i++) {
+            var x = ch[i];
+            y1 = x - x1 + r * y1;
+            x1 = x;
+            ch[i] = y1;
+        }
+        pipe.dcX = x1; pipe.dcY = y1;
+    }
+
     function fadeIn(ch, ms, rate) {
         var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
         for (var i = 0; i < n; i++) ch[i] *= i / n;
@@ -184,7 +203,9 @@
             agcGain: 1,
             agcPeak: 0,
             agcLast: 0,
-            agcActive: false
+            agcActive: false,
+            dcX: 0,
+            dcY: 0
         };
         return pipe;
     }
@@ -229,6 +250,7 @@
         }
         var ch = buf.getChannelData(0);
         ch.set(dec.data);
+        dcBlock(pipe, ch, srcRate);
         var agc = applyAgc(pipe, ch);
         if (agc > 1.01) pipe.stats.agc++;
         if (!pipe.rateNote) {
@@ -242,6 +264,7 @@
         }
 
         var now = nowOf(pipe);
+        var padded = false;   // 本次是否在块前补了静音/重新起播（决定块首是否需要淡入）
         // 欠载：补齐到最小提前量，插入静音而不是把起点往后跳。
         // 旧实现直接 t = now + playHead，既有空档，恢复时又会与上一块重叠。
         //
@@ -286,6 +309,7 @@
                     // 补白失败不影响主块：直接落在 target 起播，宁可留 20ms 空档
                 }
                 pipe.nextTime = target;
+                padded = true;
             }
         } else if (pipe.lead > BASE_LEAD && pipe.lastUnderrunAt &&
                    Date.now() - pipe.lastUnderrunAt > LEAD_DECAY_AFTER &&
@@ -297,11 +321,16 @@
         pipe.fresh = false;
         var start = pipe.nextTime;
         var gap = start - (pipe.prevEnd || 0);
-        var jump = (pipe.lastTail === null) ||
-            (Math.abs(ch[0] - pipe.lastTail) > JUMP_DELTA) || (gap > 0.03);
-        if (jump) { fadeIn(ch, FADE_IN_MS, srcRate); pipe.stats.seams++; }
-        // 块尾 3ms 淡出：与同传基线一致，消除块边阶跃。
-        if (ch.length > 16) { fadeOut(ch, FADE_OUT_MS, srcRate); pipe.stats.tails++; }
+        // ★ 只在「补过静音 / 首次起播 / 排程真空档」时淡入（2026-12-07 修复）。
+        //   旧实现按相邻样本差判断 jump（阈值 0.012），任何正常波形都会命中：
+        //   440Hz 正弦相邻样本差最大 0.046，于是每个 20ms 块都淡入一次，
+        //   加上块尾 3ms 淡出，等于每秒 50 次把音量掐到零再拉起 ——
+        //   这就是用户听到的持续「嗡嗡/沙沙」颗粒感（50Hz 幅度调制的边带）。
+        //   连续块本来按样本精确衔接，不存在阶跃，一律不淡变。
+        if (padded || !pipe.prevEnd || gap > 0.03) {
+            fadeIn(ch, FADE_IN_MS, srcRate);
+            pipe.stats.seams++;
+        }
         pipe.lastTail = ch[ch.length - 1];
 
         var src = pipe.ctx.createBufferSource();
