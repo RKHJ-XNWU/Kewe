@@ -172,13 +172,47 @@
         if (orb) orb.className = 'dsc-db-call-orb' + (cls ? ' ' + cls : '');
     }
 
+    // 通话字幕跟随：`.dsc-db-call-log` 的 overflow 是 visible，对它赋 scrollTop
+    // 是空操作（这就是全双工通话「字幕不自动滚动」的根因）。真正可滚的是外层
+    // `.dsc-db-call-logwrap`，这里向上找第一个可滚动祖先，并补帧重试。
+    function callLogScroll() {
+        if (typeof window.dscCallScrollToLatest === 'function') {
+            try { window.dscCallScrollToLatest(); return; } catch (e) {}
+        }
+        var log = $('dscDbCallLog');
+        if (!log) return;
+        var targets = [];
+        var n = log.parentNode;
+        while (n && n.nodeType === 1) {
+            var oy = '';
+            try { oy = window.getComputedStyle(n).overflowY || ''; } catch (e) { oy = ''; }
+            if (/(auto|scroll|overlay)/.test(oy)) { targets.push(n); break; }
+            n = n.parentNode;
+        }
+        var stage = log.closest ? log.closest('.dsc-db-call-stage') : null;
+        if (stage && targets.indexOf(stage) < 0) targets.push(stage);
+        function apply() {
+            for (var i = 0; i < targets.length; i++) {
+                var t = targets[i];
+                if (!t || t.isConnected === false) continue;
+                if (t.clientHeight <= 0) continue;
+                if (t.scrollHeight > t.clientHeight + 1) t.scrollTop = t.scrollHeight;
+            }
+        }
+        apply();
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function () { apply(); requestAnimationFrame(apply); });
+        }
+        setTimeout(apply, 120);
+    }
+
     function uiBubble(kind, text) {
         // 不画气泡框：改成纯文本字幕行（用户明确要求禁止气泡框）
         var log = $('dscDbCallLog');
         if (log) {
             var b = el('div', 'dsc-call-line ' + kind, text);
             log.appendChild(b);
-            log.scrollTop = log.scrollHeight;
+            callLogScroll();
         }
         // 记录到通话历史（纯文本），通话结束时由上层保存到 kewe/data/voice/*.sts
         if (text && kind !== 'sys') {

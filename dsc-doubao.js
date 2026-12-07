@@ -2831,6 +2831,16 @@ var EDGE_VOICE_POOL = {
         logWrap.appendChild(log);
         stage.appendChild(logWrap);
 
+        // 字幕高度一变（新行、字体加载、换行重排）就贴底：
+        // 只靠 append 时的那一次赋值，遇到晚到的重排仍会停在上一条。
+        if (typeof ResizeObserver === 'function') {
+            try {
+                if (log.__dscScrollRO) { log.__dscScrollRO.disconnect(); }
+                log.__dscScrollRO = new ResizeObserver(function () { callScrollToLatest(); });
+                log.__dscScrollRO.observe(log);
+            } catch (e) {}
+        }
+
         // 底部控制区：四键通话布局（静音 / 挂断 / 打断 / 画中画）
         var actions = el('div', 'dsc-db-call-actions');
         var mic = el('button', 'dsc-db-call-btn mic');
@@ -3145,19 +3155,59 @@ var EDGE_VOICE_POOL = {
         }
     }
 
+    // ---------------- 通话字幕滚动：永远贴到最新一句 ----------------
+    // 历史 bug：对 `.dsc-db-call-log` 赋 scrollTop 是空操作——它的 overflow 是
+    // visible，真正的滚动容器是外层 `.dsc-db-call-logwrap`（全双工模块里正是这么
+    // 写错的），于是新字幕全部停在可视区下方，表现就是「字幕不自动滚动」。
+    // 现在统一按「向上找第一个可滚动祖先」来定位，并在后续两帧与 120ms 各补一次，
+    // 覆盖字体加载、换行重排导致的晚到高度增长。
+    function callScrollTargets() {
+        var log = $('dscDbCallLog');
+        if (!log) return [];
+        var out = [];
+        var n = log.parentNode;
+        while (n && n.nodeType === 1) {
+            var oy = '';
+            try { oy = window.getComputedStyle(n).overflowY || ''; } catch (e) { oy = ''; }
+            if (/(auto|scroll|overlay)/.test(oy)) { out.push(n); break; }
+            n = n.parentNode;
+        }
+        var stage = log.closest ? log.closest('.dsc-db-call-stage') : null;
+        if (stage && out.indexOf(stage) < 0) out.push(stage);
+        return out;
+    }
+
+    function callScrollToLatest() {
+        var list = callScrollTargets();
+        for (var i = 0; i < list.length; i++) {
+            var t = list[i];
+            if (!t || t.isConnected === false) continue;
+            if (t.clientHeight <= 0) continue;              // 隐藏时不动，避免把 0 写进去
+            if (t.scrollHeight > t.clientHeight + 1) t.scrollTop = t.scrollHeight;
+        }
+    }
+
+    function callScrollToLatestSoon() {
+        callScrollToLatest();
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function () {
+                callScrollToLatest();
+                requestAnimationFrame(callScrollToLatest);
+            });
+        }
+        setTimeout(callScrollToLatest, 120);
+    }
+    // 全双工字幕（dsc-duplex.js）也走同一份实现，避免两处逻辑再次走偏
+    window.dscCallScrollToLatest = callScrollToLatestSoon;
+
     function addBubble(kind, text) {
         var log = $('dscDbCallLog');
         if (!log) return;
         // 不画气泡框：纯文本字幕行（用户明确要求禁止气泡框）
         var b = el('div', 'dsc-call-line ' + kind, text);
         log.appendChild(b);
-        // 字幕区自己滚动（圆环在 visor 里不再跟着滚），始终贴到最新一句。
-        var wrap = log.closest ? log.closest('.dsc-db-call-logwrap') : null;
-        if (wrap) wrap.scrollTop = wrap.scrollHeight;
-        var stage = log.closest ? log.closest('.dsc-db-call-stage') : null;
-        if (stage && stage.scrollHeight > stage.clientHeight + 2) {
-            stage.scrollTop = stage.scrollHeight;
-        }
+        // 圆环在 visor 里固定不动，只有字幕区滚动，新一句必须落在可视区内
+        callScrollToLatestSoon();
     }
 
     var CALL_MODE_KEY = 'dsc_doubao_call_mode';
