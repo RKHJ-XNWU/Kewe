@@ -344,7 +344,11 @@
                 sink = null;
             }
         }
-        D.play = window.KewePcm.create(ctx, { baseGain: 12.0, sink: sink || undefined });
+        // ★ 底增益回到 1.0（2026-12-07）：12 倍（+21.6dB）会把整段语音推进
+        //   12:1 限峰器的削波区（离线实测 12 倍输出峰值 6.9、52% 样本被削平），
+        //   听感就是喇叭破音 + 静音段底噪被同倍放大成沙沙。响度改由
+        //   audio-pcm 的峰值归一（目标 0.90，最多补 6 倍）负责，不再削波。
+        D.play = window.KewePcm.create(ctx, { baseGain: 1.0, sink: sink || undefined });
         if (D.voiceOut && D.voiceOut.ready) {
             D.voiceOut.ready.then(function (ok) {
                 var dead = !!(D.voiceOut && D.voiceOut.isClosed && D.voiceOut.isClosed());

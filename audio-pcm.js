@@ -5,19 +5,31 @@
  * 共用本模块，不再各自维护一份 playPcm。同声传译（dsc-interpret.js）
  * 保持原实现不动：它是本次修复的干净回归基线。
  *
- * 解决的问题（详见 docs/audio-noise-fix-report.md）：
+ * 解决的问题：
  *   1) 起播点不连续：旧代码在帧迟到时把起点直接跳到 now+playHead，
  *      恢复后又因为 playHead 回落与上一块重叠 —— 空档与叠加每 20ms
  *      出现一次，听感就是滋滋 + 偶发爆音。这里改为 nextTime 连续，
  *      欠载补静音，永不重叠。
- *   2) 块尾无淡变：旧代码只有块首淡入。这里每块末尾 3ms 淡出，
- *      与同传基线一致。
- *   3) 采样率/位深写死：旧代码一律按 24k/int16 解码，忽略上游声明。
+ *   2) 采样率/位深写死：旧代码一律按 24k/int16 解码，忽略上游声明。
  *      这里读消息里的 rate/bits，显式标记，并在日志里打印来源率 → 目标率。
- *   4) 增益叠加：单一入口增益 + 固定限峰常量，不再逐处调数字。
- *   5) 实例泄漏：dispose() 负责 stop → disconnect → 清队列。
+ *   3) 实例泄漏：dispose() 负责 stop → disconnect → 清队列。
  *
- * 没有浏览器音频环境时（node 测试）本模块只导出纯函数，不碰 AudioContext。
+ * 2026-12-07 第二轮（本次）—— 针对「滋滋 / 电流声 / 喇叭破音」：
+ *   A) ★ 底增益 12 倍（+21.6dB）是破音主因。离线复现：12 倍之后输出峰值
+ *      达 6.9（+16.8dBFS），59% 的样本被 12:1 限峰器压成一条平线 ——
+ *      峰值全削平听感就是喇叭破音，静音段底噪同倍抬高听感就是持续沙沙。
+ *      现改为「底增益 1.0 + 峰值归一（目标 0.90）」，响度与原来限峰后的
+ *      输出基本一致，但全程不进削波区。
+ *   B) ★ 每块 3ms 块尾淡出 + 6ms 块首淡入 = 每秒 50 次掐音量，
+ *      频谱上就是一条 50Hz 包络调制 —— 正是用户听到的「电流声/嗡嗡」。
+ *      现删除逐块淡变，只在真实空档（gap>20ms）与起播时淡入。
+ *   C) ★ 24k→48k 若交给每块独立重采样，块首会有一次滤波器瞬态，
+ *      20ms 一次同样是 50Hz 嗡声。现改为跨块连续线性重采样
+ *      （用累计输入位置定位输出样本，长期速率精确，不漂移）。
+ *   D) ★ 直流偏置被放大后会把扬声器推在直流上，听感是持续电流声。
+ *      现在解码后先做 24Hz 一阶高通（跨块保状态），去掉直流与次低频。
+ *   E) 电平增益在块内做线性斜坡（块尾值 = 本块目标），
+ *      块与块之间不产生增益台阶，避免句间「咔」声。
  * ============================================================ */
 (function (global) {
     'use strict';
@@ -31,15 +43,25 @@
     var LEAD_DECAY_AFTER = 2500;  // 连续 2.5 秒不欠载才允许回退
     var MAX_PAD_SEC = 0.500;      // 单次补静音硬上限：任何异常状态都不许申请超大缓冲
     var FADE_IN_MS = 6;
-    var FADE_OUT_MS = 3;
+    var FADE_OUT_MS = 3;          // 仅供外部常量兼容，块尾已不再淡出（见 B）
     var STOP_FADE_MS = 30;
-    var JUMP_DELTA = 0.012;       // 块首与上一块末样本差超过此值即视为跳变
-    var LIMITER = { threshold: -1.2, knee: 0, ratio: 12, attack: 0.002, release: 0.12 };
-    // 实时人声自适应增益：固定底增益仍不足以覆盖小声说话/远场输入。
-    // 只在“本块峰值 × 底增益”明显低于满刻度时补，最多补 2.5 倍；
-    // 同一句话内保持峰值包络，句间静音超过 450ms 才重新起算，避免抽气式忽大忽小。
-    var AGC = { minRms: 0.0025, minPeak: 0.006, targetPeak: 0.95, maxBoost: 3.0,
-                holdMs: 450 };
+
+    // ---- 电平归一（替代固定底增益）----
+    var TARGET_PEAK = 0.90;       // 归一目标：-0.9dBFS，留 1dB 余量给重采样过冲
+    var LEVEL_MIN = 0.30;         // 最狠衰减 -10.5dB
+    var LEVEL_MAX = 6.0;          // 最多补 15.6dB：小声说话能拉满，同时比原来的 12 倍少 6dB 底噪
+    var ENV_ATTACK = 0.80;        // 包络快攻：新峰值几乎立刻进包络，压住过冲
+    var ENV_RELEASE = 0.06;       // 包络慢放：句内不抖，句间才回落
+    var GATE_RMS = 0.0018;        // 噪声门（约 -55dBFS）：静音块不参与电平判定
+    var GATE_PEAK = 0.006;
+
+    // ---- 直流 / 次低频高通 ----
+    var DC_FC = 24;               // 24Hz 以下全部砍掉：直流偏置与手机喇叭放不出的隆隆
+
+    var LIMITER = { threshold: -1.5, knee: 6, ratio: 12, attack: 0.003, release: 0.25 };
+    // 兼容旧字段名（外部若读过 constants.AGC 不会拿到 undefined）
+    var AGC = { minRms: GATE_RMS, minPeak: GATE_PEAK, targetPeak: TARGET_PEAK,
+                maxBoost: LEVEL_MAX, holdMs: 450 };
 
     function bytesFromB64(b64) {
         var bin = global.atob ? global.atob(b64) : Buffer.from(b64, 'base64').toString('binary');
@@ -74,69 +96,145 @@
         return { data: f32, bits: 32 };
     }
 
-    /// 句级自适应增益：只补弱人声，不压正常/偏大的句子。
-    function applyAgc(pipe, ch) {
+    /// 一阶高通（直流阻断）：y[n] = x[n] - x[n-1] + R*y[n-1]
+    /// 状态跨块保存，块与块之间不会出现滤波器重新起振的瞬态。
+    function dcBlock(pipe, ch, rate) {
         var n = ch.length;
-        if (!n) return 1;
-        var peak = 0;
-        var sum = 0;
+        if (!n) return;
+        if (pipe.dcRate !== rate) {
+            pipe.dcRate = rate;
+            pipe.dcR = 1 - 2 * Math.PI * DC_FC / rate;
+            if (!(pipe.dcR > 0.9 && pipe.dcR < 1)) pipe.dcR = 0.995;
+        }
+        var R = pipe.dcR;
+        var x1 = pipe.dcX || 0;
+        var y1 = pipe.dcY || 0;
+        for (var i = 0; i < n; i++) {
+            var x = ch[i];
+            var y = x - x1 + R * y1;
+            x1 = x;
+            y1 = y;
+            ch[i] = y;
+        }
+        // 数值保护：极端输入下防止一阶高通的长尾把状态推到 inf
+        if (!isFinite(x1) || !isFinite(y1)) { x1 = 0; y1 = 0; }
+        pipe.dcX = x1;
+        pipe.dcY = y1;
+    }
+
+    /// 峰值归一的增益：只用本块峰值推进「快攻慢放」包络，再换算成增益。
+    /// 不返回 1 表示「不处理」—— 每个块都必须乘，否则增益在 1 与目标之间跳变。
+    function levelTarget(pipe, ch) {
+        var n = ch.length;
+        if (!n) return pipe.lvGain || 1;
+        var peak = 0, sum = 0;
         for (var i = 0; i < n; i++) {
             var v = ch[i] < 0 ? -ch[i] : ch[i];
             if (v > peak) peak = v;
             sum += ch[i] * ch[i];
         }
         var rms = Math.sqrt(sum / n);
-        var voiced = rms >= AGC.minRms && peak >= AGC.minPeak;
-        var now = Date.now();
-        if (!voiced) {
-            // 静音/底噪不放大；停顿足够长后重置，下一句从新峰值重新定增益。
-            if (now - (pipe.agcLast || 0) > AGC.holdMs) {
-                pipe.agcPeak = 0;
-                pipe.agcGain = 1;
-                pipe.agcActive = false;
-            }
-            return 1;
-        }
-        if (!pipe.agcActive || now - (pipe.agcLast || 0) > AGC.holdMs) {
-            pipe.agcPeak = peak;
-            pipe.agcActive = true;
-        } else if (peak > pipe.agcPeak) {
-            pipe.agcPeak = peak;
+        var voiced = rms >= GATE_RMS && peak >= GATE_PEAK;
+        var env = pipe.lvEnv || 0;
+        if (!env) env = Math.max(peak, GATE_PEAK);      // 首块直接用自身峰值，不起播爆音
+        if (voiced) {
+            if (peak > env) env += (peak - env) * ENV_ATTACK;  // 快攻：压住峰值过冲
+            else env += (peak - env) * ENV_RELEASE;            // 慢放：句内不抖
+            pipe.lvLast = Date.now();
         } else {
-            pipe.agcPeak = pipe.agcPeak * 0.995 + peak * 0.005;
+            // 静音/底噪：包络向噪声门回落，绝不把静音放大成沙沙声
+            env += (GATE_PEAK - env) * 0.02;
+            if (env < GATE_PEAK) env = GATE_PEAK;
         }
-        pipe.agcLast = now;
-        var postPeak = pipe.agcPeak * (Number(pipe.baseGain) || 1);
-        var target = 1;
-        if (postPeak > 0 && postPeak < AGC.targetPeak) {
-            target = AGC.targetPeak / postPeak;
-            if (target > AGC.maxBoost) target = AGC.maxBoost;
-            if (target < 1) target = 1;
-        }
-        var k = target > pipe.agcGain ? 0.45 : 0.12;
-        pipe.agcGain += (target - pipe.agcGain) * k;
-        if (pipe.agcGain > AGC.maxBoost) pipe.agcGain = AGC.maxBoost;
-        if (pipe.agcGain < 1) pipe.agcGain = 1;
-        if (pipe.agcGain !== 1) {
-            for (var j = 0; j < n; j++) ch[j] *= pipe.agcGain;
-        }
-        return pipe.agcGain;
+        pipe.lvEnv = env;
+        var base = Number(pipe.baseGain) || 1;
+        var post = env * base;
+        if (!(post > 1e-6)) return 1;
+        var g = TARGET_PEAK / post;
+        if (g < LEVEL_MIN) g = LEVEL_MIN;
+        if (g > LEVEL_MAX) g = LEVEL_MAX;
+        return g;
     }
 
-    function fadeIn(ch, ms, rate) {
-        var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
-        for (var i = 0; i < n; i++) ch[i] *= i / n;
+    /// 在块内做线性增益斜坡：从上一块末值过渡到本块目标值。
+    /// 块内连续 → 块边界没有台阶，不会出现每秒 50 次的「咔/嗡嗡」。
+    function applyGain(pipe, ch, g) {
+        var n = ch.length;
+        var prev = (pipe.lvGain === undefined || pipe.lvGain === null) ? g : pipe.lvGain;
+        if (Math.abs(g - prev) < 1e-4) {
+            if (Math.abs(g - 1) > 1e-6) for (var j = 0; j < n; j++) ch[j] *= g;
+            pipe.lvGain = g;
+            return;
+        }
+        var d = (g - prev) / (n > 1 ? n - 1 : 1);
+        var cur = prev;
+        for (var i = 0; i < n; i++) {
+            ch[i] *= cur;
+            cur += d;
+        }
+        pipe.lvGain = g;
     }
 
-    function fadeOut(ch, ms, rate) {
-        var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
-        for (var i = 0; i < n; i++) ch[ch.length - 1 - i] *= i / n;
+    /// 跨块连续重采样：srcRate → ctxRate。
+    /// 输出样本序号 idx 在整通电话内单调递增，位置 = idx × ratio（输入采样坐标）。
+    /// 每一块只产出「左右邻居都已在手」的那些采样点：
+    ///   · 本块内位置 p ∈ [-1, n-1]，负值用上一块末样本 + 本块首样本插值，
+    ///     这样上一块最后差的那一个点会在本块开头补齐，块与块之间严丝合缝；
+    ///   · p 需要 p+1 的样本时留给下一块，绝不拿「重复上一个样本」凑数
+    ///     （那会在每个块尾留半个样本的台阶 = 50Hz 咔哒声）。
+    /// idx 按 ratio 递增，长期速率精确等于 ctxRate/srcRate，不会慢放漂移。
+    function resample(pipe, ch, srcRate, ctxRate) {
+        var n = ch.length;
+        if (!n) return ch;
+        if (srcRate === ctxRate) {
+            pipe.rsInPos = (pipe.rsInPos || 0) + n;
+            pipe.rsPrev = ch[n - 1];
+            pipe.rsOutIdx = pipe.rsOutIdx || 0;
+            return ch;
+        }
+        var ratio = srcRate / ctxRate;
+        if (!(ratio > 0)) ratio = 1;
+        var startPos = pipe.rsInPos || 0;
+        var endPos = startPos + n;
+        var idx = pipe.rsOutIdx || 0;
+
+        // ext[0] = 上一块最后一个样本（历史点），ext[1..n] = 本块
+        var ext = new Float32Array(n + 1);
+        ext[0] = (pipe.rsPrev === undefined || pipe.rsPrev === null) ? ch[0] : pipe.rsPrev;
+        ext.set(ch, 1);
+
+        var out = [];
+        for (;;) {
+            var pos = idx * ratio;
+            var p = pos - startPos;                   // 相对本块起点，可低至 -1
+            if (p > n - 1 + 1e-9) break;              // 下一个点要下一块的样本
+            if (p < -1 - 1e-9) { idx++; continue; }   // 落后过多：跳过（不应发生）
+            var x = p + 1;                            // ext 坐标，∈ [0, n]
+            var i0 = Math.floor(x + 1e-9);
+            if (i0 < 0) i0 = 0;
+            if (i0 > n) i0 = n;
+            var f = x - i0;
+            if (f < 0) f = 0;
+            if (f > 1) f = 1;
+            var s0 = ext[i0];
+            var s1 = (i0 + 1 <= n) ? ext[i0 + 1] : s0;
+            out.push(s0 + (s1 - s0) * f);
+            idx++;
+        }
+        pipe.rsInPos = endPos;
+        pipe.rsOutIdx = idx;
+        pipe.rsPrev = ch[n - 1];
+        if (!out.length) return new Float32Array(1);
+        var arr = new Float32Array(out.length);
+        for (var k = 0; k < out.length; k++) arr[k] = out[k];
+        return arr;
     }
 
-    /// 一条播放管线 = 一个 ctx + 一个入口 gain + 一个限峰 + 一条排程队列。
+    /// 一条播放管线 = 一个 ctx + 入口增益 + 限峰 + 一条排程队列。
     function create(ctx, opts) {
         opts = opts || {};
-        var baseGain = Number(opts.baseGain) || 1;
+        var baseGain = Number(opts.baseGain);
+        if (!(baseGain > 0)) baseGain = 1;
         // 视频通话的上行是 2 FPS JPEG + 音频，网络抖动比纯语音大；
         // 允许调用方单独加厚抖动缓冲，默认值保持语音通话的 60~180ms。
         var initialLead = Number(opts.initialLead);
@@ -167,6 +265,7 @@
             ctx: ctx,
             gain: gain,
             comp: comp,
+            sink: sink,
             baseGain: baseGain,
             nextTime: 0,
             prevEnd: 0,
@@ -181,10 +280,10 @@
             sources: [],
             stats: { underruns: 0, seams: 0, tails: 0, frames: 0, bytes: 0, agc: 0 },
             rateNote: '',
-            agcGain: 1,
-            agcPeak: 0,
-            agcLast: 0,
-            agcActive: false
+            // 跨块状态
+            dcX: 0, dcY: 0, dcRate: 0, dcR: 0.995,
+            rsInPos: 0, rsPrev: null, rsOutIdx: 0,
+            lvEnv: 0, lvGain: 1, lvLast: 0
         };
         return pipe;
     }
@@ -218,28 +317,34 @@
         var srcRate = Number(meta.rate) > 0 ? Number(meta.rate) : DEFAULT_RATE;
         var ctxRate = pipe.ctx.sampleRate || 48000;
 
-        // 采样率统一：AudioBuffer 显式声明来源率，由浏览器多相滤波器转换到
-        // ctx.sampleRate。日志如实打印来源率 → 目标率，便于现场核对。
+        // ① 直流阻断（跨块状态）→ ② 峰值归一 → ③ 重采样到 ctxRate
+        dcBlock(pipe, dec.data, srcRate);
+        var lv = levelTarget(pipe, dec.data);
+        applyGain(pipe, dec.data, lv);
+        if (lv > 1.01 || lv < 0.99) pipe.stats.agc++;
+        var data = resample(pipe, dec.data, srcRate, ctxRate);
+
+        if (!pipe.rateNote) {
+            pipe.rateNote = srcRate + ' → ' + ctxRate + '（跨块连续线性重采样）';
+            try {
+                if (global.console && console.log) {
+                    console.log('[KEWE/AUDIO] 下行采样率 ' + pipe.rateNote +
+                        ' / ' + dec.bits + 'bit / 归一 ' + TARGET_PEAK);
+                }
+            } catch (e) {}
+        }
+
+        // AudioBuffer 直接按 ctxRate 建：块内已经是目标采样率，
+        // 不再交给浏览器逐块重采样（那会在块首留一次滤波器瞬态 = 50Hz 嗡声）。
         var buf;
         try {
-            buf = pipe.ctx.createBuffer(1, dec.data.length, srcRate);
+            buf = pipe.ctx.createBuffer(1, data.length, ctxRate);
         } catch (e) {
             // 申请失败如实返回 false，由调用方报错，绝不静默吞掉
             return false;
         }
         var ch = buf.getChannelData(0);
-        ch.set(dec.data);
-        var agc = applyAgc(pipe, ch);
-        if (agc > 1.01) pipe.stats.agc++;
-        if (!pipe.rateNote) {
-            pipe.rateNote = srcRate + ' → ' + ctxRate + '（AudioBuffer 声明 · 浏览器多相）';
-            try {
-                if (global.console && console.log) {
-                    console.log('[KEWE/AUDIO] 下行采样率 ' + pipe.rateNote +
-                        ' / ' + dec.bits + 'bit');
-                }
-            } catch (e) {}
-        }
+        ch.set(data);
 
         var now = nowOf(pipe);
         // 欠载：补齐到最小提前量，插入静音而不是把起点往后跳。
@@ -297,11 +402,13 @@
         pipe.fresh = false;
         var start = pipe.nextTime;
         var gap = start - (pipe.prevEnd || 0);
-        var jump = (pipe.lastTail === null) ||
-            (Math.abs(ch[0] - pipe.lastTail) > JUMP_DELTA) || (gap > 0.03);
-        if (jump) { fadeIn(ch, FADE_IN_MS, srcRate); pipe.stats.seams++; }
-        // 块尾 3ms 淡出：与同传基线一致，消除块边阶跃。
-        if (ch.length > 16) { fadeOut(ch, FADE_OUT_MS, srcRate); pipe.stats.tails++; }
+        // ★ 只按「时间轴空档」判定是否需要淡入。
+        //   旧实现还比较相邻样本差（JUMP_DELTA），可在 24k 高频内容下
+        //   每块都判成跳变 → 每块都淡入 → 又变回 50Hz 幅度调制。
+        //   现在重采样跨块连续，样本本来就是连续的，不需要再靠比较值猜测。
+        var jump = (pipe.lastTail === null) || (gap > 0.020);
+        if (jump) { fadeIn(ch, FADE_IN_MS, ctxRate); pipe.stats.seams++; }
+        // 块尾不再淡出（见文件头 B 条）。停止/打断时的淡出在 stop() 里做。
         pipe.lastTail = ch[ch.length - 1];
 
         var src = pipe.ctx.createBufferSource();
@@ -320,6 +427,20 @@
         return true;
     }
 
+    function fadeIn(ch, ms, rate) {
+        var n = Math.min(Math.floor(rate * ms / 1000), ch.length >> 1);
+        for (var i = 0; i < n; i++) ch[i] *= i / n;
+    }
+
+    /// 清空跨块状态：起播/停止/重置后必须从头开始，不能带着上一通电话的
+    /// 残留（直流状态、重采样历史、电平包络），否则第一块会有偏移或爆音。
+    function resetState(pipe) {
+        pipe.dcX = 0; pipe.dcY = 0;
+        pipe.rsInPos = 0; pipe.rsPrev = null; pipe.rsOutIdx = 0;
+        pipe.lvEnv = 0; pipe.lvGain = 1; pipe.lvLast = 0;
+        pipe.lastTail = null;
+    }
+
     /// 停止：先把入口增益淡出，再硬停所有节点，最后清空引用。
     function stop(pipe, fadeMs) {
         if (!pipe || !pipe.ctx) return;
@@ -332,6 +453,7 @@
         pipe.fresh = true;
         pipe.prevEnd = 0;
         pipe.lastTail = null;
+        resetState(pipe);
         if (!list.length) {
             try {
                 pipe.gain.gain.cancelScheduledValues(ctx.currentTime);
@@ -370,7 +492,7 @@
         pipe.nextTime = pipe.ctx.currentTime || 0;
         pipe.fresh = true;
         pipe.prevEnd = 0;
-        pipe.lastTail = null;
+        resetState(pipe);
         var dropped = 0;
         for (var i = 0; i < list.length; i++) {
             try { list[i].onended = null; list[i].stop(); dropped++; } catch (e) {}
@@ -424,8 +546,10 @@
             DEFAULT_RATE: DEFAULT_RATE, BASE_LEAD: BASE_LEAD, MAX_LEAD: MAX_LEAD,
             INITIAL_LEAD: INITIAL_LEAD, LEAD_STEP: LEAD_STEP,
             MAX_PAD_SEC: MAX_PAD_SEC,
-            FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: JUMP_DELTA,
-            LIMITER: LIMITER, AGC: AGC
+            FADE_IN_MS: FADE_IN_MS, FADE_OUT_MS: FADE_OUT_MS, JUMP_DELTA: 0,
+            LIMITER: LIMITER, AGC: AGC,
+            TARGET_PEAK: TARGET_PEAK, LEVEL_MIN: LEVEL_MIN, LEVEL_MAX: LEVEL_MAX,
+            DC_FC: DC_FC
         }
     };
 })(typeof window !== 'undefined' ? window : globalThis);

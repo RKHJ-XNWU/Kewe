@@ -96,7 +96,9 @@
         playComp: null,
         playDest: null,
         playEl: null,
-        playBaseGain: 12.0,
+        // ★ 12 倍→1.0（2026-12-07）：与语音通话同因，破音/底噪来自固定高增益
+        //   顶进限峰器；响度由 audio-pcm 的峰值归一负责（见那边文件头 A 条）。
+        playBaseGain: 1.0,
         voiceOut: null,
         voiceDest: null,
         sources: [],
