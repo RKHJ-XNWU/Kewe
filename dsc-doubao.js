@@ -2796,6 +2796,12 @@ var EDGE_VOICE_POOL = {
         meter.textContent = '00:00';
         md.appendChild(meter);
 
+        // ★ 常驻交互层（视窗）：声浪圆环 + 实时识别状态固定在上方，
+        //   不参与下方字幕滚动，长对话也不会把圆环顶出屏幕。
+        var visor = el('div', 'dsc-db-call-visor');
+        visor.id = 'dscDbCallVisor';
+        md.appendChild(visor);
+
         var stage = el('div', 'dsc-db-call-stage');
 
         // 中央主视觉：波形圆环
@@ -2810,12 +2816,12 @@ var EDGE_VOICE_POOL = {
         }
         orb.appendChild(wave);
         orbWrap.appendChild(orb);
-        stage.appendChild(orbWrap);
+        visor.appendChild(orbWrap);
 
         // 状态文字
         var status = el('div', 'dsc-db-call-status', T('待機中'));
         status.id = 'dscDbCallStatus';
-        stage.appendChild(status);
+        visor.appendChild(status);
 
         // 字幕气泡：不设“展开/收起”，字幕区直接按内容完整展开，
         // 由外层舞台负责滚动；AI 回复和用户原文都不再被 240px 小窗截断。
@@ -3145,9 +3151,13 @@ var EDGE_VOICE_POOL = {
         // 不画气泡框：纯文本字幕行（用户明确要求禁止气泡框）
         var b = el('div', 'dsc-call-line ' + kind, text);
         log.appendChild(b);
-        // 字幕区不再限高，也不再有展开/收起按钮；外层舞台滚动到最新一句。
+        // 字幕区自己滚动（圆环在 visor 里不再跟着滚），始终贴到最新一句。
+        var wrap = log.closest ? log.closest('.dsc-db-call-logwrap') : null;
+        if (wrap) wrap.scrollTop = wrap.scrollHeight;
         var stage = log.closest ? log.closest('.dsc-db-call-stage') : null;
-        if (stage) stage.scrollTop = stage.scrollHeight;
+        if (stage && stage.scrollHeight > stage.clientHeight + 2) {
+            stage.scrollTop = stage.scrollHeight;
+        }
     }
 
     var CALL_MODE_KEY = 'dsc_doubao_call_mode';

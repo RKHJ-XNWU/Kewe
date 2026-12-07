@@ -1478,6 +1478,19 @@
     overscroll-behavior: contain;
     scrollbar-width: thin;
 }
+/* ★ 常驻交互层：声浪圆环 + 实时识别状态固定在顶部，永不随字幕滚走 */
+.dsc-db-modal.dsc-db-call-modal .dsc-db-call-visor {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 2px 18px 6px;
+    box-sizing: border-box;
+    position: relative;
+    z-index: 3;
+}
 .dsc-db-modal.dsc-db-call-modal .dsc-db-call-orbwrap { padding: 2px; }
 /* 滚动容器内的 flex 子项禁止被压缩，否则 orb / 按键会被压扁 */
 .dsc-db-modal.dsc-db-call-modal .dsc-db-call-stage > * { flex-shrink: 0; }
@@ -1510,7 +1523,15 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    flex: 0 0 auto;
+    /* 字幕区是舞台上唯一的滚动区：占满剩余高度，内部滚动，圆环与底部按键不动 */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding-right: 2px;
 }
 .dsc-db-modal.dsc-db-call-modal .dsc-db-bubble {
     color: #e2e8f0;
@@ -1613,6 +1634,8 @@
 /* 矮屏适配：压缩 orb / 按键 / 间距，保证底部控件全部可见 */
 @media (max-height: 740px) {
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-orb { width: 112px; height: 112px; }
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-visor { padding: 0 14px 2px; gap: 0; }
+    .dsc-db-modal.dsc-db-call-modal .dsc-db-call-status { font-size: 0.9rem; min-height: 20px; }
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-stage { gap: 6px; }
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn-ico { width: 48px; height: 48px; }
     .dsc-db-modal.dsc-db-call-modal .dsc-db-call-btn.hang .dsc-db-call-btn-ico { width: 60px; height: 60px; }
@@ -1653,6 +1676,11 @@
 /* 通话字幕滚动条美化 */
 .dsc-db-modal.dsc-db-call-modal .dsc-db-call-log::-webkit-scrollbar { width: 4px; }
 .dsc-db-modal.dsc-db-call-modal .dsc-db-call-log::-webkit-scrollbar-thumb {
+    background: rgba(129, 140, 248, 0.4);
+    border-radius: 4px;
+}
+.dsc-db-modal.dsc-db-call-modal .dsc-db-call-logwrap::-webkit-scrollbar { width: 4px; }
+.dsc-db-modal.dsc-db-call-modal .dsc-db-call-logwrap::-webkit-scrollbar-thumb {
     background: rgba(129, 140, 248, 0.4);
     border-radius: 4px;
 }
