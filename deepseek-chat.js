@@ -1693,6 +1693,10 @@
                 { max: 128000, hit: 0.16, miss: 1.2, out: 6.0, label: '32K~128K' }
             ]
         },
+        // ★ GLM-5.4（glm-5-4-261123）：用户指定的固定单价（元 / 100 万 tokens）
+        //   输入（缓存未命中）8 / 输出 28 / 缓存命中 2
+        //   flat=true：固定价，不随高峰／闲时倍率浮动
+        'glm-5-4-261123': { hit: 2, miss: 8, out: 28, flat: true },
         // ★ OpenAI 兼容中转站（sta1n.ai）模型：终日均价（无高峰/闲时倍率）
         //   单位：元 / 100 万 tokens；perRequest 为固定价（元/请求）
         '[次][抗截断]gemini-3.8-flash': { hit: 0, miss: 0, out: 0, flat: true, perRequest: 0.025 },

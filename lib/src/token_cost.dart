@@ -66,6 +66,10 @@ const Map<String, TokenPrice> _PRICE = {
     hit: 0.16, miss: 0.8, out: 2.7,
     audio: 12, audioHit: 2.4, flat: true,
   ),
+  // GLM-5.4（glm-5-4-261123）：用户指定的固定单价（元 / 100 万 tokens）
+  //   输入（缓存未命中）8 / 输出 28 / 缓存命中 2
+  //   flat=true：固定价，不随高峰／闲时倍率浮动
+  'glm-5-4-261123': TokenPrice(hit: 2, miss: 8, out: 28, flat: true),
 };
 
 /// 前缀解析表（版本后缀变化也能命中同一单价）
