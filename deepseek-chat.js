@@ -1701,6 +1701,10 @@
         //   输入（缓存未命中）0.8 / 输出 2.8 / 缓存命中 0.23
         //   flat=true：固定价，不随高峰／闲时倍率浮动
         'glm-5-3-flash-260828': { hit: 0.23, miss: 0.8, out: 2.8, flat: true },
+        // ★ DeepSeek-V4-Flash 正式版（deepseek-v4-flash-ga-260731 / 0731）：方舟刊例价（元 / 100 万 tokens）
+        //   输入（缓存未命中）3 / 输出 9 / 缓存命中 0.1
+        //   flat=true：固定价，不随高峰／闲时倍率浮动
+        'deepseek-v4-flash-ga-260731': { hit: 0.1, miss: 3.0, out: 9.0, flat: true },
         // ★ OpenAI 兼容中转站（sta1n.ai）模型：终日均价（无高峰/闲时倍率）
         //   单位：元 / 100 万 tokens；perRequest 为固定价（元/请求）
         '[次][抗截断]gemini-3.8-flash': { hit: 0, miss: 0, out: 0, flat: true, perRequest: 0.025 },
@@ -1719,6 +1723,7 @@
         ['doubao-seed-2-1-pro', 'doubao-seed-2-1-pro-260915'],
         ['doubao-seed-2-1-turbo', 'doubao-seed-2-1-turbo-260628'],
         ['doubao-seed-evolving', 'doubao-seed-evolving-latest-version'],
+        ['deepseek-v4-flash-ga', 'deepseek-v4-flash-ga-260731'],
         ['glm-5-3-flash', 'glm-5-3-flash-260828']
     ];
 
