@@ -18,6 +18,7 @@ import 'globals.dart';
 import 'net.dart';
 import 'sessions.dart';
 import 'tool_gate.dart';
+import 'rate_guard.dart';
 
 const String DS_API_URL = 'https://api.deepseek.com/chat/completions';
 
@@ -398,7 +399,8 @@ Future<
   final client = globalHTTPClient;
 
   Future<HttpClientResponse> sendOnce(bool withThinking,
-      {HttpClient? clientOverride}) async {
+      {HttpClient? clientOverride}) {
+    return dsRateGuard(() async {
     final b = Map<String, dynamic>.from(body);
     if (!withThinking) {
       // 只摘除被拒的 thinking；reasoning_effort 仍可单独开启思考
@@ -418,6 +420,7 @@ Future<
     r.headers.set('Accept-Encoding', 'identity');
     r.add(utf8.encode(jsonEncode(b)));
     return r.close();
+      });
   }
 
   /// 连接层失败（代理失效 / DNS 抖动）时改用直连重试一次。
@@ -575,7 +578,8 @@ Future<({String content, String reasoning})> callDsChatAPI(
   final client = globalHTTPClientWithTimeout;
 
   Future<HttpClientResponse> sendOnce(bool withThinking,
-      {HttpClient? clientOverride}) async {
+      {HttpClient? clientOverride}) {
+    return dsRateGuard(() async {
     final b = Map<String, dynamic>.from(body);
     if (!withThinking) {
       b.remove('thinking');
@@ -587,6 +591,7 @@ Future<({String content, String reasoning})> callDsChatAPI(
     r.headers.set('Authorization', 'Bearer $apiKey');
     r.add(utf8.encode(jsonEncode(b)));
     return r.close();
+      });
   }
 
   /// 连接层失败时改用直连再试一次（代理失效 / DNS 抖动）。
@@ -698,13 +703,15 @@ Future<DsRawResponse> callDsChatAPIRaw(
   }
   final client = globalHTTPClient;
 
-  Future<HttpClientResponse> postOnce({HttpClient? clientOverride}) async {
+  Future<HttpClientResponse> postOnce({HttpClient? clientOverride}) {
+    return dsRateGuard(() async {
     final c = clientOverride ?? client;
     final req = await c.postUrl(Uri.parse(apiUrl));
     req.headers.set('Content-Type', 'application/json');
     req.headers.set('Authorization', 'Bearer $apiKey');
     req.add(utf8.encode(jsonEncode(body)));
     return req.close();
+      });
   }
 
   /// 连接层失败时改用直连再试一次（代理失效 / DNS 抖动）。
@@ -814,7 +821,8 @@ Future<void> callDsChatAPIStream(
   };
   final client = globalHTTPClient;
 
-  Future<HttpClientResponse> sendOnce({HttpClient? clientOverride}) async {
+  Future<HttpClientResponse> sendOnce({HttpClient? clientOverride}) {
+    return dsRateGuard(() async {
     final c = clientOverride ?? client;
     final req = await c.postUrl(Uri.parse(apiUrl));
     req.headers.set('Content-Type', 'application/json');
@@ -824,6 +832,7 @@ Future<void> callDsChatAPIStream(
     req.headers.set('Accept-Encoding', 'identity');
     req.add(utf8.encode(jsonEncode(body)));
     return req.close();
+      });
   }
 
   /// 连接层失败（代理失效 / DNS 抖动）时改用直连重试一次。
@@ -1379,12 +1388,14 @@ Future<String> callDsVisionAPI(String apiKey, String textPrompt,
     'temperature': temp,
   };
   final client = globalHTTPClientWithTimeout;
+  final resp = await dsRateGuard(() async {
   final req =
       await client.postUrl(Uri.parse(apiUrl.isNotEmpty ? apiUrl : DS_API_URL));
   req.headers.set('Content-Type', 'application/json');
   req.headers.set('Authorization', 'Bearer $apiKey');
   req.add(utf8.encode(jsonEncode(body)));
-  final resp = await req.close();
+  return req.close();
+  });
   final txt = utf8.decode(
       await resp.fold<List<int>>([], (a, b) => a..addAll(b)),
       allowMalformed: true);
@@ -1426,6 +1437,7 @@ String truncateSearchQuery(String s) {
 Future<List<int>> dsOfficialHTTPPost(
     String url, String apiKey, Map<String, dynamic> payload) async {
   final client = globalHTTPClient;
+  final resp = await dsRateGuard(() async {
   final req = await client
       .postUrl(Uri.parse(url))
       .timeout(const Duration(seconds: 120));
@@ -1433,7 +1445,8 @@ Future<List<int>> dsOfficialHTTPPost(
   req.headers.set('Authorization', 'Bearer $apiKey');
   req.headers.set('Accept', 'application/json');
   req.add(utf8.encode(jsonEncode(payload)));
-  final resp = await req.close().timeout(const Duration(seconds: 120));
+  return req.close().timeout(const Duration(seconds: 120));
+  });
   final body = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
   if (resp.statusCode != 200) {
     throw Exception('DeepSeek 官方 API HTTP ${resp.statusCode}: '

@@ -90,6 +90,9 @@ const Map<String, TokenPrice> _PRICE = {
   //   ≤32K：未命中 0.8 / 命中 0.16 / 输出 2.0；32K~128K：未命中 1.2 / 命中 0.16 / 输出 6.0
   //   tier 按 max 升序排列，取 prompt <= max 的第一个段
   'doubao-seed-character-260628': TokenPrice(
+    // 顶层三值仅为满足必填参数：存在 tier 时 costOf 只取分段单价，
+    // 这三个值对计费不生效（与 ≤32K 段保持一致，便于阅读）。
+    hit: 0.16, miss: 0.8, out: 2.0,
     flat: true,
     tier: [
       TokenPriceTier(max: 32000, hit: 0.16, miss: 0.8, out: 2.0, label: '≤32K'),
