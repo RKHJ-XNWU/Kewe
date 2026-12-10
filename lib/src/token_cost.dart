@@ -24,6 +24,7 @@ class TokenPrice {
   final double? audioHit; // 音声输入单价（命中）
   final bool flat;       // 终日均价（无高峰/闲时倍率）
   final double? perRequest; // 固定价（元/请求），>0 时优先按请求计费
+  final List<TokenPriceTier>? tier; // 阶梯计价（存在时按 prompt 分段取单价）
 
   const TokenPrice({
     required this.hit,
@@ -33,6 +34,23 @@ class TokenPrice {
     this.audioHit,
     this.flat = false,
     this.perRequest,
+    this.tier,
+  });
+}
+
+/// 阶梯单价（与前端 dscCalcCost 的 tier 完全对齐）：prompt ≤ max 的第一个段生效
+class TokenPriceTier {
+  final int max;        // 输入 prompt tokens 上限（含）
+  final double hit;     // 该段缓存命中单价
+  final double miss;    // 该段缓存未命中单价
+  final double out;     // 该段输出单价
+  final String label;   // 段位说明
+  const TokenPriceTier({
+    required this.max,
+    required this.hit,
+    required this.miss,
+    required this.out,
+    this.label = '',
   });
 }
 
@@ -42,6 +60,8 @@ const Map<String, TokenPrice> _PRICE = {
   'deepseek-v4-flash': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
   'deepseek-v4.1-flash': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
   'deepseek-v4.1-flash-1017': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
+  // ★ 翻译按钮经火山方舟的 deepseek-v4-1-flash-261017：与 DeepSeek 官方同价
+  'deepseek-v4-1-flash-261017': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
   'deepseek-v4-pro': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
   'deepseek-v4-pro-0813': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
   'deepseek-chat': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
@@ -66,19 +86,35 @@ const Map<String, TokenPrice> _PRICE = {
     hit: 0.16, miss: 0.8, out: 2.7,
     audio: 12, audioHit: 2.4, flat: true,
   ),
+  // 豆包 Seed-Character：按输入 token 数（上下文窗口）分段的阶梯计价
+  //   ≤32K：未命中 0.8 / 命中 0.16 / 输出 2.0；32K~128K：未命中 1.2 / 命中 0.16 / 输出 6.0
+  //   tier 按 max 升序排列，取 prompt <= max 的第一个段
+  'doubao-seed-character-260628': TokenPrice(
+    flat: true,
+    tier: [
+      TokenPriceTier(max: 32000, hit: 0.16, miss: 0.8, out: 2.0, label: '≤32K'),
+      TokenPriceTier(max: 128000, hit: 0.16, miss: 1.2, out: 6.0, label: '32K~128K'),
+    ],
+  ),
   // GLM-5.4（glm-5-4-261123）：用户指定的固定单价（元 / 100 万 tokens）
   //   输入（缓存未命中）8 / 输出 28 / 缓存命中 2
   //   flat=true：固定价，不随高峰／闲时倍率浮动
   'glm-5-4-261123': TokenPrice(hit: 2, miss: 8, out: 28, flat: true),
+  // GLM-5.3-Flash（glm-5-3-flash-260828）：方舟刊例价（元 / 100 万 tokens）
+  //   输入（缓存未命中）0.8 / 输出 2.8 / 缓存命中 0.23
+  //   flat=true：固定价，不随高峰／闲时倍率浮动
+  'glm-5-3-flash-260828': TokenPrice(hit: 0.23, miss: 0.8, out: 2.8, flat: true),
 };
 
 /// 前缀解析表（版本后缀变化也能命中同一单价）
 const List<List<String>> _PRICE_PREFIX = [
   ['doubao-seed-2-1-lite', 'doubao-seed-2-1-lite-260915'],
   ['doubao-seed-2.1-lite', 'doubao-seed-2-1-lite-260915'],
+  ['doubao-seed-character', 'doubao-seed-character-260628'],
   ['doubao-seed-2-1-pro', 'doubao-seed-2-1-pro-260915'],
   ['doubao-seed-2-1-turbo', 'doubao-seed-2-1-turbo-260628'],
   ['doubao-seed-evolving', 'doubao-seed-evolving-latest-version'],
+  ['glm-5-3-flash', 'glm-5-3-flash-260828'],
 ];
 
 /// 中国法定节假日（与 deepseek-chat.js DSC_HOLIDAYS 对齐，按需维护）
@@ -235,22 +271,42 @@ class TokenCostCalculator {
 
     if (t.hit == 0 && t.miss == 0 && t.out == 0 && audio == 0) return null;
 
-    final audioRate = price.audio ?? price.miss;
-    final audioHitRate = price.audioHit ?? price.hit;
+    // ★ 阶梯计价（与前端 dscCalcCost 的 tier 逻辑对齐）：
+    //   存在 tier 时默认取最大段，prompt <= max 的第一个段生效；tiered 时强制 flat。
+    bool tiered = false;
+    TokenPriceTier? tierRate;
+    final tiers = price.tier;
+    if (tiers != null && tiers.isNotEmpty) {
+      tiered = true;
+      tierRate = tiers.last;
+      for (final tk in tiers) {
+        if (t.prompt <= tk.max) {
+          tierRate = tk;
+          break;
+        }
+      }
+    }
+    final rHit = tierRate?.hit ?? price.hit;
+    final rMiss = tierRate?.miss ?? price.miss;
+    final rOut = tierRate?.out ?? price.out;
+    final rAudio = price.audio;
+    final rAudioHit = price.audioHit;
+    final audioRate = rAudio ?? rMiss;
+    final audioHitRate = rAudioHit ?? rHit;
     final audioMiss = math.min(audio, t.miss);
     final audioHit = math.min(audio - audioMiss, t.hit);
     final missText = t.miss - audioMiss;
     final hitText = t.hit - audioHit;
 
-    final flat = price.flat;
+    final flat = tiered || price.flat;
     final peak = flat ? false : _isPeakHour(DateTime.now());
     final factor = flat ? 1 : (peak ? 2 : 1);
 
-    final nano = (hitText * price.hit * factor * 1000).round() +
-        (missText * price.miss * factor * 1000).round() +
+    final nano = (hitText * rHit * factor * 1000).round() +
+        (missText * rMiss * factor * 1000).round() +
         (audioMiss * audioRate * factor * 1000).round() +
         (audioHit * audioHitRate * factor * 1000).round() +
-        (t.out * price.out * factor * 1000).round();
+        (t.out * rOut * factor * 1000).round();
     final cost = nano / 1e9;
 
     return TokenCostResult(
