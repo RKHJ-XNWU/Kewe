@@ -12,6 +12,35 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已在前后端停用，本文不再提供其使用方法。
 
+2026-12-10（429 限流护栏：用户侧不再看到限流报错）：
+
+- 新增 `lib/src/rate_guard.dart`，职责单一：判定 429、计算等待、执行重发、维护全局节流。接入点在 `deepseek_api.dart` 六处发送函数内部，参数、返回类型、调用方签名全部未变，因此 400 参数降级后的重发也自动被覆盖。
+- 等待策略：优先读 `Retry-After`，支持纯秒数与 HTTP-date 两种格式，解析失败退回指数退避；无提示时 1s → 2s → 4s → 8s → 16s，第六次起封顶 30s；每次叠加 0–500ms 随机抖动，避免同时重试形成二次冲击。
+- 收敛与预算：单次等待硬上限 120s，`Retry-After` 超过该值即收敛；单次请求总等待预算默认 900s，可用环境变量 `DS_RATE_MAX_WAIT_SEC` 覆盖，耗尽后抛 `DsRateLimitExhausted`。
+- 节流：发生 429 后进入 20s 冷却，冷却期内相邻请求间隔不小于 800ms；非冷却期零额外延迟。冷却状态全局共享，六条链路共用同一份。
+- 429 响应体主动丢弃，避免连接池被挂起的连接占满。
+- **不做任何模型路由**：重发闭包复用原请求，`model` 字段逐字节不变，不会因为某个模型限流就切到另一个模型。
+- 报错文案不含 429 字样，写成「上游持续限流，已等待 X 秒、重试 N 次仍未通过」。
+- 验证：本地 mock 服务前两次返回 429（`Retry-After: 1`）第三次返回 200，实测重试 2 次、耗时 2.01s、服务端命中 3 次，三者自洽；退避与 `Retry-After` 解析 25 项断言全过；控制流矩阵 8 个抛错点全部有护栏前置；新增代码行中 `model` / `route` / `fallback` 命中 0 处。
+- 边界：服务端下发的 429 无法消除，只能吸收。若上游连续限流超过预算，仍会报错，但文案可读、不含状态码。
+- 未覆盖链路（各自独立 HttpClient，仍可能把 429 抛给用户）：播客 SSE `doubao.dart`、搜索 `doubao_search.dart`（自带 global/direct 双路由重试）、实时语音 `doubao_realtime.dart`、视频理解 `doubao_video_ark.dart`、翻译 `doubao_translate.dart`、抖音百科 `doubao_wiki.dart`、媒体代理 `media_proxy.dart`、TTS `tts_edge.dart`、图片下载 `chat_handlers.dart`、X 推文 `xtweet.dart`。
+
+2026-12-10（聊天图片去掉重复按钮）：
+
+- 移除消息内图片下方的「放大 / 下载」两个按钮：点击图片本体本来就会打开灯箱，灯箱里已有预览、下载、关闭，图下再放一遍属于重复，还让每张图多占一行高度。
+- `mdImageHtml()` 只输出 `<span class="dsc-md-fig">` + `<img>`，保留 `data-orig` 原图地址供灯箱取原图；同消息内图片去重、图片代理、点图放大事件委托全部不变。
+- `dsc-doubao.css` 删除 `.dsc-md-figbar` / `.dsc-md-act` 两块规则，保留 `.dsc-md-fig` 与 `.dsc-md-img { cursor: zoom-in }`。
+- 静态资源版本提升到 `20261210-nofigbar1`（CSS）与 `20261210-nofigbar2`（JS）。
+
+2026-12-10（计费表补齐 + 编译修复）：
+
+- 修复 `lib/src/token_cost.dart` 中 `doubao-seed-character-260628` 的 `TokenPrice` 缺 `hit` / `miss` / `out` 三个必填参数导致的编译错误（`dart analyze` 报 3 个 error，整包无法编译）。补入的值与 ≤32K 段一致（`hit: 0.16, miss: 0.8, out: 2.0`）；`costOf` 在 tier 非空时只取 `tierRate`，顶层三值对该模型是死值，金额零变化。
+- 新增 GLM-5.3-Flash 计费：`glm-5-3-flash-260828`，`hit: 0.23, miss: 0.8, out: 2.8`，`flat: true`，火山方舟刊例价，前后端逐项一致。
+- 新增 DeepSeek-V4-Flash 正式版计费：`deepseek-v4-flash-ga-260731`，`hit: 0.1, miss: 3.0, out: 9.0`，`flat: true`。
+- 补齐 `deepseek-v4-1-flash-261017` 精确键，此前靠 deepseek 回落规则命中同价，金额从未出错。
+- 两表前缀归并同步：`glm-5-3-flash`、`deepseek-v4-flash-ga` 裸名与未来版本号都归并到同一条单价。
+- `dart analyze lib/` 输出 `No issues found!`。
+
 2026-12-07（音频场景修复）：
 
 - 修复了音频场景的已知问题，四个场景测试通过
