@@ -2631,35 +2631,14 @@
             _mdImgSeen[fp] = 1;
         }
         var proxied = dscImageProxyUrl(u);
-        // ★ 生成的图片必须能「在聊天窗口里直接看、点开放大、一键下载」：
-        //   旧实现只有一张 <img>，手机上长按才能另存，等于没有下载入口。
-        var raw = String(u || '').trim();
-        // ★ 三种来源都要能下载：
-        //   http(s) 远程图 → 走后端 /api/dl（跨域也能拿到文件名）；
-        //   同源相对路径（/uploads、/files、/api…）→ 直接用原路径，download 属性生效；
-        //   data:image/… 内联图 → 直接用 data URI 下载，不产生额外请求。
-        var isHttp = /^https?:\/\//i.test(raw);
-        var isRel = raw.charAt(0) === '/';
-        var isData = /^data:image\//i.test(raw);
-        var dl = isHttp
-            ? dscDlUrl(raw, alt || 'image.jpg', false)
-            : ((isRel || isData) ? raw : '');
-        // data: URI 下载时浏览器拿不到任何 Content-Disposition，
-        // 不指定 download 值就会存成无后缀的 “download”；这里按 MIME 补全。
-        var dlAttr = 'download';
-        if (isData) {
-            var dx = dscDataUriExt(raw) || 'png';
-            dlAttr = 'download="' + escapeHtml((alt || 'image') + '.' + dx) + '"';
-        }
-        var zoom = (isHttp || isRel || isData) ? raw : '';
+        // ★ 图片本体即交互入口：点一下开灯箱（全屏预览 + 下载 + 关闭）。
+        //   不再在图下渲染「放大 / 下载」两个按钮：灯箱里能力完全覆盖，
+        //   图下多一行按钮纯属重复，还每张图多占一行高度。
         return '<span class="dsc-md-fig">'
             + '<img class="dsc-md-img" src="' + escapeHtml(proxied) + '" data-orig="' + escapeHtml(u) + '" alt="' + escapeHtml(alt || '') + '"' +
             (title ? ' title="' + escapeHtml(title) + '"' : '') +
             ' style="max-width:100%;max-height:360px;border-radius:8px;display:block;margin:8px 0;object-fit:contain" decoding="async" referrerpolicy="no-referrer" onerror="dscImgFallback(this)">'
-            + '<span class="dsc-md-figbar">'
-            + (zoom ? '<button type="button" class="dsc-md-act" data-md-zoom="' + escapeHtml(zoom) + '" data-md-alt="' + escapeHtml(alt || 'image') + '">' + escapeHtml(dscT('放大')) + '</button>' : '')
-            + (dl ? '<a class="dsc-md-act" href="' + escapeHtml(dl) + '" ' + dlAttr + '>' + escapeHtml(dscT('下载')) + '</a>' : '')
-            + '</span></span>';
+            + '</span>';
     }
 
     function mdInline(s) {
@@ -2825,12 +2804,6 @@
         document.addEventListener('click', function (ev) {
             var t = ev.target;
             if (!t || !t.closest) return;
-            var z = t.closest('[data-md-zoom]');
-            if (z) {
-                ev.preventDefault();
-                dscOpenLightbox(z.getAttribute('data-md-zoom'), z.getAttribute('data-md-alt') || 'image');
-                return;
-            }
             var img = t.closest('.dsc-md-img');
             if (img) {
                 var o = img.getAttribute('data-orig') || img.src;
