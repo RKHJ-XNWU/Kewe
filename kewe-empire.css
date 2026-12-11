@@ -7,7 +7,7 @@
   --kwe-void: #070b18;
   --kwe-void-2: #0d1326;
   --kwe-ink: #10131d;
-  --kwe-cyan: #5eead4;
+  --kwe-cyan: #93c5fd;
   --kwe-blue: #60a5fa;
   --kwe-violet: #a78bfa;
   --kwe-amber: #fbbf24;
@@ -41,7 +41,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
 }
 .kwe-fx-a1 {
   left: -28vw; top: -26vw;
-  background: radial-gradient(circle at 38% 38%, rgba(94, 234, 212, .7), rgba(37, 99, 235, .18) 45%, transparent 72%);
+  background: radial-gradient(circle at 38% 38%, rgba(147, 197, 253, .7), rgba(37, 99, 235, .18) 45%, transparent 72%);
   animation: kweFloatA 22s ease-in-out infinite;
 }
 .kwe-fx-a2 {
@@ -51,7 +51,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
 }
 .kwe-fx-a3 {
   left: 20vw; bottom: -42vw;
-  background: radial-gradient(circle at 50% 50%, rgba(251, 191, 36, .36), rgba(14, 116, 144, .12) 45%, transparent 70%);
+  background: radial-gradient(circle at 50% 50%, rgba(251, 191, 36, .36), rgba(31, 111, 191, .12) 45%, transparent 70%);
   animation: kweFloatC 30s ease-in-out infinite;
 }
 .kwe-fx-grid {
@@ -63,7 +63,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
   transform: perspective(460px) rotateX(64deg);
   transform-origin: 50% 100%;
   background-image:
-    linear-gradient(rgba(94, 234, 212, .12) 1px, transparent 1px),
+    linear-gradient(rgba(147, 197, 253, .12) 1px, transparent 1px),
     linear-gradient(90deg, rgba(96, 165, 250, .10) 1px, transparent 1px);
   background-size: 46px 46px;
   mask-image: linear-gradient(to top, rgba(0,0,0,.7), transparent 85%);
@@ -74,7 +74,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
   position: absolute;
   left: 0; right: 0; top: -12%;
   height: 12%;
-  background: linear-gradient(to bottom, transparent, rgba(94,234,212,.10), transparent);
+  background: linear-gradient(to bottom, transparent, rgba(147,197,253,.10), transparent);
   animation: kweScan 9s linear infinite;
 }
 .kwe-fx-particle {
@@ -105,7 +105,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
   width: 48px;
   height: 48px;
   padding: 0;
-  border: 1px solid rgba(148, 237, 255, .34);
+  border: 1px solid rgba(191, 219, 254, .34);
   border-radius: 50%;
   cursor: pointer;
   color: #fff;
@@ -114,7 +114,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
     conic-gradient(from 210deg, #0ea5e9, #7c3aed, #db2777, #0ea5e9);
   box-shadow:
     0 0 0 1px rgba(255,255,255,.08) inset,
-    0 10px 28px rgba(14, 116, 144, .5),
+    0 10px 28px rgba(31, 111, 191, .5),
     0 0 28px rgba(124, 58, 237, .38);
   transition: transform .18s ease, box-shadow .22s ease;
   -webkit-tap-highlight-color: transparent;
@@ -124,7 +124,7 @@ html.kewe-auth-locked #keweEmpireFx { display: none; }
   position: absolute;
   inset: -9px;
   border-radius: 50%;
-  border: 1px solid rgba(94, 234, 212, .28);
+  border: 1px solid rgba(147, 197, 253, .28);
   animation: kweOrbPulse 2.8s ease-in-out infinite;
 }
 #kewePowerOrb::after {
@@ -199,10 +199,10 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(60% 40% at 15% 0%, rgba(14, 165, 233, .18), transparent 70%),
+    radial-gradient(60% 40% at 15% 0%, rgba(37, 99, 235, .18), transparent 70%),
     radial-gradient(50% 42% at 88% 18%, rgba(124, 58, 237, .2), transparent 72%),
-    linear-gradient(rgba(94,234,212,.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(94,234,212,.04) 1px, transparent 1px);
+    linear-gradient(rgba(147,197,253,.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(147,197,253,.04) 1px, transparent 1px);
   background-size: auto, auto, 40px 40px, 40px 40px;
   mask-image: radial-gradient(circle at 50% 20%, #000, transparent 75%);
   -webkit-mask-image: radial-gradient(circle at 50% 20%, #000, transparent 75%);
@@ -219,9 +219,9 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   width: 34px; height: 34px;
   display: grid; place-items: center;
   border-radius: 11px;
-  background: linear-gradient(145deg, rgba(94,234,212,.22), rgba(96,165,250,.12));
-  border: 1px solid rgba(94,234,212,.3);
-  box-shadow: 0 0 18px rgba(94,234,212,.12);
+  background: linear-gradient(145deg, rgba(147,197,253,.22), rgba(96,165,250,.12));
+  border: 1px solid rgba(147,197,253,.3);
+  box-shadow: 0 0 18px rgba(147,197,253,.12);
   flex: 0 0 auto;
 }
 .kwe-head-mark svg { width: 20px; height: 20px; }
@@ -262,8 +262,8 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
 .kwe-core-ring {
   position: absolute; inset: 0;
   border-radius: 50%;
-  border: 1px solid rgba(94, 234, 212, .28);
-  box-shadow: 0 0 40px rgba(14, 165, 233, .2) inset;
+  border: 1px solid rgba(147, 197, 253, .28);
+  box-shadow: 0 0 40px rgba(37, 99, 235, .2) inset;
   animation: kweCoreSpin 12s linear infinite;
 }
 .kwe-core-ring::before, .kwe-core-ring::after {
@@ -279,8 +279,8 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   display: grid; place-items: center;
   background:
     radial-gradient(20px 16px at 35% 28%, rgba(255,255,255,.5), transparent 70%),
-    conic-gradient(from 230deg, #2dd4bf, #2563eb, #7c3aed, #db2777, #2dd4bf);
-  box-shadow: 0 0 38px rgba(124,58,237,.52), 0 0 90px rgba(14,165,233,.18);
+    conic-gradient(from 230deg, #60a5fa, #2563eb, #7c3aed, #db2777, #60a5fa);
+  box-shadow: 0 0 38px rgba(124,58,237,.52), 0 0 90px rgba(37,99,235,.18);
 }
 .kwe-core-orb::after {
   content: "";
@@ -293,7 +293,7 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
 .kwe-core-label {
   position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
   z-index: 2;
-  font-size: 8px; letter-spacing: 2px; color: rgba(207,250,254,.75);
+  font-size: 8px; letter-spacing: 2px; color: rgba(224,242,254,.75);
 }
 .kwe-command-title { text-align: center; margin: 0 0 4px; font-size: clamp(20px, 5vw, 30px); font-weight: 900; letter-spacing: -.5px; }
 .kwe-command-sub { text-align: center; color: var(--kwe-muted); font-size: 12px; line-height: 1.55; max-width: 520px; margin: 0 auto 18px; }
@@ -304,7 +304,7 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   padding: 6px;
   border-radius: 18px;
   background: rgba(15, 23, 42, .72);
-  border: 1px solid rgba(94,234,212,.22);
+  border: 1px solid rgba(147,197,253,.22);
   box-shadow: 0 12px 40px rgba(2,6,23,.4), 0 0 0 1px rgba(255,255,255,.03) inset;
 }
 .kwe-command-input {
@@ -326,11 +326,11 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   width: 48px; height: 48px;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(145deg, #22d3ee, #7c3aed);
+  background: linear-gradient(145deg, #60a5fa, #7c3aed);
   color: #fff;
   font-size: 20px;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(34,211,238,.24);
+  box-shadow: 0 8px 22px rgba(96,165,250,.24);
 }
 .kwe-command-go:active { transform: scale(.94); }
 .kwe-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 13px 0 4px; }
@@ -345,7 +345,7 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   cursor: pointer;
   white-space: nowrap;
 }
-.kwe-chip:hover { border-color: rgba(94,234,212,.35); color: #f0fdff; }
+.kwe-chip:hover { border-color: rgba(147,197,253,.35); color: #f0fdff; }
 .kwe-chip:active { transform: scale(.96); }
 .kwe-command-status {
   display: grid;
@@ -386,14 +386,14 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   background: rgba(15,23,42,.62); color:#e8f3ff; outline:0;
   font: 500 13px/1 inherit;
 }
-.kwe-input:focus { border-color: rgba(94,234,212,.48); box-shadow: 0 0 0 3px rgba(94,234,212,.08); }
+.kwe-input:focus { border-color: rgba(147,197,253,.48); box-shadow: 0 0 0 3px rgba(147,197,253,.08); }
 .kwe-btn {
   min-height: 40px; padding: 0 14px;
   border-radius: 11px; border: 1px solid rgba(148,163,184,.22);
   background: rgba(255,255,255,.055); color:#dbeafe; font:700 12px/1 inherit;
   cursor:pointer; white-space:nowrap;
 }
-.kwe-btn.primary { border-color: rgba(94,234,212,.36); color:#04121b; background: linear-gradient(145deg,#67e8f9,#a78bfa); }
+.kwe-btn.primary { border-color: rgba(147,197,253,.36); color:#04121b; background: linear-gradient(145deg,#93c5fd,#a78bfa); }
 .kwe-btn.danger { border-color: rgba(251,44,77,.35); color:#fecdd3; background: rgba(159,18,57,.3); }
 .kwe-btn:active { transform:scale(.96); }
 .kwe-knowledge-list { display:flex; flex-direction:column; gap:6px; max-height: 34vh; overflow:auto; scrollbar-width:none; }
@@ -403,14 +403,14 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   border-radius:12px; border:1px solid rgba(148,163,184,.14);
   background:rgba(15,23,42,.42); cursor:pointer; text-align:left; color:var(--kwe-text);
 }
-.kwe-entry:hover { border-color:rgba(94,234,212,.32); background:rgba(15,23,42,.65); }
+.kwe-entry:hover { border-color:rgba(147,197,253,.32); background:rgba(15,23,42,.65); }
 .kwe-entry:active { transform:scale(.985); }
-.kwe-entry-mark { flex:0 0 30px; width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:rgba(94,234,212,.11); color:#67e8f9; font-size:14px; }
+.kwe-entry-mark { flex:0 0 30px; width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:rgba(147,197,253,.11); color:#93c5fd; font-size:14px; }
 .kwe-entry-copy { min-width:0; flex:1; }
 .kwe-entry-copy b { display:block; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .kwe-entry-copy small { display:block; color:#8094b5; font-size:9.5px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.kwe-entry-kind { flex:0 0 auto; font-size:8px; letter-spacing:1px; color:#a5f3fc; padding:4px 6px; border-radius:6px; background:rgba(94,234,212,.08); }
-.kwe-entry-detail { display:none; margin:10px 0; padding:13px; border-radius:14px; border:1px solid rgba(94,234,212,.2); background:rgba(2,6,23,.68); }
+.kwe-entry-kind { flex:0 0 auto; font-size:8px; letter-spacing:1px; color:#bae6fd; padding:4px 6px; border-radius:6px; background:rgba(147,197,253,.08); }
+.kwe-entry-detail { display:none; margin:10px 0; padding:13px; border-radius:14px; border:1px solid rgba(147,197,253,.2); background:rgba(2,6,23,.68); }
 .kwe-entry-detail.open { display:block; }
 .kwe-entry-detail h3 { margin:0 0 6px; font-size:15px; }
 .kwe-entry-detail .meta { display:flex; gap:6px; flex-wrap:wrap; color:#77a; font-size:9px; margin-bottom:8px; }
@@ -429,14 +429,14 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
   border-radius:11px; border:1px solid rgba(148,163,184,.22);
   background:rgba(2,6,23,.4); color:#f1f5ff; outline:0; font: 12px/1.6 inherit;
 }
-.kwe-form textarea:focus { border-color:rgba(94,234,212,.42); }
+.kwe-form textarea:focus { border-color:rgba(147,197,253,.42); }
 .kwe-toast {
   position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom,0px));
   transform: translateX(-50%) translateY(20px);
   z-index: 2147483500;
   max-width: calc(100vw - 32px);
   padding: 10px 15px; border-radius: 12px;
-  background: rgba(2,6,23,.93); border:1px solid rgba(94,234,212,.26);
+  background: rgba(2,6,23,.93); border:1px solid rgba(147,197,253,.26);
   color:#e6fbff; font:700 12px/1.45 inherit; box-shadow:0 10px 30px rgba(2,6,23,.5);
   opacity:0; pointer-events:none; transition:.22s ease;
 }
@@ -473,7 +473,7 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
 .kwe-sos-number b { font-size:26px; font-weight:900; letter-spacing:1px; line-height:1; }
 .kwe-sos-number span { font-size:10px; line-height:1.35; color:#e9d5d9; text-align:center; }
 .kwe-sos-number.police { border-color:rgba(96,165,250,.35); background:linear-gradient(160deg,rgba(30,64,175,.38),rgba(15,23,42,.4)); }
-.kwe-sos-number.medical { border-color:rgba(94,234,212,.32); background:linear-gradient(160deg,rgba(13,148,136,.34),rgba(15,23,42,.4)); }
+.kwe-sos-number.medical { border-color:rgba(147,197,253,.32); background:linear-gradient(160deg,rgba(37,99,168,.34),rgba(15,23,42,.4)); }
 .kwe-sos-number.fire { border-color:rgba(251,146,60,.38); background:linear-gradient(160deg,rgba(194,65,12,.38),rgba(15,23,42,.4)); }
 .kwe-sos-number:active { transform:scale(.96); }
 .kwe-sos-note { padding:10px 12px; border-radius:11px; background:rgba(251,44,77,.08); border:1px solid rgba(251,44,77,.18); color:#fecdd3; font-size:10.5px; line-height:1.65; }

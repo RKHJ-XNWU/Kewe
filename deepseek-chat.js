@@ -1092,6 +1092,28 @@
         setTimeout(function () { el.remove(); }, 2600);
     }
 
+    // ★ 常驻吐司：挂出不自动消失，由调用方 close() 触发退场动画后再移除。
+    //   返回句柄 { el, setText, close }，close 幂等，重复调用不会残留节点。
+    function toastPersist(msg, type) {
+        var wrap = $('dscToastWrap');
+        if (!wrap) { console.log('[DSC]', msg); return { el: null, setText: function () {}, close: function () {} }; }
+        var el = document.createElement('div');
+        el.className = 'dsc-toast persist ' + (type || '');
+        el.textContent = dscT(msg);
+        wrap.appendChild(el);
+        var closed = false;
+        return {
+            el: el,
+            setText: function (t) { if (!closed && el) el.textContent = dscT(t); },
+            close: function () {
+                if (closed || !el) return;
+                closed = true;
+                el.classList.add('is-out');
+                setTimeout(function () { if (el && el.parentNode) el.parentNode.removeChild(el); }, 320);
+            }
+        };
+    }
+
     // 2026-11-26 · 吐司宿主移到 body 顶层：避免被豆包/快捷模型/单词本/论坛等 body 级浮层盖住
     // （此前 #dscToastWrap 在 #deepseekChatApp 内，z=100002 只在 app 的 100000 堆叠上下文里生效）
     (function () {
@@ -2271,7 +2293,8 @@
             rows.push(mdSplitRow(ln));
             j++;
         }
-        var html = '<div class="dsc-table-wrap"><div class="dsc-table-scroll"><table><thead><tr>';
+        var fitCls = head.length >= 3 ? ' dsc-tbl-fit' : '';
+        var html = '<div class="dsc-table-wrap' + fitCls + '"><div class="dsc-table-scroll"><table><thead><tr>';
         for (var c = 0; c < head.length; c++) {
             html += '<th scope="col"' + (aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '') + '>' +
                 mdInline(head[c]) + '</th>';
@@ -2282,8 +2305,8 @@
             for (var k = 0; k < head.length; k++) {
                 var rawCell = rows[r][k] === undefined ? '' : rows[r][k];
                 html += '<td' + mdCellClass(rawCell, aligns[k]) +
-                    (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' +
-                    mdInline(rawCell) + '</td>';
+                    (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') +
+                    '>' + mdInline(rawCell) + '</td>';
             }
             html += '</tr>';
         }
@@ -2813,6 +2836,44 @@
     // 直近 1 件だけ結果を保持する（同じ文字列の再描画＝スクロールや再レンダリング時に効く）
     var _mdCacheKey = null;
     var _mdCacheVal = '';
+
+    // ============================================================
+    // ★ 本文の増分追記（「抽搐・鬼畜」の根治）
+    //   従来は毎回 t.bubbleEl.innerHTML = renderMarkdown(...) で
+    //   バブル全体を作り直していた。テキストが長くなるほど
+    //   毎フレーム全 DOM を破棄→再構築することになり、
+    //   ① 文字が「伸びる」のではなく「全部描き直される」＝ちらつき
+    //   ② 長文では 1 回の再構築が 100ms を超え、描画間隔が
+    //      32ms↔150ms で振動する＝一卡一卡
+    //   を同時に起こしていた。
+    //   増分が「純粋な平文の後置き」である場合に限り、末尾の
+    //   テキストノードへ appendData するだけで済ませる。
+    //   Markdown 記号を含む場合は従来どおり全量再描画にフォールバック。
+    var DSC_MD_SPECIAL = /[\n\r#*_`|>\[\]()!~&<>\\]/;
+
+    function dscTryAppendText(el, prevText, nextText) {
+        if (!el || !prevText || !nextText) return false;
+        if (nextText.length <= prevText.length) return false;
+        if (nextText.slice(0, prevText.length) !== prevText) return false;
+        var delta = nextText.slice(prevText.length);
+        // 增量に Markdown 記号が含まれると既存の描画結果の意味が変わる
+        if (DSC_MD_SPECIAL.test(delta)) return false;
+        // 末尾の「最後の子ノードを辿った先」がテキストノードであること。
+        // 途中に要素（例: <span></span>）が挟まっている場合は追記できない。
+        var last = el;
+        while (last.lastChild) last = last.lastChild;
+        if (!last || last.nodeType !== 3) return false;
+        var parent = last.parentNode;
+        if (!parent || parent === el) return false;
+        var pn = (parent.nodeName || "").toUpperCase();
+        if (pn !== "P" && pn !== "DIV" && pn !== "SPAN" && pn !== "LI") return false;
+        try {
+            last.appendData(delta);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
 
     function renderMarkdown(text) {
         if (!text) return '';
@@ -4388,6 +4449,15 @@
                 node = document.createTextNode(txt);
                 el.appendChild(node);
                 t.thinkDomNode = node;
+            } else if (txt.length > prev.length && txt.indexOf(prev) === 0 &&
+                       typeof node.appendData === 'function') {
+                // ★ 追記のみ：毎回 node.data で全文を差し替えない。
+                //   思考 4125 字を 32ms ごとに丸ごと置換すると、1 秒あたり
+                //   約 12 万文字ぶんのテキスト再測定が走り、メインスレッドが埋まる。
+                //   その間 本文の描画がその後ろで待たされ、
+                //   「本文がなかなか出ない → 最後にまとめて出る」になる。
+                //   前端末が一致するときは差分だけ追加し、レイアウトを増分に抑える。
+                node.appendData(txt.slice(prev.length));
             } else {
                 node.data = txt;
             }
@@ -4497,26 +4567,48 @@
         function tick(ts) {
             t.rafId = null;
 
-            // ★ SSE が done になったら、残りは次フレームで即座に確定させる
+            // ★ done 後も「残りを一括確定」はしない（429 バースト到着対策）
+            //   旧実装は done と同時に contentShown = contentBuf で全量確定していた。
+            //   429 で数十秒止まった後にバースト到着すると、done 時点の backlog が
+            //   数千字になり、1 フレームで全部描画＝「瞬間に出る」＝流式に見えない。
+            //   残りが小さいときだけ確定し、大きいときは下のステップ計算で
+            //   加速追従させ、複数フレームに分散して描画する。
             if (t.done) {
-                if (t.contentShown !== t.contentBuf) t.contentShown = t.contentBuf;
-                if (t.reasoningShown !== t.reasoningBuf) t.reasoningShown = t.reasoningBuf;
+                var cRemain = t.contentBuf.length - t.contentShown.length;
+                if (cRemain > 0 && cRemain <= 24) t.contentShown = t.contentBuf;
+                var rRemain = t.reasoningBuf.length - t.reasoningShown.length;
+                if (rRemain > 0 && rRemain <= 24) t.reasoningShown = t.reasoningBuf;
             }
 
             // 本文：タイプライタ風に追従（チャネル別の歩幅）
+            // ★ 本文タイプライタ：指数減衰モデル（断崖なし）
+            //   旧実装は「backlog <= 400 なら 1 フレームで全量、400 を超えたら
+            //   毎フレーム 51〜80 字」という二値切替だった。400 の前後で速度が
+            //   7.8 倍飛ぶため、400 以下では「一大片がそのまま出る＝流式に見えない」、
+            //   400 超では「一定速度でしか出ない＝一卡一卡」を交互に繰り返していた。
+            //   指数減衰なら 1 フレームの推進量が backlog に連続比例し、境界が消える。
+            //     adv = backlog * (1 - exp(-dt/tau))     tau = 180ms
+            //   1 フレーム上限だけ設けて「1 描画で画面が飛ぶ」を防ぐ。
             if (t.contentShown.length < t.contentBuf.length) {
                 var remain = t.contentBuf.length - t.contentShown.length;
-                var step;
-                if (dscTyperIsDoubao()) {
-                    // 1200 字を一気に飲み込むと、次の描画で 1 画面ぶん飛ぶ。
-                    // 1 フレーム 600 字までに抑えて「流れて見える」速度を保つ。
-                    step = remain <= 24
-                        ? Math.max(1, Math.ceil(remain / 4))
-                        : Math.max(10, Math.min(600, Math.ceil(remain / 3)));
-                } else {
-                    step = Math.max(8, Math.min(400, Math.ceil(remain / 3)));
+                var cNow = (typeof ts === 'number' && ts > 0)
+                    ? ts
+                    : ((window.performance && performance.now) ? performance.now() : Date.now());
+                if (!t.lastTypeTickTs) t.lastTypeTickTs = cNow;
+                var cDt = cNow - t.lastTypeTickTs;
+                if (cDt < 0) cDt = 0;
+                if (cDt > 250) cDt = 250;   // タブ復帰時に一気に吐き出さない
+                t.lastTypeTickTs = cNow;
+                var cK = 1 - Math.exp(-cDt / 330);
+                var step = Math.floor(remain * cK);
+                if (step < 2 && remain > 0) step = Math.min(2, remain);   // 止まって見えない
+                // 1 フレーム上限 110 字（60fps で約 6600 字/秒）。
+                // これを超えると 1 描画で数画面ぶん飛び、「流式」に見えなくなる。
+                if (step > 110) step = 110;
+                if (step > remain) step = remain;
+                if (step > 0) {
+                    t.contentShown = t.contentBuf.slice(0, t.contentShown.length + step);
                 }
-                t.contentShown = t.contentBuf.slice(0, t.contentShown.length + step);
             }
 
             // ★ 思考チェーン：時間駆動の平滑再生（「一卡一卡」の根治）
@@ -4538,35 +4630,33 @@
             t.lastThinkTickTs = nowTs;
 
             var backlogR = t.reasoningBuf.length - t.reasoningShown.length;
+            // ★ 本文が届いたら思考チェーンは即座に追い付き、以後は更新しない。
+            //   実測ログ: 首思考=86ms / 首正文=11549ms / reasons=4125字 / content=112字。
+            //   思考 4125 字を 180 字/フレームで流し続けると約 23 フレーム（0.38 秒)
+            //   思考パネルが毎回再レイアウトされ、その間 本文の描画がその後ろで待たされる。
+            //   結果「本文が突然ドバッと出る」。本文が始まった時点で思考は打ち切る。
+            if (backlogR > 0 && t.contentBuf.length > 0) {
+                t.reasoningShown = t.reasoningBuf;
+                backlogR = 0;
+            }
             if (backlogR > 0) {
-                if (t.done) {
-                    // ストリーム終了時だけは即確定（残って「あと少し」で止まらない）
-                    t.reasoningShown = t.reasoningBuf;
-                    t.thinkCarry = 0;
-                } else {
-                    // ★ 速度にも慣性を持たせる：目標速度へ毎フレーム最大 18% ずつ
-                    //   近づける。目標をそのまま使うと、塊が届くたびに
-                    //   「急加速 → 急停止」を繰り返し、それが一卡一卡に見える。
-                    var targetRate = backlogR / 0.45;
-                    if (targetRate < 120) targetRate = 120;
-                    if (targetRate > 6000) targetRate = 6000;
-                    var prevRate = (typeof t.thinkRate === 'number' && t.thinkRate > 0)
-                        ? t.thinkRate : targetRate;
-                    var maxDelta = Math.max(80, prevRate * 0.18);
-                    var diffRate = targetRate - prevRate;
-                    if (diffRate > maxDelta) diffRate = maxDelta;
-                    if (diffRate < -maxDelta) diffRate = -maxDelta;
-                    var rateR = prevRate + diffRate;
-                    t.thinkRate = rateR;
-                    t.thinkCarry = (t.thinkCarry || 0) + rateR * dtT / 1000;
-                    var advR = Math.floor(t.thinkCarry);
-                    if (advR > backlogR) advR = backlogR;
-                    if (advR > 900) advR = 900;   // 1 フレームの上限（瞬間移動を防ぐ）
-                    if (advR > 0) {
-                        t.thinkCarry -= advR;
-                        t.reasoningShown = t.reasoningBuf.slice(0, t.reasoningShown.length + advR);
-                    }
+                // ★ 思考チェーンも同じ指数減衰モデル。
+                //   旧実装は「backlog <= 400 なら即全量、400 を超えたら慣性付き律速
+                //   （1 フレーム上限 45 字）」だった。400 の前後で 28.6 倍飛び、
+                //   しかも 45 字/60fps = 2700 字/秒 では塊で届く upstream に
+                //   追いつけず積圧が減らないまま「遅い・一卡一卡」になっていた。
+                //   指数減衰なら推進量が backlog に連続比例して自動的に加速し、
+                //   境界が存在しない。上限だけ設けて 1 描画の飛びを防ぐ。
+                var rK = 1 - Math.exp(-dtT / 180);
+                var advR = Math.floor(backlogR * rK);
+                if (advR < 2 && backlogR > 0) advR = Math.min(2, backlogR);   // 止まって見えない
+                if (advR > 180) advR = 180;           // 1 フレーム上限（60fps で約 10800 字/秒）
+                if (advR > backlogR) advR = backlogR;
+                if (advR > 0) {
+                    t.reasoningShown = t.reasoningBuf.slice(0, t.reasoningShown.length + advR);
                 }
+                t.thinkCarry = 0;
+                t.thinkRate = 0;
             } else {
                 t.thinkCarry = 0;
             }
@@ -4576,33 +4666,62 @@
             //   メインスレッドが常に埋まり、思考チェーンまで巻き添えで停止する
             //   （これが「思考が一卡一卡」の主因）。実測コストの 2.2 倍まで空ける。
             var nowPerf = (window.performance && performance.now) ? performance.now() : Date.now();
-            var minGap = dscTyperIsDoubao() ? 45 : 60;
+            // ★ 重绘間隔の下限を 60ms → 32ms に短縮。
+            //   60ms 間隔では「毎フレーム積み上げた分をまとめて 1 回描く」ことになり、
+            //   上流が 1000 字/秒なら 1 回 60 字（1.5 行）ずつ飛ぶ＝流式に見えない。
+            //   32ms（約 30fps）まで詰めると 1 回 32 字前後になり、連続して流れて見える。
+            var minGap = dscTyperIsDoubao() ? 28 : 32;
             var renderGap = t.renderGap || minGap;
             var contentDirty = !!t.bubbleEl && t.lastContentDrawn !== t.contentShown;
-            if (contentDirty && (t.done || !t.lastRenderTs ||
+            // ★ 本文の初回描画は思考チェーンの描画間隔に引きずらせない。
+            //   思考が 32ms ごとに再描画している間、本文の初回が renderGap 待ちになると
+            //   「本文がなかなか出ない → 最後にまとめて出る」に見える。
+            var contentFirstPaint = contentDirty && !t.lastContentDrawn;
+            if (contentDirty && (t.done || contentFirstPaint || !t.lastRenderTs ||
                     nowPerf - t.lastRenderTs >= renderGap)) {
                 var rc0 = nowPerf;
-                t.bubbleEl.innerHTML = renderMarkdown(t.contentShown);
+                // ★ まず増分追記を試す。成功すれば DOM 再構築ゼロ＝ちらつき無し。
+                var appended = false;
+                if (!t.done && !contentFirstPaint && t.lastContentDrawn) {
+                    appended = dscTryAppendText(t.bubbleEl, t.lastContentDrawn, t.contentShown);
+                }
+                if (!appended) {
+                    t.bubbleEl.innerHTML = renderMarkdown(t.contentShown);
+                }
                 t.lastContentDrawn = t.contentShown;
                 var rc1 = (window.performance && performance.now) ? performance.now() : Date.now();
                 var renderCost = rc1 - rc0;
                 t.lastRenderTs = rc1;
-                t.renderGap = Math.max(minGap, Math.min(600, Math.round(renderCost * 2.2) + 24));
+                // ★ 間隔を指数平滑する。瞬時コストで 32↔150ms を往復すると
+                //   まさに「一卡一卡」に見えるため、平滑化して揺れを潰す。
+                var targetGap = Math.max(minGap, Math.min(150, Math.round(renderCost * 2.2) + 24));
+                if (!t.renderGapSmooth) t.renderGapSmooth = targetGap;
+                else t.renderGapSmooth = Math.round(t.renderGapSmooth * 0.8 + targetGap * 0.2);
+                t.renderGap = Math.max(minGap, Math.min(150, t.renderGapSmooth));
+                // 増分追記できた回は再構築していないので、次回は最短間隔で進める
+                if (appended) {
+                    t.renderGap = minGap;
+                    t.renderGapSmooth = minGap;
+                }
             }
 
-            // 思考チェーンの描画（50ms 間隔。本文の描画と競合しない程度に間引く）
+            // 思考チェーンの描画（32ms 間隔。50ms だと 1 回の飛びが大きく「一卡一卡」に見える）
             if (t.thinkBodyEl && t.reasoningShown !== t.thinkDomText) {
-                if (t.done || !t.lastThinkTs || nowPerf - t.lastThinkTs > 50) {
+                if (t.done || !t.lastThinkTs || nowPerf - t.lastThinkTs > 32) {
                     t.lastThinkTs = nowPerf;
                     dscFlushThinkText(t, false);
                 }
             }
 
-            // 画面スクロール（本文が伸びた時だけ・150ms 間隔）
-            if ((contentDirty || t.done) && (!t.lastScrollTs || nowPerf - t.lastScrollTs > 150)) {
+            // ★ 画面スクロール：閾値判定をやめ「ユーザーが自分で上へ戻したか」で決める
+            //   旧実装は isNearBottom(160px) を条件にしていた。本文が 150ms で 160px 以上
+            //   伸びると、その次の判定で「読んでいる最中」と誤判定され、以降 scrollTop が
+            //   更新されないまま差が開き続ける＝二度と追従しない（「自動で下にスクロール
+            //   しない」の正体）。距離ではなく実操作だけを見る。
+            if ((contentDirty || t.done) && (!t.lastScrollTs || nowPerf - t.lastScrollTs > 50)) {
                 t.lastScrollTs = nowPerf;
                 var wrap = $('dscMessages');
-                if (wrap && isNearBottom(wrap, NEAR_BOTTOM_THRESHOLD)) {
+                if (wrap && !state.dscUserUp) {
                     wrap.scrollTop = wrap.scrollHeight;
                 }
             }
@@ -4801,6 +4920,9 @@
         // ★ 追従スクロールの状態を毎ストリームで初期化する。
         //   旧実装は lastThinkScrollTs だけを他所で消しており、
         //   ユーザー切り離しフラグを持っていなかったため復帰できなかった。
+        // ★ 応答ごとに追従を新品に戻す（前ターンで上へ戻した状態を持ち越さない）
+        state.dscUserUp = false;
+        state.dscTouchY = null;
         t.thinkUserDetached = false;
         t.thinkTouchActive = false;
         t.thinkScrollSetTop = 0;
@@ -4820,6 +4942,57 @@
         hideTyping();
         if (aiMsgEl) startTyper();
 
+        // ★ 無データ監視（429 待機・上流停止で「固まった」に見えるのを防ぐ）
+        //   旧実装は無音のまま数十秒待たされ、何が起きているか分からなかった。
+        //   2.6 秒以上イベントが来なければ控えめな待機表示を出し、
+        //   データが届いた瞬間に消す。DOM は 1 個だけ、終了時に必ず除去。
+        var lastDataTs = Date.now();
+        // ★ 本轮流起始时刻：用于判定「思考链在流但正文迟迟不来」这种中间态。
+        var streamStartTs = Date.now();
+        // ★ 等待提示改用页面级常驻吐司：不再塞进 .dsc-msg-content。
+        //   放在消息流内侧会占正文高度、把气泡撑高（上下都嫌突兀），
+        //   固定定位的吐司不参与布局，正文排版一格不变。
+        //   吐司分两种：resp = 完全无数据；think = 思考链在流但正文尚未开始。
+        var waitToast = null;
+        var waitKind = '';
+        function dscWaitHintClear() {
+            if (waitToast) { waitToast.close(); waitToast = null; }
+            waitKind = '';
+        }
+        function dscWaitHintShow(kind) {
+            if (t.done) return;
+            if (waitKind === kind && waitToast) return;
+            if (waitToast) { waitToast.close(); waitToast = null; }
+            waitKind = kind;
+            waitToast = toastPersist(kind === 'think'
+                ? '⏳ 思考中です。本文はまもなく始まります…'
+                : '⏳ サーバーの応答を待っています…', 'info');
+        }
+        // 自己限界的递归定时器：异常路径即使跳过清理，900 tick（约 6 分钟）后
+        // 也会自行终止，不会留下永久空转的定时器。
+        // ★ 旧写法在这里调用了从未定义的 waitHintEnabled()，
+        //   第一次 tick（400ms 后）就抛 ReferenceError，
+        //   后面那行 setTimeout 不执行，链条断裂，提示永远不出现。
+        var waitTicks = 0;
+        var waitTimer = setTimeout(function dscWaitTick() {
+            try {
+                if (t.done || waitTicks++ > 900) { dscWaitHintClear(); return; }
+                var idle = Date.now() - lastDataTs;
+                var hasThink = t.reasoningBuf.length > 0;
+                var hasContent = t.contentBuf.length > 0;
+                if (idle > 2600) {
+                    dscWaitHintShow('resp');
+                } else if (!hasContent && hasThink && (Date.now() - streamStartTs) > 6000) {
+                    dscWaitHintShow('think');
+                } else {
+                    dscWaitHintClear();
+                }
+            } catch (eTick) {
+                if (window.console && console.warn) console.warn('[DSC] wait tick error', eTick && eTick.message);
+            }
+            waitTimer = setTimeout(dscWaitTick, 400);
+        }, 400);
+
         // ツールラウンドのカウント
         var toolRound = 0;
         var toolModeActive = false;
@@ -4836,6 +5009,8 @@
             if (r.done) break;
             if (state.stopRequested) throw makeStopError();
             buffer += decoder.decode(r.value, { stream: true });
+            lastDataTs = Date.now();
+            dscWaitHintClear();
 
             var lines = buffer.split('\n');
             buffer = lines.pop();
@@ -5118,6 +5293,8 @@
             }
         }
 
+        clearTimeout(waitTimer);
+        dscWaitHintClear();
         t.done = true;
         await new Promise(function (resolve) {
             function wait() {
@@ -5800,7 +5977,7 @@
         var aiMsgElRef = null;
 
         try {
-            var canStream = !state.longTextMode;
+            var canStream = true;
 
             if (canStream) {
                 var aiMsgEl = createStreamingMsgEl();
@@ -5816,7 +5993,7 @@
                         deepThink: state.deepThink,
                         reasoningLevel: effectiveLevel,
                         reflectionRounds: state.reflectionRounds || 0,
-                        longTextMode: false,
+                        longTextMode: state.longTextMode,
                         targetChars: state.longTextTargetChars,
                         // ★ 修复严重 Bug：旧实现写的是 state.enableTools || __dscDeviceIntent(content)，
                         //   消息里一旦有「打开应用 / 点击 / adb」等词，开关关着也会发 tools 定义。
@@ -7502,7 +7679,13 @@
             }
             if (ik) { ik.value = ''; ik.placeholder = data.hasImgKey ? dscT('保存済み。空欄なら変更しません') : dscT('（任意）'); }
             if (st) {
-                st.textContent = data.hasKey ? dscT('✅ API Key 設定済み · 現在のモデル:') + ' ' + (data.model || 'deepseek-flash') : dscT('⚠️ API Key 未設定');
+                // ★ 渠道必须写明：状态条常驻在弹窗顶部，不随标签切换，
+                //   旧文案「当前模型：xxx」在「豆包」标签页下会被误读成豆包模型。
+                st.textContent = data.hasKey
+                    ? dscLevelFmt(dscT('✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}'),
+                                  data.model || 'deepseek-flash')
+                    : dscT('⚠️ DeepSeek API Key 未設定');
+                st.setAttribute('data-ds-only', '1');
                 st.className = 'dsc-status ' + (data.hasKey ? 'ok' : '');
             }
             // ★ 停用整改：relay 配置接口已停用，不再请求；中转站相关控件一律禁用并提示。
@@ -7518,7 +7701,11 @@
                     }
                 }
                 var __rbu0 = $('dscRelayBaseUrlInput');
-                if (__rbu0) { __rbu0.value = ''; __rbu0.placeholder = window.dscRelayDisabledText ? window.dscRelayDisabledText() : (window.DSC_RELAY_DISABLED_MSG || ''); }
+                if (__rbu0) { __rbu0.value = ''; __rbu0.placeholder = dscT('⛔ このチャネルは停止しました'); }
+                // ★ 完整停用原因不能塞进 placeholder：单行输入框不换行，长文案必被截断。
+                //   改为写入输入框下方的说明行，可自动换行、完整显示。
+                var __rdn0 = $('dscRelayDisabledNote');
+                if (__rdn0) { __rdn0.textContent = window.dscRelayDisabledText ? window.dscRelayDisabledText() : (window.DSC_RELAY_DISABLED_MSG || ''); }
                 var __rak0 = $('dscRelayApiKeyInput');
                 if (__rak0) { __rak0.value = ''; __rak0.placeholder = dscT('⛔ このチャネルは停止しました'); }
             } catch (e2) {}
@@ -9272,12 +9459,82 @@
         if (fp) fp.classList.remove('open');
     }
 
+    // ★ 折叠代码块时保持视口位置
+    //   代码块展开时可达数千 px，点「收起代码」后整块高度骤降，
+    //   浏览器会把被撑大的 scrollTop 夹到新的最大值（等于直接甩到底部），
+    //   用户眼睛所在的位置就飞出屏幕外。这里以被点的按钮为锚点，
+    //   切换后按位移补偿滚动容器，使按钮在视口中的位置保持不变。
+    function dscFoldScrollParent(el) {
+        for (var p = el && el.parentNode; p && p.nodeType === 1; p = p.parentNode) {
+            var oy = '';
+            try { oy = window.getComputedStyle(p).overflowY; } catch (e) { oy = ''; }
+            if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+                p.scrollHeight > p.clientHeight + 1) return p;
+        }
+        return null;
+    }
+
+    function dscToggleCodeFold(foldBtn) {
+        if (!foldBtn) return;
+        var block = foldBtn.closest('.dsc-code-block');
+        var key = foldBtn.getAttribute('data-code-key') || '';
+        var wasCollapsed = !!(block && block.classList.contains('is-collapsed'));
+        var scroller = dscFoldScrollParent(foldBtn);
+        var anchorY = scroller ? foldBtn.getBoundingClientRect().top : 0;
+
+        if (block) block.classList.toggle('is-collapsed', !wasCollapsed);
+        if (key) {
+            if (wasCollapsed) window.__dscCodeOpen[key] = 1;
+            else delete window.__dscCodeOpen[key];
+        }
+        foldBtn.textContent = wasCollapsed ? dscT('コードを畳む') : dscT('コードを開く');
+
+        if (!scroller) return;
+        var dy = foldBtn.getBoundingClientRect().top - anchorY;
+        if (dy) scroller.scrollTop = scroller.scrollTop + dy;
+
+        // 兜底：若滚动已被夹到极限、折叠块仍在视口外，就把它拉回视口内
+        var sr = scroller.getBoundingClientRect();
+        var br = block ? block.getBoundingClientRect() : null;
+        if (br && (br.bottom < sr.top + 8 || br.top > sr.bottom - 8)) {
+            scroller.scrollTop = scroller.scrollTop + (br.bottom - sr.bottom) + 8;
+        }
+    }
+
     function bindMessagesScroll() {
         var wrap = $('dscMessages');
         if (!wrap) return;
         // ★ KI-001：用户一动滚动区，就丢掉排队中的追底
         wrap.addEventListener('wheel', dscCancelPendingScroll, { passive: true });
         wrap.addEventListener('touchstart', dscCancelPendingScroll, { passive: true });
+
+        // ★ 流式追従の可否は「距離」ではなく「実操作の向き」で決める。
+        //   上方向の操作＝読み返したい、下方向／最下部到達＝追従に戻す。
+        wrap.addEventListener('wheel', function (e) {
+            if (!e) return;
+            if (e.deltaY < 0) state.dscUserUp = true;
+            else if (isNearBottom(wrap, NEAR_BOTTOM_THRESHOLD)) state.dscUserUp = false;
+        }, { passive: true });
+        wrap.addEventListener('touchstart', function (e) {
+            var y = (e && e.touches && e.touches[0]) ? e.touches[0].clientY : null;
+            state.dscTouchY = y;
+        }, { passive: true });
+        wrap.addEventListener('touchmove', function (e) {
+            var y = (e && e.touches && e.touches[0]) ? e.touches[0].clientY : null;
+            if (y == null || state.dscTouchY == null) return;
+            // 指を下へ動かす＝上方向スクロール（コンテンツは上へ流れる）
+            if (y - state.dscTouchY > 6) state.dscUserUp = true;
+            state.dscTouchY = y;
+        }, { passive: true });
+        wrap.addEventListener('touchend', function () {
+            state.dscTouchY = null;
+            // 復帰は「ほぼ最下部」まで戻したときだけ（160px だと軽く上へ触れただけで
+            // 追従に戻ってしまい、読み返しが成立しない）
+            if (isNearBottom(wrap, 60)) state.dscUserUp = false;
+        }, { passive: true });
+        wrap.addEventListener('scroll', function () {
+            if (isNearBottom(wrap, 60)) state.dscUserUp = false;
+        }, { passive: true });
         wrap.addEventListener('scroll', function () {
             if (state.scrollTick) return;
             state.scrollTick = true;
@@ -9568,15 +9825,7 @@
                 var foldBtn = e.target.closest('.dsc-code-fold');
                 if (foldBtn) {
                     e.stopPropagation();
-                    var foldBlock = foldBtn.closest('.dsc-code-block');
-                    var foldKey = foldBtn.getAttribute('data-code-key') || '';
-                    var wasCollapsed = !!(foldBlock && foldBlock.classList.contains('is-collapsed'));
-                    if (foldBlock) foldBlock.classList.toggle('is-collapsed', !wasCollapsed);
-                    if (foldKey) {
-                        if (wasCollapsed) window.__dscCodeOpen[foldKey] = 1;
-                        else delete window.__dscCodeOpen[foldKey];
-                    }
-                    foldBtn.textContent = wasCollapsed ? dscT('コードを畳む') : dscT('コードを開く');
+                    dscToggleCodeFold(foldBtn);
                     return;
                 }
                 var codeBtn = e.target.closest('.dsc-code-copy');
@@ -9788,7 +10037,10 @@
                 if (inputEl.value.trim() === '') inputEl.placeholder = dscT('メッセージを送信、または長押しで話す');
             });
             inputEl.addEventListener('keydown', function (e) {
-                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                // 2026-12-11：裸回车不再发送。输入法上标着「换行」的键派发的就是裸回车，
+                // 一旦在这里 preventDefault，触屏键盘的换行键会被吃掉，用户只能去点界面上的换行按钮。
+                // 桌面端保留 Ctrl / Cmd + Enter 发送，不占用裸回车。
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
                     e.preventDefault();
                     if (state.isSending) return;   // 生成中は Enter でも再送信しない。停止はボタンをタップ
                     sendMessage();

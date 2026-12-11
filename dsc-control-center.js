@@ -30,7 +30,8 @@
         ctxHighMsgs: -1
     };
 
-    var CONTEXT_POLL_MS = 1000;   // 常驻刷新间隔：面板关闭时也每秒同步一次
+    var CONTEXT_POLL_MS = 3000;   // 常驻刷新间隔：3 秒一次（每秒轮询会与流式渲染抢主线程）
+    var CONTEXT_POLL_OPEN_MS = 1000;   // 面板打开时仍保持 1 秒
     var CONTEXT_KICK_MS = 700;    // 会话/消息变化时立即补拉的节流窗口
 
     var COPY = {
@@ -167,7 +168,7 @@
             output.className = 'dsc-cc-overlay';
             output.setAttribute('aria-hidden', 'true');
             output.innerHTML =
-                '<section class="dsc-cc-dialog dsc-output-dialog" role="dialog" aria-modal="true" aria-labelledby="dscOutputTitle">' +
+                '<section class="dsc-cc-dialog dsc-output-dialog" role="dialog" aria-modal="true" aria-labelledby="dscOutputTitle" tabindex="-1">' +
                 '<div class="dsc-cc-aurora" aria-hidden="true"></div>' +
                 '<header class="dsc-cc-head"><div><div class="dsc-cc-eyebrow" data-cc="outputEyebrow"></div>' +
                 '<h2 id="dscOutputTitle" data-cc="outputTitle"></h2><p data-cc="outputSubtitle"></p></div>' +
@@ -185,7 +186,7 @@
             context.className = 'dsc-cc-overlay';
             context.setAttribute('aria-hidden', 'true');
             context.innerHTML =
-                '<section class="dsc-cc-dialog dsc-context-dialog" role="dialog" aria-modal="true" aria-labelledby="dscContextTitle">' +
+                '<section class="dsc-cc-dialog dsc-context-dialog" role="dialog" aria-modal="true" aria-labelledby="dscContextTitle" tabindex="-1">' +
                 '<header class="dsc-cc-head"><div><div class="dsc-cc-eyebrow" data-cc="contextEyebrow"></div>' +
                 '<h2 id="dscContextTitle" data-cc="contextTitle"></h2><p data-cc="contextSubtitle"></p></div>' +
                 '<button type="button" class="dsc-cc-close" data-close="context" aria-label="">×</button></header>' +
@@ -471,7 +472,7 @@
         overlay.setAttribute('aria-hidden', 'false');
         document.body.classList.add('dsc-cc-modal-open');
         if (!isOutput) refreshContext();
-        var focus = overlay.querySelector(isOutput ? '.dsc-output-option.selected' : '.dsc-cc-close');
+        var focus = overlay.querySelector(isOutput ? '.dsc-output-option.selected' : '.dsc-cc-dialog');
         setTimeout(function () { if (focus) focus.focus(); }, 60);
     }
 

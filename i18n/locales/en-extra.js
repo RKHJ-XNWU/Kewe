@@ -575,4 +575,16 @@ I18N.add('en',`
     5分（既定）|5 min (default)
     豆包实时视频通话|Doubao realtime video call
     实时视频通话模块未加载|Realtime video call module is not loaded
+    機能を検索|Search features
+    一致する機能がありません|No matching features
+    検索をクリア|Clear search
+    ←　左右にスワイプで全体を表示　→|←　Swipe left or right to see everything　→
+    ⏳ サーバーの応答を待っています…|⏳ Waiting for the server to respond…
+    ⏳ 思考中です。本文はまもなく始まります…|⏳ Thinking… the answer will start shortly…
+    モデル接続設定|Model connection settings
+    各接続チャネルのキーとパラメータを一括設定|Set up keys and parameters for each connection channel
+    自動ルーティング|Auto routing
+    リレー|Relay
+    音声|Audio
+    ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API key set · DeepSeek model: {0}
 `);

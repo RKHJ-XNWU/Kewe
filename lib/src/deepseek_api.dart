@@ -17,6 +17,7 @@ import 'files.dart';
 import 'globals.dart';
 import 'net.dart';
 import 'sessions.dart';
+import 'stream_pacer.dart';
 import 'tool_gate.dart';
 import 'rate_guard.dart';
 
@@ -482,15 +483,27 @@ Future<
     final txt = utf8.decode(
         await resp.fold<List<int>>([], (a, b) => a..addAll(b)),
         allowMalformed: true);
+    // ★ 429 单独标记：限流不是崩溃，不得静默，也不得改请求参数重试。
+    if (resp.statusCode == 429) {
+      logp('🚦 上游 429 限流（流式建连阶段）: ${truncateBytes(txt, 200)}');
+      throw DsRateLimitedException(429, truncateBytes(txt, 400));
+    }
     throw Exception('HTTP ${resp.statusCode}: ${truncateBytes(txt, 400)}');
   }
 
+  final cPacer = DsStreamPacer(onAlert: logp);
+  final rPacer = DsStreamPacer(onAlert: logp);
   final contentBuf = StringBuffer();
   final reasoningBuf = StringBuffer();
   final toolAcc = <int, Map<String, String>>{};
   final toolOrder = <int>[];
+  final _sw = Stopwatch()..start();
+  var _firstR = -1;
+  var _firstC = -1;
 
   await for (final chunk in sseData(resp)) {
+    cPacer.markArrival();
+    rPacer.markArrival();
     final usage = RawDsUsage.fromJson(chunk['usage']);
     if (usage != null) {
       usageAcc?.model = model;
@@ -501,13 +514,15 @@ Future<
     final delta = asMap(asMap(choices[0])['delta']);
     final rc = mStr(delta, 'reasoning_content');
     if (rc.isNotEmpty) {
+      if (_firstR < 0) _firstR = _sw.elapsedMilliseconds;
       reasoningBuf.write(rc);
-      onReasoning?.call(rc);
+      if (onReasoning != null) await rPacer.emit(rc, onReasoning);
     }
     final c = mStr(delta, 'content');
     if (c.isNotEmpty) {
+      if (_firstC < 0) _firstC = _sw.elapsedMilliseconds;
       contentBuf.write(c);
-      onContent?.call(c);
+      if (onContent != null) await cPacer.emit(c, onContent);
     }
     for (final tcRaw in asList(delta['tool_calls'])) {
       final tc = asMap(tcRaw);
@@ -526,6 +541,15 @@ Future<
     }
   }
 
+  // 缓冲队列里不足一片的残余必须发完，否则尾部字符丢失
+  if (onReasoning != null) rPacer.flush(onReasoning);
+  if (onContent != null) cPacer.flush(onContent);
+  final throttledNote = (rPacer.throttled || cPacer.throttled)
+      ? ' | 思考: ${rPacer.summary()} | 正文: ${cPacer.summary()}'
+      : '';
+  logp('🌊 流式完成: model=$model 首思考=${_firstR}ms 首正文=${_firstC}ms '
+      '总=${_sw.elapsedMilliseconds}ms reasons=${reasoningBuf.length} 字 '
+      'content=${contentBuf.length} 字$throttledNote');
   final toolCalls = <Map<String, dynamic>>[];
   for (final idx in toolOrder) {
     final acc = toolAcc[idx]!;
@@ -921,6 +945,11 @@ Future<void> callDsChatAPIStream(
     final txt = utf8.decode(
         await resp.fold<List<int>>([], (a, b) => a..addAll(b)),
         allowMalformed: true);
+    // ★ 429 单独标记：限流不是崩溃，不得静默，也不得改请求参数重试。
+    if (resp.statusCode == 429) {
+      logp('🚦 上游 429 限流（工具流建连阶段）: ${truncateBytes(txt, 200)}');
+      throw DsRateLimitedException(429, truncateBytes(txt, 400));
+    }
     throw Exception('HTTP ${resp.statusCode}: ${truncateBytes(txt, 400)}');
   }
   // ★ 豆包通道：实测首帧 / 首正文 / 总耗时（诊断流式延迟用）。
@@ -930,8 +959,15 @@ Future<void> callDsChatAPIStream(
   var firstContentMs = -1;
   var firstReasoningMs = -1;
   final reportedRefs = <String>{};
+  final wholeMsgSeen = <String>{};
+  var wholeMsgFallback = false;
+  var sawFinishReason = false;
   var reportedSearchCount = 0;
+  final toolCPacer = DsStreamPacer(onAlert: logp);
+  final toolRPacer = DsStreamPacer(onAlert: logp);
   await for (final chunk in sseData(resp)) {
+    toolCPacer.markArrival();
+    toolRPacer.markArrival();
     if (sw != null && firstFrameMs < 0) firstFrameMs = sw.elapsedMilliseconds;
     final usage = RawDsUsage.fromJson(chunk['usage']);
     if (usage != null) {
@@ -982,8 +1018,11 @@ Future<void> callDsChatAPIStream(
       if (sw != null && firstReasoningMs < 0) {
         firstReasoningMs = sw.elapsedMilliseconds;
       }
-      onReasoning?.call(rc);
+      if (onReasoning != null) await toolRPacer.emit(rc, onReasoning);
     }
+    final fr = choices[0]['finish_reason'];
+    if (fr is String && fr.isNotEmpty) sawFinishReason = true;
+
     var c = mStr(delta, 'content');
     if (c.isEmpty) {
       // ★ 兜底：部分网关/模型在 stream:true 下仍按非流式结构返回整段
@@ -991,6 +1030,17 @@ Future<void> callDsChatAPIStream(
       //   前端看到的就是「没有流式、最后才一次性出现」。
       final msg = asMap(asMap(choices[0])['message']);
       c = mStr(msg, 'content');
+      if (c.isNotEmpty) {
+        if (wholeMsgSeen.contains(c)) {
+          // 同一整段被多个分片重复携带：只下发一次，避免正文翻倍。
+          c = '';
+        } else {
+          wholeMsgSeen.add(c);
+          wholeMsgFallback = true;
+          logp('⚠️ 上游以非流式结构返回整段正文（${runeLen(c)} 字），'
+              '改为分段下发以保持流式观感');
+        }
+      }
       if (c.isEmpty && rc.isEmpty) {
         final rcm = mStr(msg, 'reasoning_content');
         if (rcm.isNotEmpty) onReasoning?.call(rcm);
@@ -1000,14 +1050,42 @@ Future<void> callDsChatAPIStream(
       if (sw != null && firstContentMs < 0) {
         firstContentMs = sw.elapsedMilliseconds;
       }
-      onContent?.call(c);
+      if (wholeMsgFallback) {
+        // 上游没流式：分片补出流式观感。片数封顶 60、总补时约 0.8 秒，
+        // 避免超长正文被这段平滑拖慢。
+        var slices = (c.length + 23) ~/ 24;
+        if (slices > 60) slices = 60;
+        if (slices < 1) slices = 1;
+        final size = (c.length + slices - 1) ~/ slices;
+        for (var i = 0; i < c.length; i += size) {
+          final end = i + size < c.length ? i + size : c.length;
+          onContent?.call(c.substring(i, end));
+          if (end < c.length) {
+            await Future<void>.delayed(const Duration(milliseconds: 14));
+          }
+        }
+      } else if (onContent != null) {
+        await toolCPacer.emit(c, onContent);
+      }
     }
   }
+  if (!sawFinishReason) {
+    logp('⚠️ 上游流在本轮没有给出 finish_reason 就结束'
+        '（中途被掐断 / 被限流 / 网关提前收流）');
+  }
+  // 缓冲队列残余必须发完，否则尾部字符丢失
+  if (onReasoning != null) toolRPacer.flush(onReasoning);
+  if (onContent != null) toolCPacer.flush(onContent);
   if (sw != null) {
+    final toolThrottledNote =
+        (toolRPacer.throttled || toolCPacer.throttled)
+            ? ' | 思考: ${toolRPacer.summary()} | 正文: ${toolCPacer.summary()}'
+            : '';
     logp('📡 [豆包流] model=$model '
         '首帧=${firstFrameMs}ms 首思考=${firstReasoningMs}ms '
         '首正文=${firstContentMs}ms 结束=${sw.elapsedMilliseconds}ms '
-        '(thinking=${arkThink == null ? '未传' : arkThink['type']})');
+        '(thinking=${arkThink == null ? '未传' : arkThink['type']})'
+        '$toolThrottledNote');
   }
 }
 

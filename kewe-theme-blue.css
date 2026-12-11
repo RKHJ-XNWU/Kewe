@@ -1,0 +1,227 @@
+/* =====================================================================
+   kewe-theme-blue.css — 浅色主题层（回滚版）
+   作用域：只改颜色，不碰尺寸、间距、圆角、布局、DOM、JS
+   配色：冷蓝 #1f4e79 主色族 + 暖金 #d99a2b 强调色，无青绿、无深色底
+   加载位置：index.html 所有样式表之后（同特异性下靠顺序胜出）
+   回滚：删除 index.html 里对本文件的 <link>，其余文件零影响
+   ===================================================================== */
+
+/* ---------- 1. 设置弹窗外壳：白底 ---------- */
+#dscSettingsOverlay .dsc-modal,
+#dscSettingsOverlay .dsc-settings-modal {
+    background: #ffffff;
+    border-color: rgba(31, 78, 121, 0.18);
+    box-shadow: 0 24px 70px rgba(15, 35, 58, 0.18);
+}
+
+/* ---------- 2. 设置头部：浅色渐变 + 金色下线 ---------- */
+#dscSettingsOverlay .dsc-settings-head {
+    /* ★ 客户指定：浅蓝色，且整块底色必须填满（纯色，不做渐变留白） */
+    background: #dbeafe;
+    box-shadow: inset 0 -2px 0 rgba(96, 165, 250, 0.55);
+    border-bottom: 1px solid #bfdbfe;
+}
+#dscSettingsOverlay .dsc-settings-head::before {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.75), transparent 64%);
+}
+#dscSettingsOverlay .dsc-settings-head::after {
+    background: radial-gradient(circle, rgba(147, 197, 253, 0.45), transparent 60%);
+}
+#dscSettingsOverlay .dsc-settings-head-ic {
+    background: rgba(255, 255, 255, 0.85);
+    border-color: #93c5fd;
+    color: #1d4ed8;
+    box-shadow: 0 2px 6px rgba(59, 130, 246, 0.18);
+}
+#dscSettingsOverlay .dsc-settings-head-title { color: #12365e; }
+#dscSettingsOverlay .dsc-settings-head-sub { color: #2f5f8f; }
+#dscSettingsOverlay .dsc-modal-title { color: #1b2b3a; }
+
+/* ---------- 3. 主按钮（保存设置）：浅蓝底 + 深字 ---------- */
+#deepseekChatApp .dsc-btn.primary {
+    background: #dce8f5;
+    color: #14395c;
+    border-color: #90b3d4;
+    box-shadow: 0 1px 2px rgba(31, 78, 121, 0.14);
+}
+#dscSettingsOverlay .dsc-btn.primary {
+    /* ★ 客户指定：浅青色底色填满，不要外圈描边 */
+    background: #cceff0;
+    color: #0c4f52;
+    border-color: #7fd4d6;
+    border-width: 0;
+    box-shadow: 0 1px 2px rgba(12, 79, 82, 0.14);
+}
+#deepseekChatApp .dsc-btn.primary:hover,
+#dscSettingsOverlay .dsc-btn.primary:hover {
+    background: #b8e6e8;
+}
+
+/* ---------- 4. 次要按钮（取消）：白底灰边 ---------- */
+#dscSettingsOverlay .dsc-btn:not(.primary) {
+    background: #ffffff;
+    color: #4b5563;
+    border-color: #d1d5db;
+}
+
+/* ---------- 5. 输入框聚焦环：浅蓝 ---------- */
+#dscSettingsOverlay input:focus,
+#dscSettingsOverlay select:focus,
+#dscSettingsOverlay textarea:focus {
+    border-color: #7aa7d9;
+    box-shadow: 0 0 0 3px rgba(122, 167, 217, 0.16);
+    background: #ffffff;
+}
+
+/* ---------- 6. 发送按钮：浅蓝底 + 深蓝箭头 ---------- */
+body #deepseekChatApp .dsc-send-btn,
+body #dscSettingsOverlay .dsc-send-btn,
+body .dsc-send-btn {
+    background: #1e3a8a;
+    box-shadow: inset 0 0 0 0 transparent, 0 2px 6px rgba(15, 35, 58, 0.22);
+}
+body .dsc-send-btn:hover {
+    background: #172a6b;
+    box-shadow: inset 0 0 0 0 transparent, 0 3px 10px rgba(15, 35, 58, 0.28);
+}
+body #deepseekChatApp .dsc-send-btn .dsc-send-icon path,
+body #dscSettingsOverlay .dsc-send-btn .dsc-send-icon path,
+body .dsc-send-btn .dsc-send-icon path { stroke: #ffffff; }
+body #deepseekChatApp .dsc-send-btn .dsc-send-icon rect,
+body #dscSettingsOverlay .dsc-send-btn .dsc-send-icon rect,
+body .dsc-send-btn .dsc-send-icon rect { fill: #ffffff; }
+
+/* ---------- 7. 停止发送按钮：与发送键同为浅色 ---------- */
+body #deepseekChatApp .dsc-send-btn.is-stopping,
+body #dscSettingsOverlay .dsc-send-btn.is-stopping,
+body .dsc-send-btn.is-stopping {
+    background: #1e3a8a;
+    box-shadow: inset 0 0 0 0 transparent, 0 2px 6px rgba(15, 35, 58, 0.22);
+}
+body #deepseekChatApp .dsc-send-btn.is-stopping:hover:not(:disabled),
+body #dscSettingsOverlay .dsc-send-btn.is-stopping:hover:not(:disabled),
+body .dsc-send-btn.is-stopping:hover:not(:disabled) {
+    background: #172a6b;
+}
+
+/* ---------- 8. 设置标签条：浅色 ---------- */
+#dscSettingsOverlay .dsc-tabs {
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+}
+#dscSettingsOverlay .dsc-tab-btn {
+    background: #ffffff;
+    border-color: #dbe3ec;
+    color: #64748b;
+}
+#dscSettingsOverlay .dsc-tab-btn.active {
+    background: #e9eff7;
+    border-color: #7aa7d9;
+    color: #1f4e79;
+    font-weight: 600;
+}
+
+/* ---------- 9. 设置表单区：白底 + 深字 ---------- */
+#dscSettingsOverlay .dsc-settings-body {
+    background: #ffffff;
+    color: #1f2937;
+}
+#dscSettingsOverlay .dsc-field label,
+#dscSettingsOverlay .dsc-settings-label { color: #374151; }
+#dscSettingsOverlay .dsc-field .hint,
+#dscSettingsOverlay .dsc-settings-hint { color: #6b7280; }
+#dscSettingsOverlay .dsc-field input,
+#dscSettingsOverlay .dsc-field select,
+#dscSettingsOverlay .dsc-settings-input {
+    background: #ffffff;
+    color: #1f2937;
+    border-color: #d1d5db;
+}
+#dscSettingsOverlay .dsc-field input::placeholder,
+#dscSettingsOverlay .dsc-settings-input::placeholder { color: #9ca3af; }
+#dscSettingsOverlay .dsc-field input:disabled,
+#dscSettingsOverlay .dsc-settings-input:disabled {
+    background: #f3f4f6;
+    color: #9ca3af;
+}
+
+/* ---------- 10. 弹窗底部按钮区：白底 ---------- */
+#dscSettingsOverlay .dsc-modal-footer {
+    background: #fafbfd;
+    border-top: 1px solid #e6ebf2;
+}
+
+/* ---------- 11. 工具栏圆形按钮：白底灰边 ---------- */
+body .dsc-action-bar .dsc-switch-btn,
+body .dsc-action-bar .dsc-advanced-btn,
+body .dsc-action-bar .dsc-longtext-btn,
+body .dsc-action-bar .dsc-level-btn,
+body .dsc-action-bar .dsc-novel-btn,
+body .dsc-action-bar .dsc-newline-btn,
+body .dsc-action-bar .dsc-plus-btn {
+    background: #ffffff;
+    border-color: #e5e7eb;
+    color: #6b7280;
+}
+body .dsc-action-bar .dsc-switch-btn .ic,
+body .dsc-action-bar .dsc-advanced-btn .ic,
+body .dsc-action-bar .dsc-longtext-btn .ic {
+    filter: brightness(0.92) saturate(0.95);
+}
+
+/* ---------- 12. 工具栏激活圆点：浅蓝 / 浅金 ---------- */
+body #dscWebSearchBtn.active::before,
+body #dscDeepThinkBtn.active::before,
+body #dscToolModeBtn.active::before,
+body .dsc-switch-btn.active::before {
+    background: #3b82f6;
+    box-shadow: 0 0 0 1.5px #dbeafe, 0 0 6px rgba(59, 130, 246, 0.75);
+}
+body #dscLevelBtn.active::before,
+body #dscReflectBtn.active::before,
+body .dsc-level-btn.active::before,
+body .dsc-novel-btn.active::before {
+    background: #d99a2b;
+    box-shadow: 0 0 0 1.5px #f6e3c2, 0 0 6px rgba(217, 154, 43, 0.75);
+}
+
+/* ---------- 13. 工具栏激活底色：浅蓝 / 浅金 ---------- */
+body #dscWebSearchBtn.active,
+body #dscDeepThinkBtn.active,
+body #dscToolModeBtn.active,
+body .dsc-switch-btn.active {
+    background: #eef4fa;
+    border-color: #7aa7d9;
+}
+body #dscLevelBtn.active,
+body #dscReflectBtn.active,
+body .dsc-level-btn.active,
+body .dsc-novel-btn.active {
+    background: #fdf8ef;
+    border-color: #d9a94e;
+}
+
+/* ---------- 14. 换行键悬停：浅蓝 ---------- */
+body .dsc-newline-btn:hover {
+    border-color: #7aa7d9;
+    color: #1f4e79;
+    background: #f4f8fd;
+}
+
+/* ---------- 15. 档位弹窗：滑轨浅蓝 ---------- */
+body .dsc-level-slider,
+body .dsc-level-range {
+    background: linear-gradient(90deg, #7aa7d9, #a9c4e2);
+}
+body .dsc-level-num { color: #8a5f18; }
+body .dsc-level-label { color: #5b6b7c; }
+
+/* ---------- 16. 深色面板保持原样（不在此层覆盖） ---------- */
+
+/* ---------- 17. 可读性护栏：对比度不足 4.5:1 的次要文字补深 ----------
+   实测（Chromium 430px，22 个文本元素）：
+   .dsc-acc-arrow 2.54:1、.dsc-field-opt 2.31:1、.dsc-acc-tx 4.47:1 均低于 AA 4.5
+   目标：任意主题下正文与次要文字都不低于 4.5:1，杜绝「看不清」 */
+#dscSettingsOverlay .dsc-acc-arrow { color: #4b5563; }          /* 2.54 → 7.56 */
+#dscSettingsOverlay .dsc-acc-tx { color: #4338ca; }             /* 4.47 → 7.02 */
+#dscSettingsOverlay .dsc-field-opt { color: #4b5563; }          /* 2.31 → 6.62 */

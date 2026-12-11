@@ -84,7 +84,7 @@
 .dsc-session-item .dsc-s-del:hover { background: #fee2e2; color: #ef4444; }
 .dsc-session-item .dsc-s-ref { width: 26px; height: 26px; border-radius: 6px; border: none; background: transparent; color: #9ca3af; font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .dsc-session-item .dsc-s-ref:hover { background: #eef2ff; color: #4f46e5; }
-.dsc-session-item .dsc-s-ref.copied { color: #059669; }
+.dsc-session-item .dsc-s-ref.copied { color: #1d6fb8; }
 .dsc-session-item .dsc-s-edit { width: 26px; height: 26px; border-radius: 6px; border: none; background: transparent; color: #9ca3af; font-size: 0.74rem; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .dsc-session-item .dsc-s-edit:hover { background: #eef2ff; color: #4f46e5; }
 .dsc-sidebar.select-mode .dsc-session-item .dsc-s-del { display: none; }
@@ -247,25 +247,25 @@
 .dsc-msg-bubble a:hover, .dsc-msg-translation a:hover { color: #3730a3; background: rgba(79, 70, 229, 0.08); border-bottom-style: solid; }
 .dsc-msg-bubble blockquote, .dsc-msg-translation blockquote { border-left: 3px solid #c7d2fe; background: linear-gradient(90deg, rgba(79, 70, 229, 0.05) 0%, transparent 100%); padding: 10px 16px; margin: 0.85em 0; color: #4b5563; font-style: italic; border-radius: 0 10px 10px 0; line-height: 1.75; }
 .dsc-msg-bubble blockquote p:last-child, .dsc-msg-translation blockquote p:last-child { margin-bottom: 0; }
-.dsc-msg-bubble code, .dsc-msg-translation code { background: #f3f4f6; padding: 2px 7px; border-radius: 6px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.85em; color: #7c3aed; border: 1px solid #e5e7eb; }
-.dsc-msg-bubble pre, .dsc-msg-translation pre { background: #f8f9fb; padding: 14px 16px; border-radius: 12px; overflow-x: auto; margin: 0.85em 0; border: 1px solid #e5e7eb; font-size: 0.83rem; line-height: 1.7; position: relative; }
+.dsc-msg-bubble code, .dsc-msg-translation code { background: rgba(175, 184, 193, 0.34); padding: 0.18em 0.42em; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em; font-weight: 500; letter-spacing: 0; color: #1f2328; border: 0; box-shadow: inset 0 0 0 1px rgba(31, 35, 40, 0.12); -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+.dsc-msg-bubble pre, .dsc-msg-translation pre { background: #f8f9fb; padding: 14px 16px; border-radius: 12px; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; margin: 0.85em 0; border: 1px solid #e5e7eb; font-size: 0.83rem; line-height: 1.7; position: relative; }
 .dsc-msg-bubble pre::-webkit-scrollbar, .dsc-msg-translation pre::-webkit-scrollbar { height: 5px; }
 .dsc-msg-bubble pre::-webkit-scrollbar-thumb, .dsc-msg-translation pre::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
-.dsc-msg-bubble pre code, .dsc-msg-translation pre code { background: transparent; padding: 0; color: #1f2937; border: none; font-size: 0.9em; line-height: 1.7; letter-spacing: 0; }
+.dsc-msg-bubble pre code, .dsc-msg-translation pre code { background: transparent; padding: 0; color: #1f2937; border: none; box-shadow: none; border-radius: 0; font-size: 0.9em; line-height: 1.7; letter-spacing: 0; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .dsc-msg-bubble strong, .dsc-msg-translation strong { color: #4f46e5; font-weight: 700; }
 .dsc-msg-bubble em, .dsc-msg-translation em { color: #db2777; font-style: italic; }
 .dsc-msg-bubble hr, .dsc-msg-translation hr { border: none; height: 1px; background: linear-gradient(90deg, transparent, #e5e7eb 30%, #e5e7eb 70%, transparent); margin: 1.2em 0; }
 /* ============================================================
  * 表格渲染 2026-12-11 · GitHub 技术文档风格（仅表格，浅色单套）
- * 结构：.dsc-table-wrap 卡片（6px 圆角 + 单层轻阴影，无外框）
+ * 结构：.dsc-table-wrap 卡片（6px 圆角 + 1px 外框 + 单层轻阴影，边界清晰）
  *      → .dsc-table-scroll 横滑
- *      → <table> border-collapse，仅表身行顶 1px 分隔线，无竖线
+ *      → <table> border-collapse；表头底边深线 #d0d7de、表身行顶浅线 #eaecef、列间浅分隔
  * 公式单元格：.is-math（服务端判定）或 td:has(.mjx-container)（MathJax 兜底）
  * ============================================================ */
 .dsc-table-wrap {
     position: relative;
     margin: 12px 0;
-    border: 0;
+    border: 1px solid #d0d7de;
     border-radius: 6px;
     background: #ffffff;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -276,12 +276,79 @@
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
-    scrollbar-width: thin;
-    scrollbar-color: #eaecef transparent;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    /* 滚动条不显示：横滑时出现的灰条会盖住表格最后一行，观感突兀。
+       滑动能力本身保留（overflow-x:auto + touch-action），只是条不见；
+       是否可滑由顶部/底部提示条告知，不依赖滚动条。 */
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 }
-.dsc-table-scroll::-webkit-scrollbar { height: 6px; }
-.dsc-table-scroll::-webkit-scrollbar-track { background: transparent; }
-.dsc-table-scroll::-webkit-scrollbar-thumb { background: #eaecef; border-radius: 3px; }
+.dsc-table-scroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+/* ---- 可横滑提示：只在 JS 实测溢出后由 .dsc-tbl-scrollable 触发 ----
+   目的：用户不必猜「这张表能不能滑」。有提示条 = 能滑且还有内容在屏幕外；
+   没有提示条 = 整表已完整可见，不需要任何滑动动作。
+   位置放在表头正上方，而不是表格底部：表格常常比屏幕高，底部提示会落在视口外，
+   用户第一眼看不到提示，只能靠试滑，这正是「滑不动」投诉的来源。
+   顶部 23px 由 padding-top 预留，提示条落在预留区内，不遮挡任何单元格。 */
+.dsc-table-wrap.dsc-tbl-scrollable { padding-top: 23px; }
+.dsc-table-wrap.dsc-tbl-scrollable::before {
+    content: attr(data-scroll-hint);
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 23px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 11.5px;
+    line-height: 23px;
+    color: #57606a;
+    background: #f6f8fa;
+    border-bottom: 1px solid #d0d7de;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 8px;
+}
+/* 右侧渐隐：右侧屏幕外还有内容时出现；滚到最右端后淡出 */
+.dsc-table-wrap.dsc-tbl-scrollable::after {
+    content: '';
+    position: absolute;
+    top: 23px;
+    right: 0;
+    bottom: 0;
+    width: 28px;
+    pointer-events: none;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.94) 78%, rgba(255, 255, 255, 0.98) 100%);
+    border-radius: 0 0 5px 0;
+    transition: opacity 0.18s ease;
+}
+.dsc-table-wrap.dsc-tbl-scrollable.dsc-tbl-at-end::after { opacity: 0; }
+/* 底部提示条：与顶部同一条文案，由 JS 插入真实节点承载。
+   顶部保证「第一眼看见」，底部保证「滚到表尾时仍能确认这张表可横滑」。
+   用普通文档流排在滚动容器之后，不抢占表格高度、不覆盖最后一行数据。 */
+.dsc-tbl-hint-bot {
+    display: none;
+    height: 12px;
+    line-height: 12px;
+    font-size: 11.5px;
+    color: #57606a;
+    background: #f6f8fa;
+    border-top: 1px solid #eaecef;
+    text-align: center;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 8px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+.dsc-table-wrap.dsc-tbl-scrollable .dsc-tbl-hint-bot { display: block; }
 
 .dsc-table-wrap table {
     border-collapse: collapse;
@@ -294,7 +361,7 @@
     line-height: 1.5;
     color: #24292f;
 }
-/* 单元格：统一留白、水平左对齐、垂直居中；无竖线、无外框 */
+/* 单元格：统一留白、水平左对齐、垂直居中；外框由卡片提供，列间由浅分隔线提供 */
 .dsc-table-wrap th, .dsc-table-wrap td {
     padding: 10px 12px;
     text-align: left;
@@ -312,9 +379,12 @@
     color: #24292f;
     font-weight: 600;
     letter-spacing: normal;
+    border-bottom: 1px solid #d0d7de;
 }
 /* 第一列项目名轻微加粗 */
 .dsc-table-wrap tbody tr td:first-child { color: #24292f; font-weight: 500; }
+/* 列分隔线：让「项目 / 状态」两列边界可见；末列不画，避免与卡片边框重合 */
+.dsc-table-wrap th:not(:last-child), .dsc-table-wrap td:not(:last-child) { border-right: 1px solid #eaecef; }
 /* 公式单元格：浅底 + 等宽字体，靠底色与字形区分，不用彩色 */
 .dsc-table-wrap td.is-math {
     background: #fafbfc;
@@ -329,28 +399,56 @@
 }
 /* 纯数字列保持等宽数字，但不右对齐（水平一律左对齐） */
 .dsc-table-wrap td.is-num { text-align: left; font-variant-numeric: tabular-nums; }
-/* 表底备注：跟随表身规则，用次要色 */
-.dsc-table-wrap tfoot td { background: #ffffff; font-weight: 400; color: #57606a; }
-/* 表格内行内代码：去胶囊化，与正文同色同级，避免密集表格里形成彩色块把行撑高 */
-.dsc-table-wrap code {
-    background: #f6f8fa;
-    border: 0;
-    border-radius: 3px;
-    padding: 1px 4px;
-    font-size: 0.88em;
-    line-height: 1.32;
-    color: #24292f;
-}
+/* 表底汇总行：浅底 + 600 字重 + 深顶线，与表身明确分层 */
+.dsc-table-wrap tfoot td { background: #f6f8fa; font-weight: 600; color: #24292f; border-top: 1px solid #d0d7de; }
 /* 公式格内若再嵌代码，保持与公式格同底，不叠第二层底色 */
 .dsc-table-wrap td.is-math code, .dsc-table-wrap td:has(.mjx-container) code {
-    background: transparent;
-    color: #24292f;
+    background: rgba(175, 184, 193, 0.42);
+    color: #1f2328;
 }
 
-/* 移动端：内边距收紧，字号不降到 12px 以下 */
+/* 移动端：任何列数都保持表格形态，且一律横排阅读。
+   历史问题：3 列及以下的表格沿用桌面规则（width:100% 压进屏宽 + min-width:7em），
+   360-412px 屏上每列仅约 118px，14px 字号下每行 7-8 个汉字，读起来就是竖排条。
+   现在统一：正常阅读字号（正文 15px、表头 13px）+ 列宽下限 230px（首列 6em），
+   表格按内容自然变宽，超出屏幕的部分由 .dsc-table-scroll 横滑承载。
+   列宽下限的依据：230px 内容宽在 15px 字号下每行约 15 个汉字，属正常横排行长；
+   实测（390px 视口）长格折行数比 200px 再降约四分之一，整行高 155.5px。
+   垂直对齐用 middle：行高由该行最高的单元格决定，内容少的格用 top 会把空白
+   全堆在文字下方（「漏了一块」），middle 让空白上下均分。
+   min-width: 100% 保证内容少时仍铺满容器，不出现半张表留白。 */
 @media (max-width: 767px) {
-    .dsc-table-wrap th, .dsc-table-wrap td { padding: 8px 10px; }
-    .dsc-table-wrap table { font-size: 14px; }
+    /* 全部列数统一一套：正常阅读字号 + 列宽下限 + 表内横滑，不再按列数切方案。
+       3 列表格此前沿用桌面规则（width:100% + min-width:7em），360px 屏上每列约 118px，
+       14px 字号下每行只有 7-8 个汉字，就是「竖排」观感的来源。
+       现在所有表格都按列宽下限自然变宽，超出屏幕的部分由 .dsc-table-scroll 横滑承载。 */
+    .dsc-table-wrap .dsc-table-scroll { overflow-x: auto; }
+    .dsc-table-wrap table { table-layout: auto; width: auto; min-width: 100%; font-size: 15px; }
+    .dsc-table-wrap th, .dsc-table-wrap td {
+        min-width: 230px;
+        padding: 10px 12px;
+        font-size: 15px;
+        line-height: 1.5;
+        letter-spacing: normal;
+        white-space: normal;
+        word-break: normal;
+        overflow-wrap: break-word;
+        vertical-align: middle;
+    }
+    .dsc-table-wrap th { font-size: 13px; font-weight: 600; padding: 10px 12px; }
+    /* 首列多为编号/标签，下限收到 6em；内容长时仍由 auto 布局自然加宽 */
+    .dsc-table-wrap th:first-child,
+    .dsc-table-wrap td:first-child { min-width: 6em; width: auto; }
+    /* 3 列及以上再加宽：列一多，230px 分到每列后长格仍会碎成短行；
+       300px 实测让纯文本每行约 22 个汉字、含行内代码的格每行约 15 个汉字 */
+    .dsc-table-wrap.dsc-tbl-fit th,
+    .dsc-table-wrap.dsc-tbl-fit td { min-width: 300px; }
+    /* 表内行内代码收窄一档：13px/1px 4px 的胶囊在窄列里是「原子块」，
+       一行放不下就整块换行，导致行尾大片留白（实测行宽填充率仅 50%）。
+       12px/1px 2px 后同样内容行数由 10 降到 8，行宽填充率 68%。 */
+    .dsc-table-wrap code { font-size: 12px; padding: 1px 2px; word-break: normal; }
+    /* 交替行底色：横向扫读时把同一行的各格连成一条 */
+    .dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfc; }
 }
 /* 打印/导出 PDF：展开滚动区，表头跨页重复 */
 @media print {
@@ -358,6 +456,11 @@
     .dsc-table-scroll { overflow: visible; }
     .dsc-table-wrap thead { display: table-header-group; }
     .dsc-table-wrap tr { break-inside: avoid; }
+    /* 打印是整表展开，屏幕上的滑动提示在此无意义 */
+    .dsc-table-wrap.dsc-tbl-scrollable { padding-top: 0; }
+    .dsc-table-wrap.dsc-tbl-scrollable::before,
+    .dsc-table-wrap.dsc-tbl-scrollable::after { display: none; }
+    .dsc-tbl-hint-bot { display: none !important; }
 }
 .dsc-msg-bubble del, .dsc-msg-translation del { text-decoration: line-through; opacity: 0.72; }
 .dsc-msg-bubble img, .dsc-msg-translation img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 0.5em 0; }
@@ -379,7 +482,7 @@
 .dsc-usage-chip .ic { font-size: 0.72rem; opacity: 0.8; }
 .dsc-usage-chip b { color: #475569; font-weight: 700; }
 .dsc-usage-chip .dsc-usage-sep { color: #cbd5e1; margin: 0 1px; }
-.dsc-usage-chip .dsc-usage-hit { color: #059669; font-weight: 700; }
+.dsc-usage-chip .dsc-usage-hit { color: #1d6fb8; font-weight: 700; }
 .dsc-usage-chip .dsc-usage-miss { color: #d97706; font-weight: 700; }
 .dsc-usage-chip .dsc-usage-out { color: #4f46e5; font-weight: 700; }
 
@@ -391,28 +494,28 @@
 .dsc-msg-copy-btn { background: transparent; border: 1px solid transparent; color: #9ca3af; font-size: 0.7rem; cursor: pointer; padding: 2px 7px; border-radius: 6px; transition: all 0.16s; font-family: inherit; line-height: 1.4; -webkit-tap-highlight-color: transparent; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; flex-shrink: 0; }
 .dsc-msg-copy-btn:hover { color: #4f46e5; background: #eef2ff; border-color: #c7d2fe; }
 .dsc-msg-copy-btn:active { transform: scale(0.94); }
-.dsc-msg-copy-btn.copied { color: #059669; background: #ecfdf5; border-color: #a7f3d0; }
+.dsc-msg-copy-btn.copied { color: #1d6fb8; background: #eff6ff; border-color: #bfdbfe; }
 .dsc-msg-speak-btn { background: transparent; border: 1px solid transparent; color: #9ca3af; font-size: 0.7rem; cursor: pointer; padding: 2px 9px; border-radius: 6px; transition: all 0.16s; font-family: inherit; line-height: 1.4; -webkit-tap-highlight-color: transparent; display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; white-space: nowrap; flex-shrink: 0; }
 .dsc-msg-speak-btn:hover { color: #4f46e5; background: #eef2ff; border-color: #c7d2fe; }
 .dsc-msg-speak-btn:active { transform: scale(0.94); }
-.dsc-msg-speak-btn.speaking { color: #059669; background: #ecfdf5; border-color: #a7f3d0; animation: dscSpeakPulse 1.5s infinite; }
+.dsc-msg-speak-btn.speaking { color: #1d6fb8; background: #eff6ff; border-color: #bfdbfe; animation: dscSpeakPulse 1.5s infinite; }
 .dsc-msg-speak-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 @keyframes dscSpeakPulse { 0% { opacity: 1; } 50% { opacity: 0.55; } 100% { opacity: 1; } }
 
 /* ---- 翻訳ボタン（コピーボタンの直前）と翻訳結果ブロック ---- */
 .dsc-msg-translate-btn { background: transparent; border: 1px solid transparent; color: #9ca3af; font-size: 0.7rem; cursor: pointer; padding: 2px 7px; border-radius: 6px; transition: all 0.16s; font-family: inherit; line-height: 1.4; -webkit-tap-highlight-color: transparent; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; flex-shrink: 0; }
-.dsc-msg-translate-btn:hover { color: #0891b2; background: #ecfeff; border-color: #a5f3fc; }
+.dsc-msg-translate-btn:hover { color: #1f7fc4; background: #ecfeff; border-color: #bae6fd; }
 .dsc-msg-translate-btn:active { transform: scale(0.94); }
-.dsc-msg-translate-btn.translated { color: #0891b2; background: #ecfeff; border-color: #a5f3fc; }
+.dsc-msg-translate-btn.translated { color: #1f7fc4; background: #ecfeff; border-color: #bae6fd; }
 .dsc-msg-translate-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.dsc-msg-translation { margin-top: 6px; padding: 8px 12px; border-left: 3px solid #06b6d4; border-radius: 8px; background: #f8fafc; color: #374151; font-size: 0.9em; line-height: 1.7; word-break: break-word; }
+.dsc-msg-translation { margin-top: 6px; padding: 8px 12px; border-left: 3px solid #3b82f6; border-radius: 8px; background: #f8fafc; color: #374151; font-size: 0.9em; line-height: 1.7; word-break: break-word; }
 /* 翻訳ラベルは CSS 扱似要素ではなく実 DOM で出す（content だと i18n が届かず日本語が残る） */
 .dsc-trans-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.dsc-trans-label { font-size: 0.66rem; letter-spacing: 0.08em; color: #0891b2; font-weight: 700; line-height: 1.4; }
-.dsc-trans-copy-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; font-size: 0.66rem; font-weight: 600; line-height: 1.5; color: #0891b2; background: #ecfeff; border: 1px solid #a5f3fc; border-radius: 999px; cursor: pointer; transition: all 0.16s; -webkit-tap-highlight-color: transparent; font-family: inherit; }
-.dsc-trans-copy-btn:hover { background: #cffafe; border-color: #67e8f9; }
+.dsc-trans-label { font-size: 0.66rem; letter-spacing: 0.08em; color: #1f7fc4; font-weight: 700; line-height: 1.4; }
+.dsc-trans-copy-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; font-size: 0.66rem; font-weight: 600; line-height: 1.5; color: #1f7fc4; background: #ecfeff; border: 1px solid #bae6fd; border-radius: 999px; cursor: pointer; transition: all 0.16s; -webkit-tap-highlight-color: transparent; font-family: inherit; }
+.dsc-trans-copy-btn:hover { background: #e0f2fe; border-color: #93c5fd; }
 .dsc-trans-copy-btn:active { transform: scale(0.96); }
-.dsc-trans-copy-btn.copied { color: #047857; background: #d1fae5; border-color: #6ee7b7; }
+.dsc-trans-copy-btn.copied { color: #14507f; background: #dbeafe; border-color: #93c5fd; }
 .dsc-trans-actions { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; }
 .dsc-trans-speak-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; font-size: 0.66rem; font-weight: 600; line-height: 1.5; color: #7c3aed; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 999px; cursor: pointer; transition: all 0.16s; -webkit-tap-highlight-color: transparent; font-family: inherit; }
 .dsc-trans-speak-btn:hover { background: #ede9fe; border-color: #c4b5fd; }
@@ -427,10 +530,10 @@
     gap: 0.45em;
     margin-top: 9px;
     padding-top: 7px;
-    border-top: 1px dashed rgba(6, 182, 212, 0.38);
+    border-top: 1px dashed rgba(59, 130, 246, 0.38);
     font-size: 0.72em;
     line-height: 1.55;
-    color: #0e7490;
+    color: #1e5a8a;
     font-variant-numeric: tabular-nums;
 }
 .dsc-msg-translation .dsc-trans-cost-amt {
@@ -460,11 +563,11 @@
 
 /* ---- コードブロック ---- */
 .dsc-code-block { position: relative; margin: 0.85em 0; border-radius: 12px; overflow: hidden; }
-.dsc-code-block pre { margin: 0; padding: 38px 16px 14px 16px; }
+.dsc-code-block pre { margin: 0; padding: 38px 16px 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; }
 .dsc-code-block::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, #c7d2fe, #818cf8, #c7d2fe); opacity: 0.9; z-index: 3; border-radius: 12px 12px 0 0; }
 .dsc-code-copy { position: absolute; top: 8px; right: 10px; z-index: 3; padding: 4px 11px; border-radius: 7px; border: 1px solid #e5e7eb; background: rgba(255, 255, 255, 0.95); color: #6b7280; font-size: 0.7rem; font-weight: 600; cursor: pointer; font-family: inherit; transition: all 0.16s; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); -webkit-tap-highlight-color: transparent; display: inline-flex; align-items: center; gap: 4px; line-height: 1.4; }
 .dsc-code-copy:hover { color: #4f46e5; border-color: #c7d2fe; background: #eef2ff; }
-.dsc-code-copy.copied { color: #059669; border-color: #a7f3d0; background: #ecfdf5; }
+.dsc-code-copy.copied { color: #1d6fb8; border-color: #bfdbfe; background: #eff6ff; }
 
 /* ---- タイピングアニメーション ---- */
 .dsc-typing { display: flex; gap: 4px; align-items: center; padding: 14px 16px; }
@@ -492,7 +595,7 @@
 
 /* ================= 入力領域 ================= */
 .dsc-input-wrap { margin: 8px 12px 6px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 16px; padding: 8px 14px; display: flex; align-items: center; transition: border-color 0.18s, box-shadow 0.18s, background 0.18s; flex-shrink: 0; }
-.dsc-input-wrap:focus-within { border-color: #4f46e5; background: #ffffff; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.08); }
+.dsc-input-wrap:focus-within { border-color: #c7d2fe; background: #ffffff; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12); }
 .dsc-input-wrap textarea { flex: 1; background: transparent; border: none; color: #1f2937; font-size: 0.92rem; font-family: inherit; resize: none; outline: none; text-overflow: ellipsis; padding: 4px 0; max-height: 140px; min-height: 24px; line-height: 1.5; box-sizing: border-box; }
 .dsc-input-wrap textarea::placeholder { color: #9ca3af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -504,7 +607,7 @@
 .dsc-switch-btn .lbl, .dsc-switch-btn .st, .dsc-advanced-btn .lbl, .dsc-advanced-btn .st, .dsc-longtext-btn .lbl, .dsc-longtext-btn .st, .dsc-level-btn .lbl { display: none !important; }
 .dsc-switch-btn .ic, .dsc-advanced-btn .ic, .dsc-longtext-btn .ic, .dsc-level-btn .ic, .dsc-novel-btn .ic { font-size: 1.1rem; line-height: 1; filter: grayscale(1) brightness(0.85); opacity: 0.9; transition: all 0.2s; display: block; pointer-events: none; }
 .dsc-level-btn .lvl-num { display: inline-block; font-size: 0.78rem; font-weight: 700; color: #db2777; letter-spacing: 0.02em; pointer-events: none; }
-.dsc-switch-btn.active::before, .dsc-advanced-btn.active::before, .dsc-longtext-btn.active::before, .dsc-level-btn.active::before, .dsc-novel-btn.active::before { content: ''; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: #10b981; border: 1.5px solid #ffffff; box-shadow: 0 0 8px #10b981; z-index: 2; box-sizing: content-box; opacity: 1; transform-origin: center; will-change: transform; animation: dscDotBreathe 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.dsc-switch-btn.active::before, .dsc-advanced-btn.active::before, .dsc-longtext-btn.active::before, .dsc-level-btn.active::before, .dsc-novel-btn.active::before { content: ''; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: #2f7fc1; border: 1.5px solid #ffffff; box-shadow: 0 0 8px #2f7fc1; z-index: 2; box-sizing: content-box; opacity: 1; transform-origin: center; will-change: transform; animation: dscDotBreathe 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
 /* 状态圆点：只做柔和缩放呼吸，透明度始终为 1，绝不忽明忽暗 */
 @keyframes dscDotBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.16); } }
 @media (prefers-reduced-motion: reduce) { .dsc-switch-btn.active::before, .dsc-advanced-btn.active::before, .dsc-longtext-btn.active::before, .dsc-level-btn.active::before, .dsc-novel-btn.active::before { animation: none; } }
@@ -526,8 +629,8 @@
 .dsc-novel-btn.active { border-color: #a855f7; background: #faf5ff; box-shadow: 0 0 16px rgba(168, 85, 247, 0.32); }
 .dsc-novel-btn.active::before { background: #a855f7; box-shadow: 0 0 8px #a855f7; }
 /* 工具模式 */
-#dscToolModeBtn.active { border-color: #10b981; background: #ecfdf5; box-shadow: 0 0 12px rgba(16, 185, 129, 0.25); }
-#dscToolModeBtn.active::before { background: #10b981; box-shadow: 0 0 8px #10b981; }
+#dscToolModeBtn.active { border-color: #2f7fc1; background: #eff6ff; box-shadow: 0 0 12px rgba(47, 127, 193, 0.25); }
+#dscToolModeBtn.active::before { background: #2f7fc1; box-shadow: 0 0 8px #2f7fc1; }
 
 .dsc-switch-btn:hover, .dsc-advanced-btn:hover, .dsc-longtext-btn:hover, .dsc-level-btn:hover { border-color: #d1d5db; background: #f9fafb; transform: scale(1.06); }
 .dsc-switch-btn:active, .dsc-advanced-btn:active, .dsc-longtext-btn:active, .dsc-level-btn:active, .dsc-novel-btn:active { transform: scale(0.92); }
@@ -681,7 +784,7 @@
 .dsc-field textarea:focus { border-color: #4f46e5; background: #ffffff; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.08); }
 #dscRenameOverlay .dsc-field input { font-size: 1rem; padding: 12px 14px; }
 .dsc-status { font-size: 0.78rem; padding: 10px 12px; border-radius: 8px; background: #f9fafb; border: 1px solid #e5e7eb; color: #6b7280; margin-bottom: 16px; line-height: 1.5; word-break: break-all; }
-.dsc-status.ok { color: #059669; border-color: #a7f3d0; background: #ecfdf5; }
+.dsc-status.ok { color: #1d6fb8; border-color: #bfdbfe; background: #eff6ff; }
 .dsc-status.err { color: #dc2626; border-color: #fecaca; background: #fef2f2; }
 .dsc-modal-footer { display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px; }
 .dsc-btn { padding: 10px 20px; border-radius: 10px; border: 1px solid #e5e7eb; background: #ffffff; color: #4b5563; font-size: 0.85rem; font-weight: 600; cursor: pointer; font-family: inherit; transition: all 0.18s; }
@@ -699,11 +802,17 @@
 /* ================= Toast ================= */
 .dsc-toast-wrap { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 2147482600; display: flex; flex-direction: column; gap: 6px; pointer-events: none; width: 90%; max-width: 400px; align-items: center; }
 .dsc-toast { background: #ffffff; border: 1px solid #e5e7eb; color: #1f2937; padding: 10px 18px; border-radius: 10px; font-size: 0.82rem; font-weight: 500; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); animation: dscToastIn 0.28s ease, dscToastOut 0.28s ease 2.2s forwards; text-align: center; max-width: 100%; word-break: break-word; }
-.dsc-toast.success { border-color: #a7f3d0; color: #059669; background: #ecfdf5; }
+.dsc-toast.success { border-color: #bfdbfe; color: #1d6fb8; background: #eff6ff; }
 .dsc-toast.error { border-color: #fecaca; color: #dc2626; background: #fef2f2; }
 .dsc-toast.info { border-color: #c7d2fe; color: #4f46e5; background: #eef2ff; }
 @keyframes dscToastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dscToastOut { from { opacity: 1; } to { opacity: 0; transform: translateY(-6px); } }
+
+/* ★ 常驻吐司：等待响应时挂出，收到数据后带动画撤下（不自动到点消失）
+   基础 .dsc-toast 带 dscToastOut 2.2s forwards，那条只适用于一次性提示；
+   这里覆盖成只有入场，退场由 .is-out 触发，避免「瞬间消失」。 */
+.dsc-toast.persist { animation: dscToastIn 0.24s ease; }
+.dsc-toast.persist.is-out { animation: dscToastOut 0.28s ease forwards; }
 
 /* ================= レベルダイアログ ================= */
 .dsc-level-display { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; }
@@ -1082,6 +1191,20 @@
     animation: none;
 }
 .dsc-msg:first-child { animation: dscFadeIn 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+
+/* ★ 流式消息禁止尺寸估值（抽搐・鬼畜・不自动滚动的根因）
+   上面 .dsc-msg 的 content-visibility:auto + contain-intrinsic-size:auto 200px
+   会让浏览器在真实布局前，把整条消息当作 200px 处理。
+   流式正文每帧从几百字涨到几千字时：
+     1) scrollHeight 仍是估值 → scrollTop=scrollHeight 滚不到位 → 看起来不自动滚动
+     2) 进入视口瞬间才真实渲染 → 高度 200px 猛涨到数千 px → 视口跳动（抽搐）
+   正在生成的消息必然是最后一条，对最后一条与流式节点禁用估值，
+   其余历史消息仍保留 content-visibility，屏幕外不参与布局。 */
+.dsc-messages > .dsc-msg:last-child,
+.dsc-messages > #dscStreamingMsg {
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+}
 
 /* 流式思考面板：避免重排 */
 .dsc-think-body {
@@ -1694,6 +1817,73 @@
 }
 
 /* ============================================================
+   ツールメニュー内検索（項目増加に伴う目視探索の削減）
+   - 検索欄はメニュー上部に独立した一行として常駐し、下の一覧だけがスクロールする
+   - 色はメニュー既存のトークン（#ffffff / #e5e7eb / #eef0f4 / #1f2937 / #9ca3af）のみ
+   ============================================================ */
+.dsc-more-search {
+    /* 常駐：菜单顶部的固定一行，不参与下方列表的滚动；因为是布局内的独立区域，
+       下方内容滚动时会被这一行完全遮住，不会出现内容从搜索栏下方穿过的观感。 */
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    margin: -6px -6px 0;
+    padding: 7px 8px;
+    background: #ffffff;
+    border-bottom: 1px solid #eef0f4;
+    border-radius: 12px 12px 0 0;
+}
+.dsc-more-search .ic {
+    font-size: 0.82rem;
+    line-height: 1;
+    flex-shrink: 0;
+    opacity: 0.55;
+}
+.dsc-more-search-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 0.82rem;
+    color: #1f2937;
+    padding: 2px 0;
+}
+.dsc-more-search-input::placeholder { color: #9ca3af; }
+.dsc-more-search-input::-webkit-search-cancel-button { display: none; }
+.dsc-more-search-clear {
+    display: none;
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #eef0f4;
+    color: #6b7280;
+    font-size: 0.6rem;
+    line-height: 18px;
+    text-align: center;
+    font-family: inherit;
+    cursor: pointer;
+}
+.dsc-more-search.has-value .dsc-more-search-clear { display: block; }
+.dsc-more-item.dsc-more-hide { display: none !important; }
+.dsc-more-empty {
+    display: none;
+    padding: 10px 12px;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    color: #9ca3af;
+    text-align: center;
+}
+.dsc-more-empty.show { display: block; }
+
+/* ============================================================
    下部「その他のツール」折りたたみパネル
    ============================================================ */
 .dsc-moretools-toggle .ic {
@@ -1857,9 +2047,9 @@
     word-break: break-all;
 }
 .dsc-cosplay-status.on {
-    color: #047857;
-    border-color: #a7f3d0;
-    background: #ecfdf5;
+    color: #14507f;
+    border-color: #bfdbfe;
+    background: #eff6ff;
 }
 .dsc-cosplay-status.err {
     color: #b91c1c;
@@ -2163,17 +2353,43 @@ label[for],
     min-width: 188px;
     max-height: calc(100vh - 150px);
     max-height: calc(100dvh - 150px);
+    /* 既定のフォールバック：スクリプトが未読み込みなら、従来どおりメニュー自身がスクロールする */
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    -webkit-overflow-scrolling: auto;
     touch-action: pan-y;
     scrollbar-width: none;
     -ms-overflow-style: none;
 }
 .dsc-more-menu::-webkit-scrollbar { display: none; width: 0; height: 0; }
-/* flex 子項目の圧縮を防ぎ、内容の実際の高さでスクロールできるようにする */
-.dsc-more-menu > * { flex-shrink: 0; }
+/* 分区布局：脚本建好 .dsc-more-list 后，外层只负责裁切，滚动交给内部列表。
+   这样搜索栏是菜单里独立的一行，下方内容只在它自己的区域里滚动，
+   物理上不可能与搜索栏重叠或从它下方「穿透」出来。 */
+.dsc-more-menu:has(> .dsc-more-list) {
+    overflow: hidden;
+}
+
+/* 列表滚动区：占据搜索栏之外的全部剩余高度，独立滚动 */
+.dsc-more-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+.dsc-more-list::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.dsc-more-list > * { flex-shrink: 0; }
+/* flex 子項目の圧縮を防ぎ、内容の実際の高さでスクロールできるようにする。
+   ただし .dsc-more-list だけは例外：これは「残り全部の高さを取って自分の中でスクロールする」
+   領域なので、収縮を許可しないとメニューの max-height を超えて下が切られる。 */
+.dsc-more-menu > *:not(.dsc-more-list) { flex-shrink: 0; }
 /* ドラッグ中はトランジションを切り、背景ハイライトの「粘り」を避ける */
 .dsc-more-menu.dsc-menu-scrolling .dsc-more-item {
     transition: none !important;
@@ -2348,7 +2564,7 @@ label[for],
 .dsc-ann-item-ops { display: flex; gap: 8px; justify-content: flex-end; }
 .dsc-ann-item-ops .dsc-btn { padding: 6px 14px; font-size: 0.8rem; }
 .dsc-ann-tag { display: inline-block; font-size: 0.68rem; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4f46e5; white-space: nowrap; }
-.dsc-ann-tag.on { background: #ecfdf5; color: #059669; }
+.dsc-ann-tag.on { background: #eff6ff; color: #1d6fb8; }
 .dsc-ann-tag.wait { background: #fffbeb; color: #d97706; }
 .dsc-ann-tag.off { background: #f3f4f6; color: #9ca3af; }
 .dsc-ann-tag.force { background: #fee2e2; color: #dc2626; }
@@ -2434,6 +2650,8 @@ label[for],
 .dsc-model-add-row input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 9px; border: 1px solid #e5e7eb; background: #ffffff; color: #1f2937; font-size: 0.85rem; outline: none; font-family: inherit; box-sizing: border-box; }
 .dsc-model-add-row input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.08); }
 .dsc-model-add-row .dsc-btn { padding: 8px 14px; font-size: 0.8rem; }
+.dsc-relay-off-note { margin-top: 6px; font-size: 0.72rem; line-height: 1.5; color: #9ca3af; white-space: normal; overflow-wrap: anywhere; }
+.dsc-relay-off-note:empty { display: none; }
 .dsc-model-hint { display: none; margin-top: 8px; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.75rem; color: #6b7280; }
 .dsc-model-hint-label { color: #9ca3af; }
 .dsc-model-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: #eef2ff; color: #4f46e5; font-size: 0.73rem; border: 1px solid #c7d2fe; }
@@ -2470,16 +2688,23 @@ label[for],
    固定上限を使わない理由：実測で item の高さ 37px、gap 2px、padding 6px、
    7項目の内容高は 283px、第8項の上端は 279px —— 固定上限では同時に満たせない。
    「7項はスクロールしない」と「第8項を見せない」は両立しないため、項目数で場合分けが必要。 */
-.dsc-more-menu:has(> .dsc-more-item:nth-child(8)) {
-    max-height: min(calc(100dvh - 150px), calc(7 * 2.22rem + 32px));
+/* 数値は実測から逆算（Chromium 390x844、ルート 16px）：
+     第7項の下端 - リスト上端 = 271px（= 7 * 37px 本体 + 6 * 2px gap）
+     リスト上端 - メニュー上端 = 41px（メニュー上パディング 6 + 検索行 33 + gap 2）
+     メニュー下パディング = 6px
+     合計 = 271 + 41 + 6 = 318px（+ 上下 border 2px = 320px）
+   旧値 `7 * 2.22rem + 96px` = 344.64px は 26.64px 過大で、第8項が 23.63px 露出していた
+   （＝画面下に半端な行が見える「突兀」の正体）。
+   JS の fit() は同一の実測値から再計算するため、ここは JS 未実行時のフォールバック。 */
+.dsc-more-menu:has(> .dsc-more-list > .dsc-more-item:nth-child(8)) {
+    /* 固定 px の上限は置かない。item の実高は端末で違い（Chromium 37px / 実機 WebView
+       39〜41px）、固定値だと必ず最後の 1 項が半端に切れて「下端が突兀」になる。
+       高さは dsc-menu-scroll.js の fit() が実測から k 項ぶんに合わせる。
+       ここは JS 未実行時のフォールバックとして、画面内に収めることだけを保証する。 */
+    max-height: calc(100dvh - 150px);
 }
-/* さらに下へスクロールできるときは、下端に内側の影を付けて「まだ続きがある」ことを示す。
-   class ではなく data 属性を使う：class は watch() の MutationObserver に捕捉され、
-   fit() の揺れと scrollTop の繰り返しゼロリセットを引き起こす。 */
-.dsc-more-menu[data-has-more="1"] {
-    box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16),
-                inset 0 -16px 12px -12px rgba(15, 23, 42, 0.20);
-}
+/* 下端の内側の影は廃止（要望：一覧の底に影を付けない）。
+   JS 側 updateHint() は data-has-more を引き続き管理するが、視覚効果は持たない。 */
 
 /* ============================================================
    DeepSeek 設定パネルの美化 v2
@@ -2512,6 +2737,178 @@ label[for],
 }
 #dscSettingsOverlay .dsc-settings-body::-webkit-scrollbar { width: 6px; }
 #dscSettingsOverlay .dsc-settings-body::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+/* ---- タブ切替：常に一つの塊だけ表示（縦スクロールを短く保つ） ---- */
+#dscSettingsOverlay .dsc-settings-body > [data-tab-key] { display: none; }
+#dscSettingsOverlay .dsc-settings-body[data-tab-active="ds"] > [data-tab-key="ds"],
+#dscSettingsOverlay .dsc-settings-body[data-tab-active="db"] > [data-tab-key="db"],
+#dscSettingsOverlay .dsc-settings-body[data-tab-active="mr"] > [data-tab-key="mr"],
+#dscSettingsOverlay .dsc-settings-body[data-tab-active="st"] > [data-tab-key="st"] { display: block; }
+
+#dscSettingsOverlay .dsc-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 16px 9px;
+    background: #ffffff;
+    border-bottom: 1px solid #eef0f4;
+    overflow: visible;
+}
+#dscSettingsOverlay .dsc-tabs::-webkit-scrollbar { width: 0; height: 0; display: none; }
+#dscSettingsOverlay .dsc-tab-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    padding: 7px 13px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    background: #f9fafb;
+    color: #6b7280;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+#dscSettingsOverlay .dsc-tab-btn:hover { background: #f3f4f6; color: #4b5563; }
+#dscSettingsOverlay .dsc-tab-btn.active {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #4f46e5;
+    font-weight: 600;
+}
+
+/* ---- タブ内の縦密度を詰める（一画面に収めるため） ---- */
+#dscSettingsOverlay .dsc-settings-body > [data-tab-key] > .dsc-field:first-of-type { margin-top: 0; }
+#dscSettingsOverlay .dsc-tab-panel-pad { padding: 0; }
+#dscSettingsOverlay .dsc-settings-sec { padding: 12px 16px 2px; }
+#dscSettingsOverlay .dsc-settings-body .dsc-field { margin-bottom: 10px; }
+#dscSettingsOverlay .dsc-settings-body .dsc-sec-gap { margin-top: 2px; }
+#dscSettingsOverlay .dsc-db-card { margin: 8px 12px 12px; padding: 12px; }
+#dscSettingsOverlay .dsc-mr-card { margin: 8px 12px 12px; padding: 12px; }
+
+/* ---- 豆包カード内部の小タブ ---- */
+#dscSettingsOverlay #dscDbCard > [data-dbsub-panel] { display: none; }
+#dscSettingsOverlay #dscDbCard[data-dbsub-active="key"] > [data-dbsub-panel="key"],
+#dscSettingsOverlay #dscDbCard[data-dbsub-active="model"] > [data-dbsub-panel="model"],
+#dscSettingsOverlay #dscDbCard[data-dbsub-active="ext"] > [data-dbsub-panel="ext"] { display: block; }
+#dscSettingsOverlay #dscDbCard[data-dbsub-active="audio"] > [data-dbsub-panel="audio"] { display: block; }
+#dscSettingsOverlay .dsc-dbsub-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0 10px;
+    overflow: visible;
+}
+#dscSettingsOverlay .dsc-dbsub-bar::-webkit-scrollbar { width: 0; height: 0; display: none; }
+#dscSettingsOverlay .dsc-dbsub-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    padding: 5px 11px;
+    border: 1px solid #e5e7eb;
+    border-radius: 9px;
+    background: #ffffff;
+    color: #6b7280;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+#dscSettingsOverlay .dsc-dbsub-btn.active {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #4f46e5;
+    font-weight: 600;
+}
+
+/* ---- 豆包カードは項目が多いので、ラベル左・入力右の詰めた行組みにする ---- */
+#dscSettingsOverlay #dscDbCard .dsc-field {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 7px;
+}
+#dscSettingsOverlay #dscDbCard .dsc-field > label {
+    font-size: 11px;
+    line-height: 1.3;
+    margin: 0;
+    color: #4b5563;
+    display: block;
+    overflow-wrap: anywhere;
+}
+#dscSettingsOverlay #dscDbCard .dsc-field > input,
+#dscSettingsOverlay #dscDbCard .dsc-field > select {
+    padding: 7px 9px;
+    font-size: 12px;
+    border-radius: 8px;
+}
+#dscSettingsOverlay #dscDbCard .dsc-model-hint {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 10.5px;
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#dscSettingsOverlay #dscDbCard .dsc-db-sub { font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-grid { gap: 6px 8px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-models { max-height: 132px; }
+#dscSettingsOverlay #dscDbCard .dsc-toggle-row { padding: 6px 0; }
+#dscSettingsOverlay #dscDbCard .dsc-db-models { max-height: 96px; padding: 4px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-model-row { padding: 3px 5px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-btn { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-row { margin-top: 4px; gap: 6px; }
+#dscSettingsOverlay #dscDbCard .dsc-toggle-row { padding: 5px 0; }
+#dscSettingsOverlay #dscDbCard .dsc-field > input[type="text"],
+#dscSettingsOverlay #dscDbCard .dsc-field > input[type="password"] { height: 32px; }
+#dscSettingsOverlay #dscDbCard .dsc-toggle-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 10.5px;
+    margin-top: 1px;
+}
+#dscSettingsOverlay #dscDbCard .dsc-toggle-title { font-size: 12px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-row { margin-top: 6px; }
+#dscSettingsOverlay #dscDbCard .dsc-db-status:empty { display: none; }
+#dscSettingsOverlay #dscDbCard .dsc-settings-sec-title { font-size: 12px; margin: 4px 0 6px; }
+
+/* ---- ルーティングカードも同じ密度に揃える ---- */
+#dscSettingsOverlay .dsc-mr-card .dsc-field {
+    display: grid;
+    grid-template-columns: 118px minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 7px;
+}
+#dscSettingsOverlay .dsc-mr-card .dsc-field > label { font-size: 11px; margin: 0; display: block; line-height: 1.3; }
+#dscSettingsOverlay .dsc-mr-card .dsc-field > input { padding: 7px 9px; font-size: 12px; border-radius: 8px; }
+#dscSettingsOverlay .dsc-mr-card .dsc-mr-sub { font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
+#dscSettingsOverlay .dsc-mr-card .dsc-toggle-row { padding: 6px 0; }
+#dscSettingsOverlay .dsc-mr-card .dsc-toggle-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 10.5px;
+}
+#dscSettingsOverlay .dsc-mr-card .dsc-toggle-title { font-size: 12px; }
+#dscSettingsOverlay .dsc-mr-card .dsc-settings-sec-title { font-size: 12px; margin: 0 0 6px; }
+
 
 /* ---- グラデーションのヘッダー ---- */
 .dsc-settings-head {
@@ -2581,9 +2978,10 @@ label[for],
     color: #64748b;
 }
 #dscSettingsOverlay .dsc-status.ok {
-    background: linear-gradient(135deg, #ecfdf5, #d1fae5);
-    border-color: #a7f3d0;
-    color: #047857;
+    background: linear-gradient(135deg, #eff6ff, #dbeafe);
+    border-color: #22c55e;
+    color: #14507f;
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35);
 }
 #dscSettingsOverlay .dsc-status.err {
     background: linear-gradient(135deg, #fef2f2, #fee2e2);
@@ -2911,8 +3309,8 @@ label[for],
     font-style: normal;
     font-size: 0.6rem;
     font-weight: 600;
-    color: #0d9488;
-    background: #ccfbf1;
+    color: #2563a8;
+    background: #e0edfb;
     border-radius: 5px;
     padding: 0 4px;
     animation: dscCodeLive 1.2s ease-in-out infinite;
@@ -2957,19 +3355,19 @@ label[for],
     border-color: #c7d2fe;
 }
 .dsc-code-block.is-streaming {
-    box-shadow: inset 0 0 0 1px rgba(20, 184, 166, 0.35);
+    box-shadow: inset 0 0 0 1px rgba(59, 130, 196, 0.35);
 }
 
 /* 语法高亮 token —— 零依赖实现见 deepseek-chat.js 的 mdHighlight()。
    只对带语言标识的代码块上色；无语言标识保持纯文本，不猜语言。 */
 .dsc-code-block .md-tk-k { color: #7c3aed; font-weight: 600; }
-.dsc-code-block .md-tk-s { color: #0f766e; }
+.dsc-code-block .md-tk-s { color: #1f4e79; }
 .dsc-code-block .md-tk-n { color: #b45309; }
 .dsc-code-block .md-tk-c { color: #94a3b8; font-style: italic; }
 
 @media (prefers-color-scheme: dark) {
     .dsc-code-block .md-tk-k { color: #c4b5fd; }
-    .dsc-code-block .md-tk-s { color: #5eead4; }
+    .dsc-code-block .md-tk-s { color: #93c5fd; }
     .dsc-code-block .md-tk-n { color: #fbbf24; }
     .dsc-code-block .md-tk-c { color: #64748b; }
     .dsc-code-lang {
@@ -2977,7 +3375,7 @@ label[for],
         border-color: rgba(99, 102, 241, 0.35);
         color: #c7d2fe;
     }
-    .dsc-code-live { background: rgba(13, 148, 136, 0.35); color: #5eead4; }
+    .dsc-code-live { background: rgba(37, 99, 168, 0.35); color: #93c5fd; }
     .dsc-code-block.is-collapsed::after {
         background: linear-gradient(to bottom, rgba(15, 23, 42, 0), rgba(15, 23, 42, 0.98));
     }
@@ -3034,3 +3432,41 @@ label[for],
     .dsc-md-details > summary::before { color: #a5b4fc; }
     .dsc-md-details-body { border-top-color: rgba(100, 116, 139, 0.45); }
 }
+
+/* ============================================================
+   設定ダイアログ アコーディオン（三段のチャネル設定を畳む）
+   DeepSeek / リレー / 豆包 を別節に分け、閉じた節は高さ 0。
+   目的：縦に長い一枚スクロールを廃止し、開いた節だけ読ませる。
+   ============================================================ */
+#dscSettingsOverlay .dsc-settings-sec .dsc-acc-head { cursor: pointer; user-select: none; }
+#dscSettingsOverlay .dsc-acc-arrow {
+    display: inline-block;
+    width: 9px;
+    flex: 0 0 9px;
+    font-size: 0.6rem;
+    line-height: 1;
+    color: #9ca3af;
+    transform: rotate(-90deg);
+    transition: transform 0.16s ease;
+}
+#dscSettingsOverlay .dsc-settings-sec:not(.dsc-acc-closed) .dsc-acc-arrow,
+#dscSettingsOverlay .dsc-db-card:not(.dsc-acc-closed) .dsc-acc-arrow { transform: rotate(0deg); }
+#dscSettingsOverlay .dsc-acc-tag {
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid #e0e7ff;
+    background: #eef2ff;
+    color: #4f46e5;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    text-transform: none;
+    flex: 0 0 auto;
+}
+#dscSettingsOverlay .dsc-settings-sec.dsc-acc-closed { padding-bottom: 14px; }
+#dscSettingsOverlay .dsc-settings-sec.dsc-acc-closed > *:not(.dsc-acc-head) { display: none; }
+#dscSettingsOverlay .dsc-settings-sec.dsc-acc-closed .dsc-acc-head { margin-bottom: 0; }
+#dscSettingsOverlay .dsc-db-card .dsc-db-head { cursor: pointer; user-select: none; }
+#dscSettingsOverlay .dsc-db-card.dsc-acc-closed > *:not(.dsc-db-head) { display: none; }
+#dscSettingsOverlay .dsc-db-card.dsc-acc-closed { margin-bottom: 16px; }

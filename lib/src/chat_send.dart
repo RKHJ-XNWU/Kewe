@@ -515,7 +515,19 @@ Future<void> handleDsChatSendStream(
         firstContentAt ??= DateTime.now();
         contentBuf.clear();
         contentBuf.write(r);
-        await sse.send('content', {'delta': r});
+        // 分段下发：整段一次推送会让前端在 done 时直接落地，看起来就是「没流式」。
+        // 片数封顶 60、总补时约 0.8 秒，长正文不额外拖慢。
+        var slices = (r.length + 39) ~/ 40;
+        if (slices > 60) slices = 60;
+        if (slices < 1) slices = 1;
+        final size = (r.length + slices - 1) ~/ slices;
+        for (var i = 0; i < r.length; i += size) {
+          final end = i + size < r.length ? i + size : r.length;
+          await sse.send('content', {'delta': r.substring(i, end)});
+          if (end < r.length) {
+            await Future<void>.delayed(const Duration(milliseconds: 14));
+          }
+        }
       }
     }
 
@@ -1952,7 +1964,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       : '';
 
   // ============ 流式分支 ============
-  if (stream && !longTextMode) {
+  if (stream) {
+    logp('🌊 流式分支: model=$model, tools=$useTools, longText=$longTextMode, maxTokens=$maxTokens, dim=$chatDim');
     await handleDsChatSendStream(req, callKey, model, apiMessages, maxTokens,
         temperature, rounds, sessionID, content, fileIDs, useTools,
         webSearch: effectiveWebSearch,
