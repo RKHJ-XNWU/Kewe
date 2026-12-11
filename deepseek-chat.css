@@ -267,11 +267,17 @@
 .dsc-table-wrap {
     position: relative;
     margin: 1em 0;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border: 1px solid #e2e5f0;
+    border-radius: 14px;
     background: #fff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+    box-shadow: 0 6px 20px rgba(31, 41, 55, .055), 0 1px 3px rgba(79, 70, 229, .045);
     overflow: hidden;
+}
+.dsc-table-wrap::before {
+    content: "";
+    display: block;
+    height: 3px;
+    background: linear-gradient(90deg, #8b5cf6 0%, #6366f1 58%, #22c5c7 100%);
 }
 .dsc-table-scroll {
     overflow-x: auto;
@@ -291,15 +297,15 @@
     width: 100%;
     margin: 0;
     background: #fff;
-    font-size: .85em;
+    font-size: .86em;
     line-height: 1.62;
 }
 .dsc-table-wrap th, .dsc-table-wrap td {
-    padding: 9px 13px;
+    padding: 10px 14px;
     text-align: left;
     vertical-align: top;
-    border-right: 1px solid #eef2f7;
-    border-bottom: 1px solid #eef2f7;
+    border-right: 1px solid #edf0f7;
+    border-bottom: 1px solid #edf0f7;
     min-width: 4em;
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -308,28 +314,28 @@
 .dsc-table-wrap tbody tr:last-child td { border-bottom: 0; }
 
 .dsc-table-wrap thead th {
-    /* 扁平中性表头：不要渐变、不要高光，只留一层底色 + 一条分隔线 */
-    background: #f2f5f9;
-    color: #475569;
-    font-weight: 600;
-    letter-spacing: 0;
-    border-bottom: 1px solid #e2e8f0;
+    background: linear-gradient(180deg, #f5f3ff 0%, #f8faff 100%);
+    color: #51458a;
+    font-weight: 650;
+    letter-spacing: .015em;
+    border-bottom: 1px solid #e5e3f2;
     white-space: nowrap; /* 表头不折行：列宽按表头与内容撑开，超宽交给外层横滑 */
 }
 
-/* 斑马纹：只给偶数行底色，浅到接近白，长表更好追行 */
-.dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfc; }
+.dsc-table-wrap tbody tr td:first-child { color: #334155; font-weight: 600; }
+.dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfe; }
 /* 桌面端悬停高亮；触屏不触发，避免点一下就留下高亮 */
 @media (hover: hover) and (pointer: fine) {
-    .dsc-table-wrap tbody tr:hover td { background: #f5f7fa; }
+    .dsc-table-wrap tbody tr td { transition: background-color .16s ease; }
+    .dsc-table-wrap tbody tr:hover td { background: #f3f1ff; }
 }
 /* 纯数字列右对齐，小数/千分位等宽 */
 .dsc-table-wrap td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 480px) {
-    .dsc-table-wrap { margin: .9em 0; border-radius: 10px; }
+    .dsc-table-wrap { margin: .9em 0; border-radius: 12px; }
     .dsc-table-wrap table { font-size: .82em; }
-    .dsc-table-wrap th, .dsc-table-wrap td { padding: 7px 10px; min-width: 3.4em; }
+    .dsc-table-wrap th, .dsc-table-wrap td { padding: 8px 10px; min-width: 3.4em; }
 }
 /* 打印/导出 PDF：展开滚动区，避免长表被裁 */
 @media print {
