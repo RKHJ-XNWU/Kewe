@@ -484,6 +484,15 @@ html.kewe-auth-locked #kewePowerOrb { display: none !important; }
 .kwe-sos-card .kwe-input { height:38px; margin-top:5px; font-size:12px; }
 .kwe-sos-card .kwe-btn { min-height:34px; padding:0 10px; margin-top:6px; font-size:11px; }
 .kwe-sos-location { grid-column:1/-1; }
+/* 位置情報カードの2つのボタン。ロシア語・フランス語など訳文が長いと
+   .kwe-btn の white-space:nowrap のせいでカードからはみ出していたので、
+   等幅・折り返し可にして親幅に収める。 */
+.kwe-sos-loc-actions { display:flex; gap:6px; align-items:stretch; }
+.kwe-sos-loc-actions .kwe-btn {
+  flex:1 1 0; min-width:0; height:auto;
+  white-space:normal; overflow-wrap:break-word;
+  line-height:1.3; padding:7px 8px; text-align:center;
+}
 .kwe-contact { display:flex; align-items:center; gap:6px; margin-top:6px; }
 .kwe-contact a { flex:1; min-width:0; text-decoration:none; color:#fecdd3; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .kwe-contact .del { border:0; background:transparent; color:#f87171; font-size:13px; padding:4px; cursor:pointer; }
