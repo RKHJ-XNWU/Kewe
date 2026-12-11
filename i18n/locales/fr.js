@@ -846,6 +846,7 @@ I18N.add('fr',`
     追加済み|Ajouté
     ⏱ 思考|⏱ Réflexion
     新しい対話|Nouvelle conversation
+    新对话|Nouvelle conversation
     ラウンド）|tours)
     生成を停止|Arrêter la génération
     上級モード|Mode avancé

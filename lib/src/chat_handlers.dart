@@ -255,7 +255,7 @@ Future<void> handleDsChatSessions(HttpRequest req) async {
         body = <String, dynamic>{};
       }
       var id = mStr(body, 'id');
-      final title = trimOr(mStr(body, 'title'), '新对话');
+      final title = trimOr(mStr(body, 'title'), dsDefaultSessionTitle);
       if (id.trim().isNotEmpty) {
         final sess = getDsSession(id);
         if (sess == null) {
@@ -1007,7 +1007,7 @@ Future<void> handleDsChatAbortSave(HttpRequest req) async {
     final sess = getDsSession(sessionID);
     if (sess != null) {
       var title = sess.title;
-      if (title.isEmpty || title == '新对话') {
+      if (title.isEmpty || title == dsDefaultSessionTitle) {
         final runes = content.runes.toList();
         if (runes.length > 18) {
           title = '${String.fromCharCodes(runes.sublist(0, 18))}…';
@@ -1205,7 +1205,10 @@ Future<void> handleDsChatContinue(HttpRequest req) async {
     );
   } catch (e) {
     logp('⚠️ 继续生成被中断: $e');
-    await sse.send('error', {'message': '$e'});
+    await sse.send('error', {
+      'message':
+          dbLocalizedError(dbErrText(e), dsUiLangOf(req, body)),
+    });
     await sse.done();
     return;
   }

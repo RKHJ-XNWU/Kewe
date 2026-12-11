@@ -805,6 +805,28 @@
     global.I18N = I18N;
     global.t = t;
 
+    // 同源 API 请求自动带上界面语言，后端才能把错误文案翻成对应语言。
+    // 只补一次，且不覆盖调用方自己设置的值。
+    if (typeof global.fetch === 'function' && !global.__dscLangFetchHooked) {
+        global.__dscLangFetchHooked = true;
+        var _dscOrigFetch = global.fetch;
+        global.fetch = function (input, init) {
+            try {
+                var url = (typeof input === 'string') ? input : ((input && input.url) || '');
+                var sameOrigin = url.charAt(0) === '/' || url.indexOf(global.location.origin) === 0;
+                if (sameOrigin && url.indexOf('/api/') >= 0) {
+                    init = init ? Object.assign({}, init) : {};
+                    var h = (typeof Headers === 'function' && init.headers instanceof Headers)
+                        ? init.headers
+                        : new Headers(init.headers || {});
+                    if (!h.has('x-dsc-lang')) h.set('x-dsc-lang', current);
+                    init.headers = h;
+                }
+            } catch (e) { }
+            return _dscOrigFetch.call(this, input, init);
+        };
+    }
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {

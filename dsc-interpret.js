@@ -1722,6 +1722,9 @@
         var url = proto + '//' + location.host + '/api/doubao/interpret?mode=' +
             encodeURIComponent(V.runMode) + '&source=' + encodeURIComponent(V.runSource) +
             '&target=' + encodeURIComponent(V.runTarget);
+        // WebSocket 设不了自定义请求头，界面语言只能走 query。
+        var uiLang = (window.I18N && window.I18N.getLang && window.I18N.getLang()) || 'zh';
+        url += '&lang=' + encodeURIComponent(uiLang);
         // 官方热词表：把产品名/高频词固定成正确写法，避免 ASR 把
         // “同声传译”听成“同传传译”后连译文一起错。热词只影响识别偏置，
         // 不会替换用户原话。

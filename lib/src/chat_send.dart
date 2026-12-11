@@ -250,7 +250,15 @@ Future<void> handleDsChatSendStream(
         model: model,
         apiKey: apiKey,
         onProgress: (info) {
-          sse.send('media_progress', info);
+          final infoErr = info['error'];
+          sse.send(
+              'media_progress',
+              infoErr is String && infoErr.isNotEmpty
+                  ? <String, dynamic>{
+                      ...info,
+                      'error': dbLocalizedError(infoErr, lang),
+                    }
+                  : info);
         },
       );
       var promptOut =
@@ -287,7 +295,9 @@ Future<void> handleDsChatSendStream(
       });
     } on DbVideoArkException catch (e) {
       logp('❌ 视频准备失败（流式）: ${e.message}');
-      await sse.send('error', {'message': e.message});
+      await sse.send('error', {
+        'message': dbLocalizedError(e.message, lang),
+      });
       await sse.done();
       return;
     } catch (e) {
@@ -321,7 +331,8 @@ Future<void> handleDsChatSendStream(
     if (!useWikiTools && apiUrl != DS_API_URL && toolWikiSources.isNotEmpty) {
       logp('ℹ️ 因含音频、视频输入，工具模式下不并用联网内容插件');
       await sse.send('notice', {
-        'message': '当前输入含音频/视频，联网内容插件通道不支持，本次未启用百科检索',
+        'message': dbLocalizedError(
+            '当前输入含音频/视频，联网内容插件通道不支持，本次未启用百科检索', lang),
       });
     }
     await sse.send('rounds', {'total': 0});
@@ -376,7 +387,7 @@ Future<void> handleDsChatSendStream(
         await sse.send('search_progress', {
           'stage': 'error',
           'type': 'web',
-          'message': '$e',
+          'message': dbLocalizedError(dbErrText(e), lang),
         });
       }
     }
@@ -478,7 +489,7 @@ Future<void> handleDsChatSendStream(
         );
       }
     } catch (e) {
-      await sse.send('error', {'message': '$e'});
+      await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
     }
@@ -543,10 +554,10 @@ Future<void> handleDsChatSendStream(
     appendDsMessage(aiMsg);
 
     final sess = getDsSession(sessionID);
-    var title = '新对话';
+    var title = dsDefaultSessionTitle;
     if (sess != null) {
       title = sess.title;
-      if (title.isEmpty || title == '新对话') {
+      if (title.isEmpty || title == dsDefaultSessionTitle) {
         final runes = savedUserText.runes.toList();
         if (runes.isEmpty) {
           title = '[工具对话]';
@@ -655,7 +666,7 @@ Future<void> handleDsChatSendStream(
       );
     } catch (e) {
       logp('豆包联网内容插件调用失败: $e');
-      await sse.send('error', {'message': '$e'});
+      await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
     }
@@ -685,7 +696,7 @@ Future<void> handleDsChatSendStream(
         usageAcc,
       );
     } catch (e) {
-      await sse.send('error', {'message': '$e'});
+      await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
     }
@@ -735,7 +746,7 @@ Future<void> handleDsChatSendStream(
         },
       );
     } catch (e) {
-      await sse.send('error', {'message': '$e'});
+      await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
     }
@@ -774,10 +785,10 @@ Future<void> handleDsChatSendStream(
   appendDsMessage(aiMsg);
 
   final sess = getDsSession(sessionID);
-  var title = '新对话';
+  var title = dsDefaultSessionTitle;
   if (sess != null) {
     title = sess.title;
-    if (title.isEmpty || title == '新对话') {
+    if (title.isEmpty || title == dsDefaultSessionTitle) {
       final runes = savedUserText.runes.toList();
       if (runes.isEmpty) {
         title = '[文件对话]';
@@ -888,7 +899,7 @@ Future<void> handleDsNovelGeneration(
   final sess = getDsSession(sessionID);
   if (sess != null &&
       sess.title.isNotEmpty &&
-      sess.title != '新对话' &&
+      sess.title != dsDefaultSessionTitle &&
       sess.title != '小説創作') {
     title = sess.title;
   }
@@ -963,7 +974,9 @@ Future<void> handleDsNovelGenerationStream(
     usageAcc,
   );
   if (gen.error != null && gen.text.trim().isEmpty) {
-    await sse.send('error', {'message': gen.error});
+    await sse.send('error', {
+      'message': dbLocalizedError(gen.error!, dsUiLangOf(req)),
+    });
     await sse.done();
     return;
   }
@@ -989,7 +1002,7 @@ Future<void> handleDsNovelGenerationStream(
   final sess = getDsSession(sessionID);
   if (sess != null &&
       sess.title.isNotEmpty &&
-      sess.title != '新对话' &&
+      sess.title != dsDefaultSessionTitle &&
       sess.title != '小説創作') {
     title = sess.title;
   }
@@ -2046,10 +2059,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     appendDsMessage(aiMsg);
 
     final sess = getDsSession(sessionID);
-    var title = '新对话';
+    var title = dsDefaultSessionTitle;
     if (sess != null) {
       title = sess.title;
-      if (title.isEmpty || title == '新对话') {
+      if (title.isEmpty || title == dsDefaultSessionTitle) {
         final runes = savedUserText.runes.toList();
         if (runes.length > 18) {
           title = '${String.fromCharCodes(runes.sublist(0, 18))}…';
@@ -2172,10 +2185,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   appendDsMessage(aiMsg);
 
   final sess = getDsSession(sessionID);
-  var title = '新对话';
+  var title = dsDefaultSessionTitle;
   if (sess != null) {
     title = sess.title;
-    if (title.isEmpty || title == '新对话') {
+    if (title.isEmpty || title == dsDefaultSessionTitle) {
       final runes = savedUserText.runes.toList();
       if (runes.isEmpty) {
         title = '[文件对话]';

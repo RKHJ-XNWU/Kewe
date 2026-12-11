@@ -277,7 +277,8 @@ Future<void> handleRealtimeScreen(HttpRequest req) async {
     send(<String, dynamic>{
       'type': 'error',
       'code': 'busy',
-      'message': '已有屏幕采集任务在运行',
+      'message': dbLocalizedError(
+          '已有屏幕采集任务在运行', dsUiLangOf(req)),
     });
     await Future<void>.delayed(const Duration(milliseconds: 80));
     try {
@@ -324,7 +325,10 @@ Future<void> handleRealtimeScreen(HttpRequest req) async {
     send(<String, dynamic>{
       'type': 'error',
       'code': 'adb_unavailable',
-      'message': detail.isEmpty ? '未检测到 ADB 设备' : detail,
+      'message': detail.isEmpty
+          ? dbLocalizedError(
+              '未检测到 ADB 设备', dsUiLangOf(req))
+          : detail,
     });
     await Future<void>.delayed(const Duration(milliseconds: 120));
     await finish('adb 不可用');
@@ -350,7 +354,8 @@ Future<void> handleRealtimeScreen(HttpRequest req) async {
         send(<String, dynamic>{
           'type': 'error',
           'code': 'capture_failed',
-          'message': screenEncodeError(),
+          'message': dbLocalizedError(
+              screenEncodeError(), dsUiLangOf(req)),
         });
       }
       if (fails >= 3) break;

@@ -2945,7 +2945,7 @@ Future<void> handleDbTtsSpeak(HttpRequest req) async {
     await dsJSONOk(res, 200, {
       'success': r.ok,
       'code': r.code,
-      'message': r.message,
+      'message': dbLocalizedError(r.message, dsRequestLang(req, body)),
     });
   } catch (e) {
     logp('❌ 后台朗读错误: $e');

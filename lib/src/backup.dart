@@ -638,7 +638,9 @@ Future<void> handleRestore(HttpRequest req) async {
     logp('✅ ${isFullBackup ? '整库' : '单账号'}恢复完成: 已展开 $extracted 个文件；旧数据已删除');
     await dsJSONOk(res, 200, {
       'success': true,
-      'message': isFullBackup ? '整库恢复成功' : '当前账号恢复成功',
+      'message': dbLocalizedError(
+          isFullBackup ? '整库恢复成功' : '当前账号恢复成功',
+          dsUiLangOf(req)),
       'mode': isFullBackup ? 'full' : 'account',
       'extracted': extracted,
       'oldDataDir': oldDataDir,

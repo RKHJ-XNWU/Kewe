@@ -534,7 +534,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
       client.add(jsonEncode(<String, dynamic>{
         'type': 'error',
         'code': 'upstream_connect_failed',
-        'message': msg,
+        'message': dbLocalizedError(msg, lang),
       }));
       await client.close(1011, 'upstream connect failed');
     } catch (_) {}
@@ -569,7 +569,7 @@ Future<void> handleDbRealtime(HttpRequest req) async {
         'mode': 'remote',
         'ok': false,
         'code': 'local_playback_stopped',
-        'message': reason,
+        'message': dbLocalizedError(reason, lang),
       });
       unawaited(localAudio.disable());
     },
@@ -647,13 +647,15 @@ Future<void> handleDbRealtime(HttpRequest req) async {
         // 播放交接指令只在本机消费，绝不转发给上游
         final ctrl = duplexPlaybackControl(data);
         if (ctrl != null) {
-          unawaited(_switchDuplexPlayback(localAudio, ctrl, sendClient));
+          unawaited(_switchDuplexPlayback(localAudio, ctrl, sendClient,
+              lang: lang));
           return;
         }
         // 后台朗读：页面在后台时 Edge TTS 改由本机播放器出声
         final tts = duplexTtsControl(data);
         if (tts != null) {
-          unawaited(_handleBackendTts(tts, localAudio, sendClient));
+          unawaited(_handleBackendTts(tts, localAudio, sendClient,
+              lang: lang));
           return;
         }
       }
@@ -684,8 +686,9 @@ Future<void> handleDbRealtime(HttpRequest req) async {
 Future<void> _switchDuplexPlayback(
   DuplexLocalAudioSession session,
   Map<String, dynamic> ctrl,
-  void Function(Map<String, dynamic>) sendClient,
-) async {
+  void Function(Map<String, dynamic>) sendClient, {
+  String lang = 'zh',
+}) async {
   final mode = _str(ctrl['mode']);
   if (mode == 'remote') {
     await session.disable();
@@ -706,7 +709,7 @@ Future<void> _switchDuplexPlayback(
     'mode': 'local',
     'ok': r.ok,
     'code': r.code,
-    'message': r.message,
+    'message': dbLocalizedError(r.message, lang),
   });
   if (r.ok) {
     logp('🔊 已切换到后台本地播放（${r.message}）');
@@ -719,8 +722,9 @@ Future<void> _switchDuplexPlayback(
 Future<void> _handleBackendTts(
   Map<String, dynamic> cmd,
   DuplexLocalAudioSession session,
-  void Function(Map<String, dynamic>) sendClient,
-) async {
+  void Function(Map<String, dynamic>) sendClient, {
+  String lang = 'zh',
+}) async {
   final id = _str(cmd['id']);
   if (cmd['stop'] == true) {
     await BackendTts.stop();
@@ -733,7 +737,7 @@ Future<void> _handleBackendTts(
       'id': id,
       'ok': false,
       'code': 'local_playback_not_active',
-      'message': '页面在前台，不需要后端朗读',
+      'message': dbLocalizedError('页面在前台，不需要后端朗读', lang),
     });
     return;
   }
@@ -746,7 +750,7 @@ Future<void> _handleBackendTts(
     'id': id,
     'ok': r.ok,
     'code': r.code,
-    'message': r.message,
+    'message': dbLocalizedError(r.message, lang),
   });
   if (!r.ok) logp('⚠️ 后端朗读失败：${r.code} ${r.message}');
 }
@@ -798,7 +802,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
       client.add(jsonEncode(<String, dynamic>{
         'type': 'error',
         'code': 'upstream_connect_failed',
-        'message': msg,
+        'message': dbLocalizedError(msg, lang),
       }));
       await client.close(1011, 'upstream connect failed');
     } catch (_) {}
@@ -848,7 +852,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
         'mode': 'remote',
         'ok': false,
         'code': 'local_playback_stopped',
-        'message': reason,
+        'message': dbLocalizedError(reason, lang),
       });
       unawaited(localAudio.disable());
     },
@@ -858,7 +862,7 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
     sendClient(<String, dynamic>{
       'type': 'screen_share.error',
       'code': code,
-      'message': message,
+      'message': dbLocalizedError(message, lang),
     });
   }
 
@@ -1060,7 +1064,8 @@ Future<void> handleDbRealtimeVideo(HttpRequest req) async {
         }
         if (ct == 'kewe.playback') {
           unawaited(_switchDuplexPlayback(
-              localAudio, ctrl ?? <String, dynamic>{}, sendClient));
+              localAudio, ctrl ?? <String, dynamic>{}, sendClient,
+              lang: lang));
           return;
         }
       }
@@ -1458,14 +1463,16 @@ Map<String, String> dbRtcSignHeaders({
 
 /// 调用 RTC OpenAPI
 Future<Map<String, dynamic>> dbRtcCall(
-    String action, Map<String, dynamic> payload) async {
+    String action, Map<String, dynamic> payload,
+    {String lang = 'zh'}) async {
   final cfg = getDbConfig();
   final ak = cfg.rtcAccessKey.trim();
   final sk = cfg.rtcSecretKey.trim();
   if (ak.isEmpty || sk.isEmpty) {
     return <String, dynamic>{
       'ok': false,
-      'error': 'RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。',
+      'error': dbLocalizedError(
+          'RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。', lang),
     };
   }
   final body = jsonEncode(payload);
@@ -1815,7 +1822,8 @@ Future<void> handleDbRtcStart(HttpRequest req) async {
     await errJson(req.response, 400, 'RoomId 未设置（请在设置界面或请求中指定）');
     return;
   }
-  final r = await dbRtcCall('StartVoiceChat', payload);
+  final r = await dbRtcCall('StartVoiceChat', payload,
+      lang: dsRequestLang(req, body));
   await jsonResponse(
       req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
     'success': r['ok'] == true,
@@ -1841,7 +1849,7 @@ Future<void> handleDbRtcStop(HttpRequest req) async {
     'AppId': appId,
     'RoomId': roomId,
     'TaskId': taskId,
-  });
+  }, lang: dsRequestLang(req, body));
   await jsonResponse(
       req.response, r['ok'] == true ? 200 : 400, <String, dynamic>{
     'success': r['ok'] == true,

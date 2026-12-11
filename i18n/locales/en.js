@@ -846,6 +846,7 @@ I18N.add('en',`
     追加済み|Added
     ⏱ 思考|⏱ Thinking
     新しい対話|New chat
+    新对话|New chat
     ラウンド）|rounds)
     生成を停止|Stop generating
     上級モード|Advanced mode

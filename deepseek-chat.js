@@ -1391,7 +1391,10 @@
         var clean = dscStripKana(translated);
         clean = dscStripHan(clean);
         clean = clean.replace(/\s{2,}/g, ' ').replace(/^[\s:：、,，。|]+|[\s:：、,，。|]+$/g, '').trim();
-        if (!clean || /[：:]\s*$/.test(clean) || /\b(to|failed)\s*$/i.test(clean)) {
+        // 剥掉中日韩文字后若只剩数字/标点（例如「上游持续限流…12 秒…3 次」→「12 3」），
+        // 说明整句没有可用的本地化文本，必须回退通用错误，不能把残渣丢给用户。
+        var hasWord = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\uAC00-\uD7AF\u3040-\u30FF]/.test(clean);
+        if (!clean || !hasWord || /[：:]\s*$/.test(clean) || /\b(to|failed)\s*$/i.test(clean)) {
             return dscT('⚠️ エラーが発生しました');
         }
         return clean;
@@ -2954,13 +2957,16 @@
 
     function getFilteredSessions() {
         if (!state.searchQuery) return state.sessions;
+        // 按「界面显示出来的标题」匹配：占位标题在界面上是本地化后的
+        // 「新しい対話 / New chat」等，拿后端原始值「新对话」比对会搜不到。
+        var shown = function (s) { return dscDisplaySessionTitle(s.title); };
         if (state.useRegex) {
             var re;
             try { re = new RegExp(state.searchQuery, 'i'); } catch (e) { return []; }
-            return state.sessions.filter(function (s) { return re.test(s.title || ''); });
+            return state.sessions.filter(function (s) { return re.test(shown(s)); });
         }
         var q = state.searchQuery.toLowerCase();
-        return state.sessions.filter(function (s) { return (s.title || '').toLowerCase().indexOf(q) !== -1; });
+        return state.sessions.filter(function (s) { return shown(s).toLowerCase().indexOf(q) !== -1; });
     }
 
     // ================= セッション一覧の仮想スクロール =================
@@ -3221,7 +3227,8 @@
     async function renameSession(id) {
         var sess = state.sessions.find(function (s) { return s.id === id; });
         if (!sess) return;
-        openRenameDialog(sess.title || '', async function (newTitle) {
+        // 占位标题不回填：否则外语界面会把后端哨兵值「新对话」塞进输入框。
+        openRenameDialog(dscIsDefaultSessionTitle(sess.title) ? '' : (sess.title || ''), async function (newTitle) {
             try {
                 var res = await fetch('/api/ds-chat/sessions', {
                     method: 'POST',
@@ -3243,7 +3250,7 @@
         if (e) e.stopPropagation();
         var sess = state.sessions.find(function (s) { return s.id === id; });
         if (!sess) return;
-        var ok = await simpleConfirm(dscT('セッションを削除'), dscT('「{0}」とそのすべてのメッセージを削除しますか？', sess.title));
+        var ok = await simpleConfirm(dscT('セッションを削除'), dscT('「{0}」とそのすべてのメッセージを削除しますか？', dscDisplaySessionTitle(sess.title)));
         if (!ok) return;
         try {
             await fetch('/api/ds-chat/sessions?id=' + encodeURIComponent(id), { method: 'DELETE' });
@@ -3334,15 +3341,24 @@
 
     // 默认会话标题可能由旧语言创建并明文存进数据文件；渲染时统一回译为当前语言，
     // 但用户自定义标题保持原样，绝不改动历史数据。
-    function dscDisplaySessionTitle(title) {
+    function dscIsDefaultSessionTitle(title) {
         var t = String(title == null ? '' : title).trim();
-        if (!t) return dscT('無題');
+        if (!t) return true;
+        // '新对话' 是后端 dsDefaultSessionTitle 的占位值（它同时用于标题比较，
+        // 后端不能翻译它）。六语词典里已把它本身收录为键，所以这里直接走
+        // dscT('新对话')；其余形态是历史数据里可能存过的旧占位值。
         var defaults = [
-            '新しい対話', '新しい会話', '新規セッション', '新会话',
+            '新对话', '新しい対話', '新しい会話', '新規セッション', '新会话',
             'New chat', 'New conversation', 'Nouvelle conversation',
             '새 대화', 'Новый чат', 'Новый диалог'
         ];
-        if (defaults.indexOf(t) >= 0) return dscT('新しい対話');
+        return defaults.indexOf(t) >= 0;
+    }
+
+    function dscDisplaySessionTitle(title) {
+        var t = String(title == null ? '' : title).trim();
+        if (!t) return dscT('無題');
+        if (dscIsDefaultSessionTitle(t)) return dscT('新对话');
         return t;
     }
 

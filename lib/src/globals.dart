@@ -412,6 +412,14 @@ String dsNormalizeLang(String? code) {
   return 'zh';
 }
 
+/// 会话标题的「占位值」。
+/// 它同时承担两个职责：新建会话时的默认标题，以及标题是否已被自动生成的判据
+/// （见 chat_send / chat_handlers 里的 `title == ...` 比较）。
+/// 因此这个值**绝不能翻译**：一旦按界面语言改写成外语，比较就会失效，
+/// 每次发消息都会重算标题。界面显示由前端 `dscDisplaySessionTitle()` 负责，
+/// 它把这个占位值映射成 `新しい対話` 再走六语词典。
+const String dsDefaultSessionTitle = '新对话';
+
 /// 返回与 UI 语言代码（ja/zh/en/ko/ru/fr）对应的输出语言规则。
 /// 未知代码回退到简体中文（本项目默认 UI 语言）。
 String dsLangSystemPrompt(String? code) {
@@ -427,6 +435,20 @@ String dsRequestLang(HttpRequest req, Map<String, dynamic> body) {
   final h = req.headers.value('x-dsc-lang');
   if (h != null && h.trim().isNotEmpty) return h.trim();
   return 'ja';
+}
+
+/// 给「没有 body 或不带 lang 字段」的入口用：body → 头 → query → zh。
+/// 浏览器的 WebSocket 设不了自定义请求头，只能靠 `?lang=`；
+/// 两者都没有时按前端默认界面语言 zh 处理，避免把中文用户判成日语。
+String dsUiLangOf(HttpRequest req, [Map<String, dynamic>? body]) {
+  final fromBody =
+      (body?['lang'] ?? body?['uiLang'] ?? '').toString().trim();
+  if (fromBody.isNotEmpty) return fromBody;
+  final h = req.headers.value('x-dsc-lang');
+  if (h != null && h.trim().isNotEmpty) return h.trim();
+  final q = (req.uri.queryParameters['lang'] ?? '').trim();
+  if (q.isNotEmpty) return q;
+  return 'zh';
 }
 
 // ------------------------------------------------------------
@@ -635,6 +657,294 @@ const Map<String, Map<String, String>> _dbErrExact = <String, Map<String, String
     'ru': 'Не удалось сохранить уровень максимального вывода',
     'fr': 'Échec de l’enregistrement du niveau de sortie maximale',
   },
+  '整库恢复成功': <String, String>{
+    'ja': '全ライブラリの復元に成功しました',
+    'zh': '整库恢复成功',
+    'en': 'Full restore completed successfully',
+    'ko': '전체 복원이 완료되었습니다',
+    'ru': 'Полное восстановление выполнено успешно',
+    'fr': 'Restauration complète réussie',
+  },
+  '当前账号恢复成功': <String, String>{
+    'ja': '現在のアカウントの復元に成功しました',
+    'zh': '当前账号恢复成功',
+    'en': 'Account restore completed successfully',
+    'ko': '현재 계정 복원이 완료되었습니다',
+    'ru': 'Восстановление аккаунта выполнено успешно',
+    'fr': 'Restauration du compte réussie',
+  },
+  '当前输入含音频/视频，联网内容插件通道不支持，本次未启用百科检索': <String, String>{
+    'ja': '入力に音声・動画が含まれているため、ネット連携プラグイン経由では有効化できません。今回は百科事典検索を無効にしました',
+    'zh': '当前输入含音频/视频，联网内容插件通道不支持，本次未启用百科检索',
+    'en': 'The input contains audio/video, which the web-content plugin channel does not support, so encyclopedia search was not enabled this time',
+    'ko': '입력에 오디오/동영상이 포함되어 있어 웹 콘텐츠 플러그인 채널에서는 지원되지 않습니다. 이번에는 백과 검색을 사용하지 않았습니다',
+    'ru': 'Во входных данных есть аудио или видео — канал веб-плагина это не поддерживает, поэтому поиск по энциклопедии в этот раз не включён',
+    'fr': 'L’entrée contient de l’audio ou de la vidéo, ce que le canal du plugin web ne prend pas en charge ; la recherche encyclopédique n’a donc pas été activée cette fois',
+  },
+  '不支持的音频帧：需要 JSON 文本或偶数长度的 PCM16 二进制（≤32KB）': <String, String>{
+    'ja': '未対応の音声フレームです。JSON テキスト、または偶数長の PCM16 バイナリ（32KB 以下）が必要です',
+    'zh': '不支持的音频帧：需要 JSON 文本或偶数长度的 PCM16 二进制（≤32KB）',
+    'en': 'Unsupported audio frame: expected JSON text or even-length PCM16 binary (≤32 KB)',
+    'ko': '지원하지 않는 오디오 프레임입니다. JSON 텍스트 또는 짝수 길이의 PCM16 바이너리(32KB 이하)가 필요합니다',
+    'ru': 'Неподдерживаемый аудиокадр: требуется текст JSON или двоичные данные PCM16 чётной длины (≤32 КБ)',
+    'fr': 'Trame audio non prise en charge : un texte JSON ou un binaire PCM16 de longueur paire (≤ 32 Ko) est requis',
+  },
+  '页面在前台，不需要后端朗读': <String, String>{
+    'ja': 'ページが前面にあるため、バックエンドでの読み上げは不要です',
+    'zh': '页面在前台，不需要后端朗读',
+    'en': 'The page is in the foreground, so backend playback is not needed',
+    'ko': '페이지가 전면에 있어 백엔드 낭독이 필요하지 않습니다',
+    'ru': 'Страница на переднем плане, озвучивание на сервере не требуется',
+    'fr': 'La page est au premier plan, la lecture côté serveur n’est pas nécessaire',
+  },
+  'RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。': <String, String>{
+    'ja': 'RTC の AccessKey / SecretKey が未設定です。設定画面で入力してください。',
+    'zh': 'RTC 的 AccessKey / SecretKey 未设置。请在设置界面输入。',
+    'en': 'RTC AccessKey / SecretKey is not set. Please enter it in Settings.',
+    'ko': 'RTC AccessKey / SecretKey가 설정되지 않았습니다. 설정 화면에서 입력하세요.',
+    'ru': 'AccessKey / SecretKey для RTC не заданы. Введите их в настройках.',
+    'fr': 'Les AccessKey / SecretKey RTC ne sont pas définis. Saisissez-les dans les réglages.',
+  },
+  '已有屏幕采集任务在运行': <String, String>{
+    'ja': '画面キャプチャのタスクがすでに実行中です',
+    'zh': '已有屏幕采集任务在运行',
+    'en': 'A screen capture task is already running',
+    'ko': '화면 캡처 작업이 이미 실행 중입니다',
+    'ru': 'Задача захвата экрана уже выполняется',
+    'fr': 'Une tâche de capture d’écran est déjà en cours',
+  },
+  '未检测到 ADB 设备': <String, String>{
+    'ja': 'ADB デバイスが検出されません',
+    'zh': '未检测到 ADB 设备',
+    'en': 'No ADB device detected',
+    'ko': 'ADB 기기를 찾을 수 없습니다',
+    'ru': 'Устройство ADB не обнаружено',
+    'fr': 'Aucun appareil ADB détecté',
+  },
+  '请指定 id 或 ids 参数': <String, String>{
+    'ja': 'id または ids パラメータを指定してください',
+    'zh': '请指定 id 或 ids 参数',
+    'en': 'Please specify the id or ids parameter',
+    'ko': 'id 또는 ids 파라미터를 지정하세요',
+    'ru': 'Укажите параметр id или ids',
+    'fr': 'Veuillez indiquer le paramètre id ou ids',
+  },
+  'id 为空': <String, String>{
+    'ja': 'id が空です',
+    'zh': 'id 为空',
+    'en': 'id is empty',
+    'ko': 'id가 비어 있습니다',
+    'ru': 'Параметр id пуст',
+    'fr': 'L’id est vide',
+  },
+  '请指定 screen_name 参数': <String, String>{
+    'ja': 'screen_name パラメータを指定してください',
+    'zh': '请指定 screen_name 参数',
+    'en': 'Please specify the screen_name parameter',
+    'ko': 'screen_name 파라미터를 지정하세요',
+    'ru': 'Укажите параметр screen_name',
+    'fr': 'Veuillez indiquer le paramètre screen_name',
+  },
+  '请先登录后再备份': <String, String>{
+    'ja': 'バックアップの前にログインしてください',
+    'zh': '请先登录后再备份',
+    'en': 'Please sign in before backing up',
+    'ko': '백업하려면 먼저 로그인하세요',
+    'ru': 'Войдите в аккаунт, чтобы создать резервную копию',
+    'fr': 'Connectez-vous avant de sauvegarder',
+  },
+  '只能由当前登录账号发起备份': <String, String>{
+    'ja': 'バックアップは現在ログイン中のアカウントからのみ実行できます',
+    'zh': '只能由当前登录账号发起备份',
+    'en': 'Only the currently signed-in account can start a backup',
+    'ko': '현재 로그인한 계정만 백업을 시작할 수 있습니다',
+    'ru': 'Резервную копию может создать только текущий аккаунт',
+    'fr': 'Seul le compte actuellement connecté peut lancer une sauvegarde',
+  },
+  '无法打开临时文件': <String, String>{
+    'ja': '一時ファイルを開けません',
+    'zh': '无法打开临时文件',
+    'en': 'Unable to open the temporary file',
+    'ko': '임시 파일을 열 수 없습니다',
+    'ru': 'Не удалось открыть временный файл',
+    'fr': 'Impossible d’ouvrir le fichier temporaire',
+  },
+  '请先登录后再恢复': <String, String>{
+    'ja': '復元の前にログインしてください',
+    'zh': '请先登录后再恢复',
+    'en': 'Please sign in before restoring',
+    'ko': '복원하려면 먼저 로그인하세요',
+    'ru': 'Войдите в аккаунт, чтобы восстановить данные',
+    'fr': 'Connectez-vous avant de restaurer',
+  },
+  '请上传备份文件': <String, String>{
+    'ja': 'バックアップファイルをアップロードしてください',
+    'zh': '请上传备份文件',
+    'en': 'Please upload the backup file',
+    'ko': '백업 파일을 업로드하세요',
+    'ru': 'Загрузите файл резервной копии',
+    'fr': 'Veuillez téléverser le fichier de sauvegarde',
+  },
+  '为避免清空其他账号，拒绝按整库恢复': <String, String>{
+    'ja': '他のアカウントを消去しないため、全ライブラリ復元を拒否しました',
+    'zh': '为避免清空其他账号，拒绝按整库恢复',
+    'en': 'Full restore was refused to avoid wiping other accounts',
+    'ko': '다른 계정이 지워지지 않도록 전체 복원을 거부했습니다',
+    'ru': 'Полное восстановление отклонено, чтобы не удалить другие аккаунты',
+    'fr': 'La restauration complète a été refusée pour ne pas effacer d’autres comptes',
+  },
+  '登录页只能恢复包含 data/auth 的整库备份；单账号备份请登录后恢复': <String, String>{
+    'ja': 'ログイン画面では data/auth を含む全ライブラリのバックアップのみ復元できます。単一アカウントのバックアップはログイン後に復元してください',
+    'zh': '登录页只能恢复包含 data/auth 的整库备份；单账号备份请登录后恢复',
+    'en': 'On the sign-in page only a full backup containing data/auth can be restored; restore a single-account backup after signing in',
+    'ko': '로그인 화면에서는 data/auth가 포함된 전체 백업만 복원할 수 있습니다. 단일 계정 백업은 로그인 후 복원하세요',
+    'ru': 'На странице входа можно восстановить только полную копию с data/auth; копию одного аккаунта восстанавливайте после входа',
+    'fr': 'Sur la page de connexion, seule une sauvegarde complète contenant data/auth peut être restaurée ; restaurez une sauvegarde mono-compte après connexion',
+  },
+  '音频过短': <String, String>{
+    'ja': '音声が短すぎます',
+    'zh': '音频过短',
+    'en': 'Audio is too short',
+    'ko': '오디오가 너무 짧습니다',
+    'ru': 'Аудио слишком короткое',
+    'fr': 'L’audio est trop court',
+  },
+  '墨迹天气 / 头条图文插件仅支持豆包模型，请先切换到豆包模式': <String, String>{
+    'ja': '墨跡天気 / 頭条画像プラグインは豆包モデルのみ対応です。先に豆包モードへ切り替えてください',
+    'zh': '墨迹天气 / 头条图文插件仅支持豆包模型，请先切换到豆包模式',
+    'en': 'The Moji Weather / Toutiao article plugin only works with the Doubao model; switch to Doubao mode first',
+    'ko': '모지 날씨 / 토우탸오 이미지 플러그인은 더우바오 모델에서만 지원됩니다. 먼저 더우바오 모드로 전환하세요',
+    'ru': 'Плагин Moji Weather / статей Toutiao поддерживается только моделью Doubao — сначала переключитесь в режим Doubao',
+    'fr': 'Le plugin Météo Moji / articles Toutiao ne fonctionne qu’avec le modèle Doubao ; passez d’abord en mode Doubao',
+  },
+  '模型名不能包含空格': <String, String>{
+    'ja': 'モデル名にスペースは使用できません',
+    'zh': '模型名不能包含空格',
+    'en': 'The model name cannot contain spaces',
+    'ko': '모델 이름에는 공백을 사용할 수 없습니다',
+    'ru': 'Имя модели не может содержать пробелы',
+    'fr': 'Le nom du modèle ne peut pas contenir d’espaces',
+  },
+  '图片数据不是有效的 base64': <String, String>{
+    'ja': '画像データが有効な base64 ではありません',
+    'zh': '图片数据不是有效的 base64',
+    'en': 'The image data is not valid base64',
+    'ko': '이미지 데이터가 올바른 base64가 아닙니다',
+    'ru': 'Данные изображения не являются корректным base64',
+    'fr': 'Les données d’image ne sont pas un base64 valide',
+  },
+  '语音合成返回空音频': <String, String>{
+    'ja': '音声合成が空の音声を返しました',
+    'zh': '语音合成返回空音频',
+    'en': 'Speech synthesis returned empty audio',
+    'ko': '음성 합성이 빈 오디오를 반환했습니다',
+    'ru': 'Синтез речи вернул пустое аудио',
+    'fr': 'La synthèse vocale a renvoyé un audio vide',
+  },
+  '该接口需要 WebSocket 连接': <String, String>{
+    'ja': 'このエンドポイントには WebSocket 接続が必要です',
+    'zh': '该接口需要 WebSocket 连接',
+    'en': 'This endpoint requires a WebSocket connection',
+    'ko': '이 엔드포인트는 WebSocket 연결이 필요합니다',
+    'ru': 'Этой конечной точке требуется подключение WebSocket',
+    'fr': 'Ce point de terminaison nécessite une connexion WebSocket',
+  },
+  '没有可保存的通话记录': <String, String>{
+    'ja': '保存できる通話記録がありません',
+    'zh': '没有可保存的通话记录',
+    'en': 'There is no call record to save',
+    'ko': '저장할 통화 기록이 없습니다',
+    'ru': 'Нет записи разговора для сохранения',
+    'fr': 'Aucun enregistrement d’appel à sauvegarder',
+  },
+  'RTC AppId 未设置': <String, String>{
+    'ja': 'RTC の AppId が未設定です',
+    'zh': 'RTC AppId 未设置',
+    'en': 'RTC AppId is not set',
+    'ko': 'RTC AppId가 설정되지 않았습니다',
+    'ru': 'AppId для RTC не задан',
+    'fr': 'L’AppId RTC n’est pas défini',
+  },
+  'RoomId 未设置（请在设置界面或请求中指定）': <String, String>{
+    'ja': 'RoomId が未設定です（設定画面またはリクエストで指定してください）',
+    'zh': 'RoomId 未设置（请在设置界面或请求中指定）',
+    'en': 'RoomId is not set (specify it in Settings or in the request)',
+    'ko': 'RoomId가 설정되지 않았습니다(설정 화면이나 요청에서 지정하세요)',
+    'ru': 'RoomId не задан (укажите его в настройках или в запросе)',
+    'fr': 'RoomId n’est pas défini (indiquez-le dans les réglages ou dans la requête)',
+  },
+  '需要 AppId / RoomId / TaskId': <String, String>{
+    'ja': 'AppId / RoomId / TaskId が必要です',
+    'zh': '需要 AppId / RoomId / TaskId',
+    'en': 'AppId / RoomId / TaskId is required',
+    'ko': 'AppId / RoomId / TaskId가 필요합니다',
+    'ru': 'Требуются AppId / RoomId / TaskId',
+    'fr': 'AppId / RoomId / TaskId est requis',
+  },
+  '图片不可查看': <String, String>{
+    'ja': '画像を表示できません',
+    'zh': '图片不可查看',
+    'en': 'The image cannot be viewed',
+    'ko': '이미지를 볼 수 없습니다',
+    'ru': 'Изображение недоступно для просмотра',
+    'fr': 'L’image ne peut pas être affichée',
+  },
+  'imageBase64 不是合法 Base64': <String, String>{
+    'ja': 'imageBase64 が正しい Base64 ではありません',
+    'zh': 'imageBase64 不是合法 Base64',
+    'en': 'imageBase64 is not valid Base64',
+    'ko': 'imageBase64가 올바른 Base64가 아닙니다',
+    'ru': 'imageBase64 не является корректным Base64',
+    'fr': 'imageBase64 n’est pas un Base64 valide',
+  },
+  '会话已损坏': <String, String>{
+    'ja': 'セッションが破損しています',
+    'zh': '会话已损坏',
+    'en': 'The session is corrupted',
+    'ko': '세션이 손상되었습니다',
+    'ru': 'Сессия повреждена',
+    'fr': 'La session est corrompue',
+  },
+  '分片索引越界': <String, String>{
+    'ja': 'チャンクインデックスが範囲外です',
+    'zh': '分片索引越界',
+    'en': 'The chunk index is out of range',
+    'ko': '청크 인덱스가 범위를 벗어났습니다',
+    'ru': 'Индекс фрагмента вне диапазона',
+    'fr': 'L’index de fragment est hors limites',
+  },
+  '上传会话已损坏': <String, String>{
+    'ja': 'アップロードセッションが破損しています',
+    'zh': '上传会话已损坏',
+    'en': 'The upload session is corrupted',
+    'ko': '업로드 세션이 손상되었습니다',
+    'ru': 'Сессия загрузки повреждена',
+    'fr': 'La session de téléversement est corrompue',
+  },
+  '未指定要删除的帖子': <String, String>{
+    'ja': '削除する投稿が指定されていません',
+    'zh': '未指定要删除的帖子',
+    'en': 'No post specified for deletion',
+    'ko': '삭제할 게시물이 지정되지 않았습니다',
+    'ru': 'Не указан пост для удаления',
+    'fr': 'Aucun message indiqué pour suppression',
+  },
+  '只支持 http/https': <String, String>{
+    'ja': 'http/https のみ対応しています',
+    'zh': '只支持 http/https',
+    'en': 'Only http/https is supported',
+    'ko': 'http/https만 지원합니다',
+    'ru': 'Поддерживаются только http/https',
+    'fr': 'Seuls http/https sont pris en charge',
+  },
+  '目标地址不允许访问': <String, String>{
+    'ja': '対象のアドレスへのアクセスは許可されていません',
+    'zh': '目标地址不允许访问',
+    'en': 'The target address is not allowed',
+    'ko': '대상 주소에 접근할 수 없습니다',
+    'ru': 'Доступ к целевому адресу запрещён',
+    'fr': 'L’adresse cible n’est pas autorisée',
+  },
 };
 
 const Map<String, Map<String, String>> _dbErrCategory = <String, Map<String, String>>{
@@ -712,6 +1022,36 @@ const Map<String, Map<String, String>> _dbErrCategory = <String, Map<String, Str
   },
 };
 
+/// 前缀固定、尾部带动态详情的文案。
+/// 尾部本身是中/日文时只保留前缀，避免把上游异常原样塞进外语界面。
+final List<MapEntry<RegExp, Map<String, String>>> _dbErrPrefixes =
+    <MapEntry<RegExp, Map<String, String>>>[
+  MapEntry(RegExp(r'^视频文件为空[:：]\s*(.+)$'), const <String, String>{
+    'ja': '動画ファイルが空です：{0}',
+    'zh': '视频文件为空：{0}',
+    'en': 'The video file is empty: {0}',
+    'ko': '동영상 파일이 비어 있습니다: {0}',
+    'ru': 'Видеофайл пуст: {0}',
+    'fr': 'Le fichier vidéo est vide : {0}',
+  }),
+  MapEntry(RegExp(r'^无法连接到端到端语音服务[:：]\s*(.+)$'), const <String, String>{
+    'ja': 'エンドツーエンド音声サービスに接続できません：{0}',
+    'zh': '无法连接到端到端语音服务：{0}',
+    'en': 'Cannot connect to the end-to-end speech service: {0}',
+    'ko': '엔드투엔드 음성 서비스에 연결할 수 없습니다: {0}',
+    'ru': 'Не удалось подключиться к сервису сквозной речи: {0}',
+    'fr': 'Impossible de se connecter au service vocal de bout en bout : {0}',
+  }),
+  MapEntry(RegExp(r'^无法连接到实时音视频服务[:：]\s*(.+)$'), const <String, String>{
+    'ja': 'リアルタイム音声・映像サービスに接続できません：{0}',
+    'zh': '无法连接到实时音视频服务：{0}',
+    'en': 'Cannot connect to the real-time audio/video service: {0}',
+    'ko': '실시간 음성/영상 서비스에 연결할 수 없습니다: {0}',
+    'ru': 'Не удалось подключиться к сервису связи в реальном времени: {0}',
+    'fr': 'Impossible de se connecter au service audio/vidéo en temps réel : {0}',
+  }),
+];
+
 const Map<String, String> _dbErrGeneric = <String, String>{
   'ja': 'リクエストに失敗しました。もう一度お試しください。',
   'zh': '请求失败，请重试。',
@@ -728,6 +1068,40 @@ String dbLocalizedError(String message, String lang, [int? httpCode]) {
   if (c == 'zh' && !_dbErrKanaRe.hasMatch(message)) return message;
   final exact = _dbErrExact[message];
   if (exact != null) return exact[c] ?? exact['en'] ?? message;
+
+  // 429 护栏耗尽：这是带变量的长文案，必须保留等待时长与重试次数。
+  // 落到通用错误会让前端剥掉汉字后只剩「12 3」这种残渣。
+  final rateLimited =
+      RegExp(r'已等待\s*([0-9]+)\s*秒[、,，]?\s*重试\s*([0-9]+)\s*次')
+          .firstMatch(message);
+  if (rateLimited != null) {
+    const Map<String, String> row = <String, String>{
+      'ja': '上流が混雑しています。{0} 秒待機し、{1} 回再試行しましたが通り抜けられませんでした',
+      'zh': '上游持续限流，已等待 {0} 秒、重试 {1} 次仍未通过',
+      'en': 'Upstream is still rate limiting: waited {0}s and retried {1} times.',
+      'ko': '업스트림이 계속 제한 중입니다. {0}초 대기하고 {1}회 재시도했지만 통과하지 못했습니다.',
+      'ru': 'Вышестоящий сервис всё ещё ограничивает запросы: ожидание {0} с, попыток {1}.',
+      'fr': 'Le service en amont limite encore le débit : {0} s d’attente, {1} tentatives.',
+    };
+    return (row[c] ?? row['en']!)
+        .replaceAll('{0}', rateLimited.group(1)!)
+        .replaceAll('{1}', rateLimited.group(2)!);
+  }
+
+  // 前缀 + 动态详情：保留详情，不让整句退化成通用错误。
+  for (final p in _dbErrPrefixes) {
+    final m = p.key.firstMatch(message);
+    if (m == null) continue;
+    final row = p.value;
+    final tpl = row[c] ?? row['en']!;
+    final tail = (m.group(1) ?? '').trim();
+    if (tail.isEmpty ||
+        _dbErrKanaRe.hasMatch(tail) ||
+        _dbErrHanRe.hasMatch(tail)) {
+      return tpl.replaceAll(RegExp(r'\s*[:：]\s*\{0\}'), '');
+    }
+    return tpl.replaceAll('{0}', tail);
+  }
 
   final hasKana = _dbErrKanaRe.hasMatch(message);
   final hasHan = _dbErrHanRe.hasMatch(message);

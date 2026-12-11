@@ -370,7 +370,11 @@ Future<void> handleXTweet(HttpRequest req) async {
   final ids = qp(req, 'ids').trim();
 
   if (id.isEmpty && ids.isEmpty) {
-    await jsonResponse(res, 200, {'code': 400, 'message': '请指定 id 或 ids 参数'});
+    await jsonResponse(res, 200, {
+      'code': 400,
+      'message': dbLocalizedError(
+          '请指定 id 或 ids 参数', dsUiLangOf(req)),
+    });
     return;
   }
 
@@ -384,7 +388,11 @@ Future<void> handleXTweet(HttpRequest req) async {
     targets.add(id);
   }
   if (targets.isEmpty) {
-    await jsonResponse(res, 200, {'code': 400, 'message': 'id 为空'});
+    await jsonResponse(res, 200, {
+      'code': 400,
+      'message':
+          dbLocalizedError('id 为空', dsUiLangOf(req)),
+    });
     return;
   }
 
@@ -424,7 +432,11 @@ Future<void> handleXTimeline(HttpRequest req) async {
   var name = (qp(req, 'screen_name')).trim();
   if (name.isEmpty) name = (qp(req, 'user')).trim();
   if (name.isEmpty) {
-    await jsonResponse(res, 200, {'code': 400, 'message': '请指定 screen_name 参数'});
+    await jsonResponse(res, 200, {
+      'code': 400,
+      'message': dbLocalizedError('请指定 screen_name 参数',
+          dsUiLangOf(req)),
+    });
     return;
   }
   if (name.startsWith('@')) name = name.substring(1);

@@ -1147,8 +1147,11 @@ Future<void> handleDbAst(HttpRequest req) async {
   }
   Future<void> reject(String msg) async {
     try {
-      browser0.add(jsonEncode(
-          <String, dynamic>{'type': 'error', 'message': msg, 'fatal': true}));
+      browser0.add(jsonEncode(<String, dynamic>{
+        'type': 'error',
+        'message': dbLocalizedError(msg, dsUiLangOf(req)),
+        'fatal': true,
+      }));
       // 留出落盘时间，避免 close 抢在消息前面
       await Future<void>.delayed(const Duration(milliseconds: 120));
       await browser0.close(4001, 'rejected');
@@ -1272,7 +1275,9 @@ Future<void> handleDbAst(HttpRequest req) async {
         // 奇数长度/超长二进制不能静默丢，否则前端会以为“说了没反应”。
         s.send(<String, dynamic>{
           'type': 'error',
-          'message': '不支持的音频帧：需要 JSON 文本或偶数长度的 PCM16 二进制（≤32KB）',
+          'message': dbLocalizedError(
+              '不支持的音频帧：需要 JSON 文本或偶数长度的 PCM16 二进制（≤32KB）',
+              dsUiLangOf(req)),
         });
         return;
       }
