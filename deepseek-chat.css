@@ -331,6 +331,21 @@
 .dsc-table-wrap td.is-num { text-align: left; font-variant-numeric: tabular-nums; }
 /* 表底备注：跟随表身规则，用次要色 */
 .dsc-table-wrap tfoot td { background: #ffffff; font-weight: 400; color: #57606a; }
+/* 表格内行内代码：去胶囊化，与正文同色同级，避免密集表格里形成彩色块把行撑高 */
+.dsc-table-wrap code {
+    background: #f6f8fa;
+    border: 0;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-size: 0.88em;
+    line-height: 1.32;
+    color: #24292f;
+}
+/* 公式格内若再嵌代码，保持与公式格同底，不叠第二层底色 */
+.dsc-table-wrap td.is-math code, .dsc-table-wrap td:has(.mjx-container) code {
+    background: transparent;
+    color: #24292f;
+}
 
 /* 移动端：内边距收紧，字号不降到 12px 以下 */
 @media (max-width: 767px) {
