@@ -2205,14 +2205,33 @@
         if (s.charAt(s.length - 1) === '|' && s.charAt(s.length - 2) !== '\\') s = s.slice(0, -1);
         var cells = [];
         var cur = '';
+        var tick = 0; // 代码 span 内的竖线不切格：`ls | grep x` 必须留在一个格子里
         for (var k = 0; k < s.length; k++) {
             var c = s.charAt(k);
             if (c === '\\' && s.charAt(k + 1) === '|') { cur += '|'; k++; continue; }
-            if (c === '|') { cells.push(cur.trim()); cur = ''; continue; }
+            if (c === '`') {
+                var run = 1;
+                while (s.charAt(k + run) === '`') run++;
+                if (tick === 0) tick = run;
+                else if (tick === run) tick = 0;
+                cur += mdRepeat('`', run);
+                k += run - 1;
+                continue;
+            }
+            if (c === '|' && tick === 0) { cells.push(cur.trim()); cur = ''; continue; }
             cur += c;
         }
         cells.push(cur.trim());
         return cells;
+    }
+
+    // 纯数字单元格（含千分位、小数、百分号）右对齐；有显式对齐时不干预
+    var MD_NUM_CELL = /^[-+]?[0-9][0-9,]*(?:\.[0-9]+)?%?$/;
+    function mdCellClass(raw, align) {
+        if (align) return '';
+        var t = String(raw == null ? '' : raw).trim();
+        if (!t || t.length > 24) return '';
+        return MD_NUM_CELL.test(t) ? ' class="is-num"' : '';
     }
 
     function mdIsDelimRow(line) {
@@ -2226,16 +2245,20 @@
         var head = mdExpandTabs(lines[i]);
         if (head.indexOf('|') < 0) return false;
         if (!mdIsDelimRow(lines[i + 1])) return false;
-        return mdSplitRow(head).length === mdSplitRow(lines[i + 1]).length;
+        // 列数以表头为准：分隔行列数写多写少都不再把整张表降级成裸文字
+        return mdSplitRow(head).length >= 1;
     }
 
     function mdParseTable(lines, i) {
         var head = mdSplitRow(lines[i]);
-        var aligns = mdSplitRow(lines[i + 1]).map(function (c) {
-            var l = c.charAt(0) === ':';
-            var r = c.charAt(c.length - 1) === ':';
-            return (l && r) ? 'center' : r ? 'right' : l ? 'left' : '';
-        });
+        var rawAligns = mdSplitRow(lines[i + 1]);
+        var aligns = [];
+        for (var ac = 0; ac < head.length; ac++) {
+            var acv = rawAligns[ac] || '';
+            var al = acv.charAt(0) === ':';
+            var ar = acv.charAt(acv.length - 1) === ':';
+            aligns.push((al && ar) ? 'center' : ar ? 'right' : al ? 'left' : '');
+        }
         var j = i + 2;
         var rows = [];
         while (j < lines.length) {
@@ -2245,20 +2268,23 @@
             rows.push(mdSplitRow(ln));
             j++;
         }
-        var html = '<table><thead><tr>';
+        var html = '<div class="dsc-table-wrap"><div class="dsc-table-scroll"><table><thead><tr>';
         for (var c = 0; c < head.length; c++) {
-            html += '<th' + (aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '') + '>' + mdInline(head[c]) + '</th>';
+            html += '<th scope="col"' + (aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '') + '>' +
+                mdInline(head[c]) + '</th>';
         }
         html += '</tr></thead><tbody>';
         for (var r = 0; r < rows.length; r++) {
             html += '<tr>';
             for (var k = 0; k < head.length; k++) {
-                html += '<td' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' +
-                    mdInline(rows[r][k] === undefined ? '' : rows[r][k]) + '</td>';
+                var rawCell = rows[r][k] === undefined ? '' : rows[r][k];
+                html += '<td' + mdCellClass(rawCell, aligns[k]) +
+                    (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' +
+                    mdInline(rawCell) + '</td>';
             }
             html += '</tr>';
         }
-        html += '</tbody></table>';
+        html += '</tbody></table></div></div>';
         return { html: html, next: j };
     }
 

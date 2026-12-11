@@ -255,13 +255,92 @@
 .dsc-msg-bubble strong, .dsc-msg-translation strong { color: #4f46e5; font-weight: 700; }
 .dsc-msg-bubble em, .dsc-msg-translation em { color: #db2777; font-style: italic; }
 .dsc-msg-bubble hr, .dsc-msg-translation hr { border: none; height: 1px; background: linear-gradient(90deg, transparent, #e5e7eb 30%, #e5e7eb 70%, transparent); margin: 1.2em 0; }
-.dsc-msg-bubble table, .dsc-msg-translation table { border-collapse: collapse; margin: 0.85em 0; font-size: 0.85em; width: 100%; border-radius: 10px; overflow: hidden; display: block; overflow-x: auto; }
-.dsc-msg-bubble th, .dsc-msg-translation th, .dsc-msg-bubble td, .dsc-msg-translation td { border: 1px solid #e5e7eb; padding: 8px 13px; text-align: left; line-height: 1.65; }
+/* ============================================================
+ * 表格 2026-12 重构
+ * 旧写法把 display:block + overflow:hidden + border-radius 全压在 <table> 上：
+ *   - width:100% 作用在块上，内部匿名 table 按内容收缩，短表只占左边一小块；
+ *   - 圆角裁切把四角 1px 边框切掉，看起来像缺边；
+ *   - 宽表没有可滚动内容，被压扁成每列一两个字。
+ * 现在：外层 .dsc-table-wrap 负责描边/圆角/阴影，内层 .dsc-table-scroll 负责横滑，
+ * <table> 回归 table 布局；边框只画内部网格，外框由 wrapper 提供，避免 2px 双线。
+ * ============================================================ */
+.dsc-table-wrap {
+    position: relative;
+    margin: 1em 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 32px -26px rgba(15, 23, 42, .45);
+    overflow: hidden;
+}
+.dsc-table-scroll {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+.dsc-table-scroll::-webkit-scrollbar { height: 6px; }
+.dsc-table-scroll::-webkit-scrollbar-track { background: transparent; }
+.dsc-table-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+.dsc-table-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+.dsc-table-wrap table {
+    border-collapse: collapse;
+    display: table;
+    width: 100%;
+    margin: 0;
+    background: #fff;
+    font-size: .85em;
+    line-height: 1.62;
+}
+.dsc-table-wrap th, .dsc-table-wrap td {
+    padding: 9px 13px;
+    text-align: left;
+    vertical-align: top;
+    border-right: 1px solid #eef2f7;
+    border-bottom: 1px solid #eef2f7;
+    min-width: 4em;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.dsc-table-wrap th:last-child, .dsc-table-wrap td:last-child { border-right: 0; }
+.dsc-table-wrap tbody tr:last-child td { border-bottom: 0; }
+
+.dsc-table-wrap thead th {
+    background: linear-gradient(180deg, #f3f6ff 0%, #e7edff 100%);
+    color: #4338ca;
+    font-weight: 650;
+    letter-spacing: .01em;
+    border-bottom: 1px solid #dbe3f5;
+    white-space: nowrap; /* 表头不折行：列宽按表头与内容撑开，超宽交给外层横滑 */
+}
+
+/* 斑马纹：只给偶数行底色，浅到接近白，长表更好追行 */
+.dsc-table-wrap tbody tr:nth-child(even) td { background: #f8fafd; }
+/* 桌面端悬停高亮；触屏不触发，避免点一下就留下高亮 */
+@media (hover: hover) and (pointer: fine) {
+    .dsc-table-wrap tbody tr:hover td { background: #f4f7ff; }
+}
+/* 纯数字列右对齐，小数/千分位等宽 */
+.dsc-table-wrap td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 480px) {
+    .dsc-table-wrap { margin: .9em 0; border-radius: 10px; }
+    .dsc-table-wrap table { font-size: .82em; }
+    .dsc-table-wrap th, .dsc-table-wrap td { padding: 7px 10px; min-width: 3.4em; }
+}
+/* 打印/导出 PDF：展开滚动区，避免长表被裁 */
+@media print {
+    .dsc-table-wrap { overflow: visible; box-shadow: none; }
+    .dsc-table-scroll { overflow: visible; }
+    .dsc-table-wrap thead { display: table-header-group; }
+    .dsc-table-wrap tr { break-inside: avoid; }
+}
 .dsc-msg-bubble del, .dsc-msg-translation del { text-decoration: line-through; opacity: 0.72; }
 .dsc-msg-bubble img, .dsc-msg-translation img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 0.5em 0; }
 .dsc-msg-bubble input[type="checkbox"], .dsc-msg-translation input[type="checkbox"] { accent-color: #4f46e5; width: 1.05em; height: 1.05em; }
 .dsc-msg-bubble li > ul, .dsc-msg-bubble li > ol, .dsc-msg-translation li > ul, .dsc-msg-translation li > ol { margin: 0.25em 0 0.25em; }
-.dsc-msg-bubble th, .dsc-msg-translation th { background: linear-gradient(135deg, #eef2ff, #e0e7ff); color: #4f46e5; font-weight: 600; }
 
 /* ---- 1通のメッセージの実際の token 消費（吹き出しの 0.2em 下に密着） ---- */
 .dsc-msg-usage { margin-top: 0.2em; padding: 0 4px; display: flex; flex-wrap: wrap; row-gap: 4px; }

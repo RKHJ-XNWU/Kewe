@@ -60,11 +60,13 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     isolation: isolate;
 }
 #deepseekChatApp *, .dsc-cc-overlay * { box-sizing: border-box; }
-#deepseekChatApp * { min-width: 0; }
+#deepseekChatApp *:not(table):not(thead):not(tbody):not(tr):not(th):not(td):not(colgroup) { min-width: 0; }
 #deepseekChatApp button, #deepseekChatApp input, #deepseekChatApp textarea, #deepseekChatApp select,
 .dsc-cc-overlay button { font-family: inherit; }
 #deepseekChatApp img { max-width: 100%; height: auto; }
-#deepseekChatApp table { display: block; max-width: 100%; overflow-x: auto; border-spacing: 0; }
+#deepseekChatApp .dsc-table-wrap { max-width: 100%; }
+#deepseekChatApp .dsc-table-scroll { max-width: 100%; overflow-x: auto; }
+#deepseekChatApp .dsc-table-wrap table { display: table; max-width: none; border-spacing: 0; }
 #deepseekChatApp pre, #deepseekChatApp code { max-width: 100%; }
 #deepseekChatApp pre { overflow-x: auto; overscroll-behavior-x: contain; }
 #deepseekChatApp button, .dsc-cc-overlay button {
@@ -787,6 +789,8 @@ body { font-family: var(--kewe-font); color: var(--kewe-text); }
     background: #ffffff;
     box-shadow: 0 8px 22px rgba(31, 55, 74, .075), inset 0 1px 0 #fff;
 }
+/* 用户消息里贴表格时撑到气泡上限，否则 fit-content 会把表格压得很窄；不认 :has() 的浏览器自动跳过 */
+#deepseekChatApp .dsc-msg.user .dsc-msg-bubble:has(.dsc-table-wrap) { width: 100%; }
 #deepseekChatApp .dsc-msg.user .dsc-msg-bubble,
 #deepseekChatApp .dsc-msg.user .dsc-msg-bubble p,
 #deepseekChatApp .dsc-msg.user .dsc-msg-bubble li,
