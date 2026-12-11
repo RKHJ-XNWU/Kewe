@@ -95,6 +95,37 @@ void cleanupBackupTmpStale({Duration maxAge = const Duration(hours: 1)}) {
 // ------------------------------------------------------------
 // tar 写入
 // ------------------------------------------------------------
+({String name, String prefix})? _ustarPathParts(String path) {
+  if (utf8.encode(path).length <= 100) {
+    return (name: path, prefix: '');
+  }
+
+  final hasTrailingSlash = path.endsWith('/');
+  final pathWithoutTrailingSlash = hasTrailingSlash
+      ? path.substring(0, path.length - 1)
+      : path;
+  if (hasTrailingSlash && utf8.encode(pathWithoutTrailingSlash).length <= 100) {
+    return (name: pathWithoutTrailingSlash, prefix: '');
+  }
+
+  var splitAt = pathWithoutTrailingSlash.lastIndexOf('/');
+  while (splitAt > 0) {
+    final prefix = pathWithoutTrailingSlash.substring(0, splitAt);
+    final basename = pathWithoutTrailingSlash.substring(splitAt + 1);
+    if (utf8.encode(prefix).length <= 155) {
+      final name = hasTrailingSlash ? '$basename/' : basename;
+      if (utf8.encode(name).length <= 100) {
+        return (name: name, prefix: prefix);
+      }
+      if (hasTrailingSlash && utf8.encode(basename).length <= 100) {
+        return (name: basename, prefix: prefix);
+      }
+    }
+    splitAt = pathWithoutTrailingSlash.lastIndexOf('/', splitAt - 1);
+  }
+  return null;
+}
+
 Uint8List _header({
   required String name,
   required int mode,
@@ -116,7 +147,11 @@ Uint8List _header({
     h[off + len - 1] = 0;
   }
 
-  writeStr(0, name, 100);
+  final pathParts = _ustarPathParts(name);
+  if (pathParts == null) {
+    throw FormatException('tar 路径超出 USTAR 限制: $name');
+  }
+  writeStr(0, pathParts.name, 100);
   writeOctal(100, mode, 8);
   writeOctal(108, 0, 8); // uid
   writeOctal(116, 0, 8); // gid
@@ -129,6 +164,7 @@ Uint8List _header({
   writeStr(263, '00', 2);
   writeStr(265, 'root', 32);
   writeStr(297, 'root', 32);
+  writeStr(345, pathParts.prefix, 155);
 
   var sum = 0;
   for (final b in h) {
@@ -186,6 +222,7 @@ class TarEntry {
 
 List<TarEntry> parseTar(Uint8List buf) {
   final out = <TarEntry>[];
+  final seenFiles = <String>{};
   var off = 0;
   String readStr(int start, int len) {
     var end = start;
@@ -213,7 +250,11 @@ List<TarEntry> parseTar(Uint8List buf) {
     final dataLen = size > 0 ? size : 0;
     if (off + dataLen > buf.length) break;
     final data = Uint8List.sublistView(buf, off, off + dataLen);
-    out.add(TarEntry(fullName, typeflag.isEmpty ? '0' : typeflag, data));
+    final normalizedTypeflag = typeflag.isEmpty ? '0' : typeflag;
+    if (normalizedTypeflag == '0' && !seenFiles.add(fullName)) {
+      throw const FormatException('tar 包含重复文件路径，可能由路径截断导致，已拒绝恢复');
+    }
+    out.add(TarEntry(fullName, normalizedTypeflag, data));
     off += dataLen;
     final pad = (512 - (dataLen % 512)) % 512;
     off += pad;
