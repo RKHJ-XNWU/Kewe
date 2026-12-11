@@ -256,88 +256,88 @@
 .dsc-msg-bubble em, .dsc-msg-translation em { color: #db2777; font-style: italic; }
 .dsc-msg-bubble hr, .dsc-msg-translation hr { border: none; height: 1px; background: linear-gradient(90deg, transparent, #e5e7eb 30%, #e5e7eb 70%, transparent); margin: 1.2em 0; }
 /* ============================================================
- * 表格 2026-12 重构
- * 旧写法把 display:block + overflow:hidden + border-radius 全压在 <table> 上：
- *   - width:100% 作用在块上，内部匿名 table 按内容收缩，短表只占左边一小块；
- *   - 圆角裁切把四角 1px 边框切掉，看起来像缺边；
- *   - 宽表没有可滚动内容，被压扁成每列一两个字。
- * 现在：外层 .dsc-table-wrap 负责描边/圆角/阴影，内层 .dsc-table-scroll 负责横滑，
- * <table> 回归 table 布局；边框只画内部网格，外框由 wrapper 提供，避免 2px 双线。
+ * 表格渲染 2026-12-11 · GitHub 技术文档风格（仅表格，浅色单套）
+ * 结构：.dsc-table-wrap 卡片（6px 圆角 + 单层轻阴影，无外框）
+ *      → .dsc-table-scroll 横滑
+ *      → <table> border-collapse，仅表身行顶 1px 分隔线，无竖线
+ * 公式单元格：.is-math（服务端判定）或 td:has(.mjx-container)（MathJax 兜底）
  * ============================================================ */
 .dsc-table-wrap {
     position: relative;
-    margin: 1em 0;
-    border: 1px solid #e2e5f0;
-    border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 6px 20px rgba(31, 41, 55, .055), 0 1px 3px rgba(79, 70, 229, .045);
+    margin: 12px 0;
+    border: 0;
+    border-radius: 6px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
     overflow: hidden;
 }
-.dsc-table-wrap::before {
-    content: "";
-    display: block;
-    height: 3px;
-    background: linear-gradient(90deg, #8b5cf6 0%, #6366f1 58%, #22c5c7 100%);
-}
+/* 横滑容器：宽表与超长公式在表格内部滚动，页面本身不横向溢出 */
 .dsc-table-scroll {
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: #eaecef transparent;
 }
 .dsc-table-scroll::-webkit-scrollbar { height: 6px; }
 .dsc-table-scroll::-webkit-scrollbar-track { background: transparent; }
-.dsc-table-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
-.dsc-table-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+.dsc-table-scroll::-webkit-scrollbar-thumb { background: #eaecef; border-radius: 3px; }
 
 .dsc-table-wrap table {
     border-collapse: collapse;
     display: table;
     width: 100%;
     margin: 0;
-    background: #fff;
-    font-size: .86em;
-    line-height: 1.62;
+    background: #ffffff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    color: #24292f;
 }
+/* 单元格：统一留白、水平左对齐、垂直居中；无竖线、无外框 */
 .dsc-table-wrap th, .dsc-table-wrap td {
-    padding: 10px 14px;
+    padding: 10px 12px;
     text-align: left;
-    vertical-align: top;
-    border-right: 1px solid #edf0f7;
-    border-bottom: 1px solid #edf0f7;
+    vertical-align: middle;
+    border: 0;
     min-width: 4em;
     overflow-wrap: anywhere;
     word-break: break-word;
 }
-.dsc-table-wrap th:last-child, .dsc-table-wrap td:last-child { border-right: 0; }
-.dsc-table-wrap tbody tr:last-child td { border-bottom: 0; }
-
+/* 每行数据单元格顶部 1px 分隔线；最后一行同样保留 */
+.dsc-table-wrap tbody td, .dsc-table-wrap tfoot td { border-top: 1px solid #eaecef; }
+/* 表头：纯色底 + 600 字重，不加额外边框，下分隔由首行 td 的 top border 提供 */
 .dsc-table-wrap thead th {
-    background: linear-gradient(180deg, #f5f3ff 0%, #f8faff 100%);
-    color: #51458a;
-    font-weight: 650;
-    letter-spacing: .015em;
-    border-bottom: 1px solid #e5e3f2;
-    white-space: nowrap; /* 表头不折行：列宽按表头与内容撑开，超宽交给外层横滑 */
+    background: #f6f8fa;
+    color: #24292f;
+    font-weight: 600;
+    letter-spacing: normal;
 }
+/* 第一列项目名轻微加粗 */
+.dsc-table-wrap tbody tr td:first-child { color: #24292f; font-weight: 500; }
+/* 公式单元格：浅底 + 等宽字体，靠底色与字形区分，不用彩色 */
+.dsc-table-wrap td.is-math {
+    background: #fafbfc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 14px;
+}
+/* MathJax 排版后的公式单元格同款样式（:has 不支持时本条自动失效，不影响上一条） */
+.dsc-table-wrap td:has(.mjx-container) {
+    background: #fafbfc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 14px;
+}
+/* 纯数字列保持等宽数字，但不右对齐（水平一律左对齐） */
+.dsc-table-wrap td.is-num { text-align: left; font-variant-numeric: tabular-nums; }
+/* 表底备注：跟随表身规则，用次要色 */
+.dsc-table-wrap tfoot td { background: #ffffff; font-weight: 400; color: #57606a; }
 
-.dsc-table-wrap tbody tr td:first-child { color: #334155; font-weight: 600; }
-.dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfe; }
-/* 桌面端悬停高亮；触屏不触发，避免点一下就留下高亮 */
-@media (hover: hover) and (pointer: fine) {
-    .dsc-table-wrap tbody tr td { transition: background-color .16s ease; }
-    .dsc-table-wrap tbody tr:hover td { background: #f3f1ff; }
+/* 移动端：内边距收紧，字号不降到 12px 以下 */
+@media (max-width: 767px) {
+    .dsc-table-wrap th, .dsc-table-wrap td { padding: 8px 10px; }
+    .dsc-table-wrap table { font-size: 14px; }
 }
-/* 纯数字列右对齐，小数/千分位等宽 */
-.dsc-table-wrap td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
-
-@media (max-width: 480px) {
-    .dsc-table-wrap { margin: .9em 0; border-radius: 12px; }
-    .dsc-table-wrap table { font-size: .82em; }
-    .dsc-table-wrap th, .dsc-table-wrap td { padding: 8px 10px; min-width: 3.4em; }
-}
-/* 打印/导出 PDF：展开滚动区，避免长表被裁 */
+/* 打印/导出 PDF：展开滚动区，表头跨页重复 */
 @media print {
     .dsc-table-wrap { overflow: visible; box-shadow: none; }
     .dsc-table-scroll { overflow: visible; }

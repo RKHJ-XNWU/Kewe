@@ -2225,13 +2225,16 @@
         return cells;
     }
 
-    // 纯数字单元格（含千分位、小数、百分号）右对齐；有显式对齐时不干预
+    // 纯数字单元格（含千分位、小数、百分号）；有显式对齐时不干预
     var MD_NUM_CELL = /^[-+]?[0-9][0-9,]*(?:\.[0-9]+)?%?$/;
+    // 公式单元格：无中文字符且含数学运算符/希腊字母/LaTeX 命令，命中后挂 is-math
+    var MD_MATH_HINT = /[=≈≠≤≥±√∫∬∑∞πΔλμσθ]|\^|\\(?:frac|sqrt|sum|int|cdot|times|div|pm|le|ge|neq|pi)\b|\$[^$]+\$/;
     function mdCellClass(raw, align) {
-        if (align) return '';
         var t = String(raw == null ? '' : raw).trim();
-        if (!t || t.length > 24) return '';
-        return MD_NUM_CELL.test(t) ? ' class="is-num"' : '';
+        var cls = [];
+        if (!align && t && t.length <= 24 && MD_NUM_CELL.test(t)) cls.push('is-num');
+        if (t && t.length <= 160 && !/[\u4e00-\u9fff]/.test(t) && MD_MATH_HINT.test(t)) cls.push('is-math');
+        return cls.length ? ' class="' + cls.join(' ') + '"' : '';
     }
 
     function mdIsDelimRow(line) {
