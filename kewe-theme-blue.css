@@ -16,25 +16,25 @@
 
 /* ---------- 2. 设置头部：浅色渐变 + 金色下线 ---------- */
 #dscSettingsOverlay .dsc-settings-head {
-    /* ★ 客户指定：浅蓝色，且整块底色必须填满（纯色，不做渐变留白） */
-    background: #dbeafe;
-    box-shadow: inset 0 -2px 0 rgba(96, 165, 250, 0.55);
-    border-bottom: 1px solid #bfdbfe;
+    /* ★ 客户指定：不要黑，要看得清的紫 —— 中亮紫渐变 */
+    background: linear-gradient(135deg, #7c4dd6 0%, #5b34a8 100%);
+    box-shadow: inset 0 -2px 0 rgba(240, 230, 255, 0.45);
+    border-bottom: 1px solid #4a2a86;
 }
 #dscSettingsOverlay .dsc-settings-head::before {
-    background: radial-gradient(circle, rgba(255, 255, 255, 0.75), transparent 64%);
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.16), transparent 64%);
 }
 #dscSettingsOverlay .dsc-settings-head::after {
-    background: radial-gradient(circle, rgba(147, 197, 253, 0.45), transparent 60%);
+    background: radial-gradient(circle, rgba(240, 230, 255, 0.22), transparent 60%);
 }
 #dscSettingsOverlay .dsc-settings-head-ic {
-    background: rgba(255, 255, 255, 0.85);
-    border-color: #93c5fd;
-    color: #1d4ed8;
-    box-shadow: 0 2px 6px rgba(59, 130, 246, 0.18);
+    background: rgba(255, 255, 255, 0.20);
+    border-color: rgba(243, 235, 255, 0.55);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(74, 42, 134, 0.35);
 }
-#dscSettingsOverlay .dsc-settings-head-title { color: #12365e; }
-#dscSettingsOverlay .dsc-settings-head-sub { color: #2f5f8f; }
+#dscSettingsOverlay .dsc-settings-head-title { color: #ffffff; }
+#dscSettingsOverlay .dsc-settings-head-sub { color: #f3ebff; }
 #dscSettingsOverlay .dsc-modal-title { color: #1b2b3a; }
 
 /* ---------- 3. 主按钮（保存设置）：浅蓝底 + 深字 ---------- */
@@ -45,16 +45,16 @@
     box-shadow: 0 1px 2px rgba(31, 78, 121, 0.14);
 }
 #dscSettingsOverlay .dsc-btn.primary {
-    /* ★ 客户指定：浅青色底色填满，不要外圈描边 */
-    background: #cceff0;
-    color: #0c4f52;
-    border-color: #7fd4d6;
+    /* ★ 客户指定：不要黑，要看得清的紫 —— 中亮紫底 + 白字 */
+    background: #6d3fc4;
+    color: #ffffff;
+    border-color: #5b34a8;
     border-width: 0;
-    box-shadow: 0 1px 2px rgba(12, 79, 82, 0.14);
+    box-shadow: 0 2px 6px rgba(109, 63, 196, 0.32);
 }
 #deepseekChatApp .dsc-btn.primary:hover,
 #dscSettingsOverlay .dsc-btn.primary:hover {
-    background: #b8e6e8;
+    background: #5c33a9;
 }
 
 /* ---------- 4. 次要按钮（取消）：白底灰边 ---------- */

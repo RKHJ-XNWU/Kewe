@@ -587,4 +587,6 @@ I18N.add('en',`
     リレー|Relay
     音声|Audio
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API key set · DeepSeek model: {0}
+    ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key not set
+
 `);

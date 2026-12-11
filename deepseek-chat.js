@@ -2894,6 +2894,93 @@
     // 保证「普通对话 / 头条图文插件」走的是同一条渲染管线。
     window.dscRenderMarkdown = renderMarkdown;
 
+    // ============================================================
+    // ★ 正文流式增量渲染（抽搐感的根治）
+    //   旧实现每 32ms 执行一次
+    //     t.bubbleEl.innerHTML = renderMarkdown(t.contentShown)
+    //   即整个气泡 DOM 销毁→重建。文字越长重建越慢，
+    //   且字是“重画”而非“伸长”，就是用户看到的抽搐。
+    //   dscTryAppendText 只在增量不含 Markdown 符号时生效，
+    //   而正文必含换行与 ** 之类，所以几乎总是全量重建。
+    //
+    //   这里改成与豆包 APP 同类的做法：
+    //     · 已完成段落（\n\n 分隔）各自渲染成独立节点，
+    //       只在该段文字真正变化时重建那一个节点；
+    //     · 未完成的尾部用一个纯文本节点承载，每帧只赋值 textContent。
+    //   每帧开销从「全文 Markdown 解析 + DOM 重建」降到「比较段落数 + 写一个文本节点」。
+    //   流结束时仍走一次全量 renderMarkdown 保证最终格式正确。
+    // ============================================================
+    var DSC_PARA_SEP = "\n\n";
+
+    function dscRenderStream(el, text) {
+        if (!el) return false;
+        var s = String(text || "");
+        var parts = s.split(DSC_PARA_SEP);
+        var tailText = "";
+        var blockParts;
+        if (parts.length > 1) {
+            blockParts = parts.slice(0, parts.length - 1);
+            tailText = parts[parts.length - 1];
+        } else {
+            // 尚未出现空行：整段都不稳定，全部走尾部纯文本。
+            // 但超长时（>600 字）避免一直不格式化，按单行再切一刀。
+            if (s.length > 600) {
+                var cut = s.lastIndexOf("\n");
+                if (cut > 300) {
+                    blockParts = [s.slice(0, cut)];
+                    tailText = s.slice(cut);
+                } else {
+                    blockParts = [];
+                    tailText = s;
+                }
+            } else {
+                blockParts = [];
+                tailText = s;
+            }
+        }
+
+        var holder = el.__dscBlocks;
+        var tailEl = el.__dscTail;
+        if (!holder || !tailEl || holder.parentNode !== el || tailEl.parentNode !== el) {
+            el.innerHTML = "";
+            holder = document.createElement("div");
+            holder.className = "dsc-md-blocks";
+            tailEl = document.createElement("span");
+            tailEl.className = "dsc-md-tail";
+            el.appendChild(holder);
+            el.appendChild(tailEl);
+            el.__dscBlocks = holder;
+            el.__dscTail = tailEl;
+            el.__dscBlockTexts = [];
+        }
+
+        var texts = el.__dscBlockTexts || [];
+        for (var i = 0; i < blockParts.length; i++) {
+            var pt = blockParts[i];
+            if (texts[i] === pt) continue;
+            var child = holder.children[i];
+            if (!child) {
+                child = document.createElement("div");
+                child.className = "dsc-md-block";
+                holder.appendChild(child);
+            }
+            child.innerHTML = renderMarkdown(pt);
+            texts[i] = pt;
+        }
+        // 段数变少（极少见）时清理多余节点
+        while (holder.children.length > blockParts.length) {
+            holder.removeChild(holder.lastChild);
+            texts.pop();
+        }
+        el.__dscBlockTexts = texts;
+
+        if (tailEl.textContent !== tailText) tailEl.textContent = tailText;
+        return true;
+    }
+
+    // 测试入口
+    window.dscRenderStream = dscRenderStream;
+
     // 正文媒体（图片 / 音频 / 视频）交互：点图放大、下载按钮。
     // 用 document 级委托，历史消息与流式新消息都覆盖，不需要逐条绑定。
     (function () {
@@ -4636,8 +4723,14 @@
             //   思考パネルが毎回再レイアウトされ、その間 本文の描画がその後ろで待たされる。
             //   結果「本文が突然ドバッと出る」。本文が始まった時点で思考は打ち切る。
             if (backlogR > 0 && t.contentBuf.length > 0) {
-                t.reasoningShown = t.reasoningBuf;
-                backlogR = 0;
+                // ★ 正文已开始：思考链不再瞬间补齐（那就是用户看到的
+                //   「攒满一次性发」），而是用最高档速率快速追平。
+                //   3600 字/秒下 3000 字约 0.83 秒播完，看得出是流式，
+                //   也不会拖着正文。
+                var advFast = 60;
+                if (advFast > backlogR) advFast = backlogR;
+                t.reasoningShown = t.reasoningBuf.slice(0, t.reasoningShown.length + advFast);
+                backlogR = t.reasoningBuf.length - t.reasoningShown.length;
             }
             if (backlogR > 0) {
                 // ★ 思考チェーンも同じ指数減衰モデル。
@@ -4647,10 +4740,21 @@
                 //   追いつけず積圧が減らないまま「遅い・一卡一卡」になっていた。
                 //   指数減衰なら推進量が backlog に連続比例して自動的に加速し、
                 //   境界が存在しない。上限だけ設けて 1 描画の飛びを防ぐ。
-                var rK = 1 - Math.exp(-dtT / 180);
-                var advR = Math.floor(backlogR * rK);
-                if (advR < 2 && backlogR > 0) advR = Math.min(2, backlogR);   // 止まって見えない
-                if (advR > 180) advR = 180;           // 1 フレーム上限（60fps で約 10800 字/秒）
+                // ★ 恒速推进（平滑感的根本）
+                //   旧实现用指数衰减：动量 = backlog * (1-exp(-dt/τ))。
+                //   后果是「刚收到一块时快、块内逐渐变慢、块间几乎停住」——
+                //   SSE 的 reasoning 是 0.01–1.0 秒不均匀分块到达，每块都重现一次
+                //   「猛走 → 减速 → 停住」，看起来就是一卡一卡。
+                //   改为恒定速率：每帧 90 字（5400 字/秒），
+                //   backlog 足够时每帧推进量完全相等 = 匀速流动；
+                //   backlog 不足时直接追平，不留残尾。
+                // 分档速率：积压多时快放（赶上上游），
+                // 积压少时慢放（避免「一冲就停」），
+                // 这正是「块间顿挫」的根治：慢放使每块内容拉长到下一块到达。
+                var advR;
+                if (backlogR > 600) advR = 60;
+                else if (backlogR > 200) advR = 40;
+                else advR = Math.max(2, Math.min(backlogR, 24));
                 if (advR > backlogR) advR = backlogR;
                 if (advR > 0) {
                     t.reasoningShown = t.reasoningBuf.slice(0, t.reasoningShown.length + advR);
@@ -4670,7 +4774,7 @@
             //   60ms 間隔では「毎フレーム積み上げた分をまとめて 1 回描く」ことになり、
             //   上流が 1000 字/秒なら 1 回 60 字（1.5 行）ずつ飛ぶ＝流式に見えない。
             //   32ms（約 30fps）まで詰めると 1 回 32 字前後になり、連続して流れて見える。
-            var minGap = dscTyperIsDoubao() ? 28 : 32;
+            var minGap = dscTyperIsDoubao() ? 14 : 16;
             var renderGap = t.renderGap || minGap;
             var contentDirty = !!t.bubbleEl && t.lastContentDrawn !== t.contentShown;
             // ★ 本文の初回描画は思考チェーンの描画間隔に引きずらせない。
@@ -4686,7 +4790,8 @@
                     appended = dscTryAppendText(t.bubbleEl, t.lastContentDrawn, t.contentShown);
                 }
                 if (!appended) {
-                    t.bubbleEl.innerHTML = renderMarkdown(t.contentShown);
+                    // ★ 段落级增量：已完成段落各自独立节点，只重建变化的那一段
+                    dscRenderStream(t.bubbleEl, t.contentShown);
                 }
                 t.lastContentDrawn = t.contentShown;
                 var rc1 = (window.performance && performance.now) ? performance.now() : Date.now();
@@ -4694,10 +4799,10 @@
                 t.lastRenderTs = rc1;
                 // ★ 間隔を指数平滑する。瞬時コストで 32↔150ms を往復すると
                 //   まさに「一卡一卡」に見えるため、平滑化して揺れを潰す。
-                var targetGap = Math.max(minGap, Math.min(150, Math.round(renderCost * 2.2) + 24));
+                var targetGap = Math.max(minGap, Math.min(60, Math.round(renderCost * 2.2) + 12));
                 if (!t.renderGapSmooth) t.renderGapSmooth = targetGap;
                 else t.renderGapSmooth = Math.round(t.renderGapSmooth * 0.8 + targetGap * 0.2);
-                t.renderGap = Math.max(minGap, Math.min(150, t.renderGapSmooth));
+                t.renderGap = Math.max(minGap, Math.min(60, t.renderGapSmooth));
                 // 増分追記できた回は再構築していないので、次回は最短間隔で進める
                 if (appended) {
                     t.renderGap = minGap;
@@ -4707,7 +4812,7 @@
 
             // 思考チェーンの描画（32ms 間隔。50ms だと 1 回の飛びが大きく「一卡一卡」に見える）
             if (t.thinkBodyEl && t.reasoningShown !== t.thinkDomText) {
-                if (t.done || !t.lastThinkTs || nowPerf - t.lastThinkTs > 32) {
+                if (t.done || !t.lastThinkTs || nowPerf - t.lastThinkTs > 16) {
                     t.lastThinkTs = nowPerf;
                     dscFlushThinkText(t, false);
                 }
@@ -4947,26 +5052,21 @@
         //   2.6 秒以上イベントが来なければ控えめな待機表示を出し、
         //   データが届いた瞬間に消す。DOM は 1 個だけ、終了時に必ず除去。
         var lastDataTs = Date.now();
-        // ★ 本轮流起始时刻：用于判定「思考链在流但正文迟迟不来」这种中间态。
-        var streamStartTs = Date.now();
         // ★ 等待提示改用页面级常驻吐司：不再塞进 .dsc-msg-content。
         //   放在消息流内侧会占正文高度、把气泡撑高（上下都嫌突兀），
         //   固定定位的吐司不参与布局，正文排版一格不变。
-        //   吐司分两种：resp = 完全无数据；think = 思考链在流但正文尚未开始。
+        //   只在「完全收不到任何数据」时提示。思考链正在流时不再另提示——
+        //   正文有没有在输出，用户自己看得见，额外提醒只是噪音。
         var waitToast = null;
-        var waitKind = '';
+        var waitShown = false;
         function dscWaitHintClear() {
             if (waitToast) { waitToast.close(); waitToast = null; }
-            waitKind = '';
+            waitShown = false;
         }
-        function dscWaitHintShow(kind) {
-            if (t.done) return;
-            if (waitKind === kind && waitToast) return;
-            if (waitToast) { waitToast.close(); waitToast = null; }
-            waitKind = kind;
-            waitToast = toastPersist(kind === 'think'
-                ? '⏳ 思考中です。本文はまもなく始まります…'
-                : '⏳ サーバーの応答を待っています…', 'info');
+        function dscWaitHintShow() {
+            if (t.done || waitShown) return;
+            waitShown = true;
+            waitToast = toastPersist('⏳ サーバーの応答を待っています…', 'info');
         }
         // 自己限界的递归定时器：异常路径即使跳过清理，900 tick（约 6 分钟）后
         // 也会自行终止，不会留下永久空转的定时器。
@@ -4978,12 +5078,8 @@
             try {
                 if (t.done || waitTicks++ > 900) { dscWaitHintClear(); return; }
                 var idle = Date.now() - lastDataTs;
-                var hasThink = t.reasoningBuf.length > 0;
-                var hasContent = t.contentBuf.length > 0;
                 if (idle > 2600) {
-                    dscWaitHintShow('resp');
-                } else if (!hasContent && hasThink && (Date.now() - streamStartTs) > 6000) {
-                    dscWaitHintShow('think');
+                    dscWaitHintShow();
                 } else {
                     dscWaitHintClear();
                 }

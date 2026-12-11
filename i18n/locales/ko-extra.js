@@ -587,4 +587,6 @@ I18N.add('ko',`
     リレー|릴레이
     音声|오디오
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key 설정됨 · DeepSeek 모델: {0}
+    ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key 미설정
+
 `);

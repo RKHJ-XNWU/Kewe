@@ -584,4 +584,10 @@ I18N.add('ja',`
     リレー|リレー
     音声|音声
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}
+    ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key 未設定
+
+    機能を検索|機能を検索
+    一致する機能がありません|一致する機能がありません
+    検索をクリア|検索をクリア
+
 `);

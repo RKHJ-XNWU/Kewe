@@ -587,4 +587,6 @@ I18N.add('fr',`
     リレー|Relais
     音声|Audio
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ Clé API DeepSeek définie · Modèle DeepSeek : {0}
+    ⚠️ DeepSeek API Key 未設定|⚠️ Clé API DeepSeek non définie
+
 `);

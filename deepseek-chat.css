@@ -482,7 +482,7 @@
 .dsc-usage-chip .ic { font-size: 0.72rem; opacity: 0.8; }
 .dsc-usage-chip b { color: #475569; font-weight: 700; }
 .dsc-usage-chip .dsc-usage-sep { color: #cbd5e1; margin: 0 1px; }
-.dsc-usage-chip .dsc-usage-hit { color: #1d6fb8; font-weight: 700; }
+.dsc-usage-chip .dsc-usage-hit { color: #16a34a; font-weight: 800; text-shadow: 0 0 6px rgba(34,197,94,0.5), 0 1px 0 rgba(20,83,45,0.35); }
 .dsc-usage-chip .dsc-usage-miss { color: #d97706; font-weight: 700; }
 .dsc-usage-chip .dsc-usage-out { color: #4f46e5; font-weight: 700; }
 
@@ -1174,6 +1174,25 @@
     font-size: 0.8rem;
     font-weight: 700;
 }
+/* ============ 流式段落增量渲染容器 ============ */
+/* ★ dscRenderStream 生成的两层结构：
+     .dsc-md-blocks  -> 已完成段落，每段一个 .dsc-md-block，
+                        只在该段文字真正变化时重建；
+     .dsc-md-tail    -> 尚未完成的尾部，纯文本，每帧只改 textContent。
+   尾部必须 pre-wrap，否则文字里的 \n 不生效，
+   段落会挤成一行；且要保留字间空白。 */
+.dsc-msg-bubble .dsc-md-blocks { display: block; }
+.dsc-msg-bubble .dsc-md-block { display: block; }
+.dsc-msg-bubble .dsc-md-block:last-child > *:last-child { margin-bottom: 0; }
+.dsc-msg-bubble .dsc-md-tail {
+    display: inline;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+/* 段落容器内部不产生额外边距，避免增量段落与原段落间距不一致 */
+.dsc-msg-bubble .dsc-md-blocks > .dsc-md-block > p:first-child { margin-top: 0; }
+
 /* ============ 性能パッチ ============ */
 .dsc-messages {
     /* ブラウザにこの層を分離させ、ページの他の部分と相互に再レイアウトを誘発しないようにする */
@@ -2978,10 +2997,13 @@ label[for],
     color: #64748b;
 }
 #dscSettingsOverlay .dsc-status.ok {
-    background: linear-gradient(135deg, #eff6ff, #dbeafe);
-    border-color: #22c55e;
-    color: #14507f;
-    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35);
+    background: linear-gradient(135deg, #ecfdf5, #d1fae5);
+    border-color: #a7f3d0;
+    color: #065f46;
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 0.75rem;
+    box-shadow: none;
 }
 #dscSettingsOverlay .dsc-status.err {
     background: linear-gradient(135deg, #fef2f2, #fee2e2);

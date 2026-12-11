@@ -587,4 +587,6 @@ I18N.add('ru',`
     リレー|Релей
     音声|Аудио
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key задан · Модель DeepSeek: {0}
+    ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key не задан
+
 `);
