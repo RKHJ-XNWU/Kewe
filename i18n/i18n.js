@@ -69,7 +69,7 @@
     var missing = Object.create(null);   // src -> 出現回数
     var translatedNodes = [];            // 翻訳済みテキストノード（原文復元用）
     var translatedAttrs = [];            // 翻訳済み属性（原値復元用）
-    var ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'data-tip'];
+    var ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'data-tip', 'label'];
 
     // 文単位（句点で終わる／長すぎる）テキストは部分一致の対象外。
     // 断片置換が 1 文を分解して「半訳・半原文」の混排になるのを防ぐ。
@@ -378,7 +378,7 @@
         });
         var n;
         while ((n = walker.nextNode())) translateTextNode(n);
-        var els = root.querySelectorAll ? root.querySelectorAll('[placeholder],[title],[aria-label],[alt],[data-tip]') : [];
+        var els = root.querySelectorAll ? root.querySelectorAll('[placeholder],[title],[aria-label],[alt],[data-tip],[label]') : [];
         for (var i = 0; i < els.length; i++) translateElementAttrs(els[i]);
     }
 

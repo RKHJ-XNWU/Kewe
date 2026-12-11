@@ -1622,3 +1622,31 @@ I18N.add('fr', {
     "通话记录保存失败：{0}": "Échec de l'enregistrement de l'appel : {0}",
     "通话记录格式无效：需要五段并以 | 结尾": "Format d'enregistrement d'appel invalide : cinq champs terminés par |"
 });
+
+// ------------------------------------------------------------------
+// 下拉模型分组标题（optgroup[label]）
+// ------------------------------------------------------------------
+I18N.add('ja', {
+    "DeepSeek 公式モデル": "DeepSeek 公式モデル",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "リレーモデル · sta1n.ai（OpenAI 互換）"
+});
+I18N.add('zh', {
+    "DeepSeek 公式モデル": "DeepSeek 官方模型",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "中转站 · sta1n.ai（OpenAI 兼容）"
+});
+I18N.add('en', {
+    "DeepSeek 公式モデル": "Official DeepSeek models",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "Relay · sta1n.ai (OpenAI-compatible)"
+});
+I18N.add('ko', {
+    "DeepSeek 公式モデル": "DeepSeek 공식 모델",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "릴레이 · sta1n.ai (OpenAI 호환)"
+});
+I18N.add('ru', {
+    "DeepSeek 公式モデル": "Официальные модели DeepSeek",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "Ретранслятор · sta1n.ai (совместим с OpenAI)"
+});
+I18N.add('fr', {
+    "DeepSeek 公式モデル": "Modèles officiels DeepSeek",
+    "リレーモデル · sta1n.ai（OpenAI 互換）": "Relais · sta1n.ai (compatible OpenAI)"
+});
