@@ -5694,6 +5694,11 @@
         var fileIds = (typeof window.dsGetAttachedFileIds === 'function') ? window.dsGetAttachedFileIds() : [];
         if (!content && fileIds.length === 0) { toast('メッセージを入力するかファイルを添付してください', 'info'); return; }
 
+        if (window.__dsDevToolsReady) await window.__dsDevToolsReady;
+        if (window.__dsDevToolsWaitForPersistence) {
+            await window.__dsDevToolsWaitForPersistence();
+        }
+
         if (!state.currentSessionId) {
             try {
                 var res0 = await fetch('/api/ds-chat/sessions', {

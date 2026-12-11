@@ -22,6 +22,7 @@
 //   原文件重命名为 inject_prompts.sts.migrated.bak，不丢数据。
 // ============================================================
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'ds_crypto.dart';
@@ -33,6 +34,7 @@ String get dsDevToolsDir => '$dsChatDir/devtools';
 String get dsInjectPromptsDir => '$dsDevToolsDir/prompts';
 String get dsLegacyInjectPromptsFile => '$dsDevToolsDir/inject_prompts.sts';
 String get dsInjectPromptsMarker => '$dsDevToolsDir/.prompts_initialized';
+String get dsActiveInjectPromptsFile => '$dsDevToolsDir/active_prompt_ids.json';
 
 /// 兼容旧代码里的路径名：现在指向旧聚合文件，仅用于迁移。
 String get dsInjectPromptsFile => dsLegacyInjectPromptsFile;
@@ -209,6 +211,42 @@ List<String> getDsInjectPromptsContents() {
     if (c.isNotEmpty) out.add(c);
   }
   return out;
+}
+
+List<String> readDsActiveInjectPromptIds() {
+  final file = File(dsActiveInjectPromptsFile);
+  if (!file.existsSync()) return <String>[];
+  try {
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! List) return <String>[];
+    return decoded
+        .whereType<String>()
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+  } catch (e) {
+    logp('❌ 读取外部注入状态失败: $e');
+    return <String>[];
+  }
+}
+
+bool saveDsActiveInjectPromptIds(List<String> ids) {
+  try {
+    ensureDir(dsDevToolsDir);
+    final validIds = readDsInjectPrompts().map((p) => p.id).toSet();
+    final uniqueIds = ids
+        .map((id) => id.trim())
+        .where((id) => validIds.contains(id))
+        .toSet()
+        .toList();
+    File(dsActiveInjectPromptsFile)
+        .writeAsStringSync(jsonEncode(uniqueIds), flush: true);
+    return true;
+  } catch (e) {
+    logp('❌ 保存外部注入状态失败: $e');
+    return false;
+  }
 }
 
 // ------------------------------------------------------------
@@ -427,6 +465,46 @@ Future<void> handleDsDevToolsPrompts(HttpRequest req) async {
         deleteDsInjectPromptFile(p);
       }
       await jsonResponse(res, 200, {'success': true});
+      return;
+
+    default:
+      await errJson(res, 405, 'Method not allowed');
+  }
+}
+
+Future<void> handleDsDevToolsActivePrompts(HttpRequest req) async {
+  final res = req.response;
+  switch (req.method) {
+    case 'GET':
+      final file = File(dsActiveInjectPromptsFile);
+      await jsonResponse(res, 200, {
+        'ids': readDsActiveInjectPromptIds(),
+        'initialized': file.existsSync(),
+      });
+      return;
+
+    case 'POST':
+      Map<String, dynamic> body;
+      try {
+        body = await readJsonBody(req);
+      } catch (_) {
+        await errJson(res, 400, '无效的请求体');
+        return;
+      }
+      final rawIds = body['ids'];
+      if (rawIds is! List || rawIds.any((id) => id is! String)) {
+        await errJson(res, 400, '提示词 ID 列表无效');
+        return;
+      }
+      final ids = rawIds.cast<String>();
+      if (!saveDsActiveInjectPromptIds(ids)) {
+        await errJson(res, 500, '注入状态保存失败');
+        return;
+      }
+      await jsonResponse(res, 200, {
+        'success': true,
+        'ids': readDsActiveInjectPromptIds(),
+      });
       return;
 
     default:

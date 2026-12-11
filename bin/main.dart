@@ -184,6 +184,7 @@ void registerRoutes() {
 
   // ---------- 开发者工具 ----------
   _register('/api/ds-devtools/prompts', handleDsDevToolsPrompts);
+  _register('/api/ds-devtools/active-prompts', handleDsDevToolsActivePrompts);
   _register(
       '/api/ds-devtools/prompts/batch-delete', handleDsDevToolsBatchDelete);
 

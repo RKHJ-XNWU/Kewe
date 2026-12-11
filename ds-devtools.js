@@ -19,6 +19,9 @@
     }
     var MENU_ENTRY_ID = 'dsdtMenuEntry';
     var STORAGE_KEY = 'dsdt_active_inject_ids';
+    var activeSaveQueue = Promise.resolve();
+    window.__dsDevToolsReady = Promise.resolve();
+    window.__dsDevToolsWaitForPersistence = function () { return activeSaveQueue; };
 
     var state = {
         prompts: [],
@@ -27,7 +30,8 @@
         checkedIds: {},
         editingId: null,
         inListMode: false,
-        loaded: false
+        loaded: false,
+        activeStateReady: false
     };
 
     function $(id) { return document.getElementById(id); }
@@ -77,7 +81,7 @@
     }
 
     // ============================================================
-    // 注入状態を localStorage に永続化（id のみ保存し、サーバーに注入内容を知られないようにする）
+    // サーバー側にアカウント単位で保存し、localStorage は旧状態の移行用に残す。
     // ============================================================
     function loadActiveIds() {
         try {
@@ -93,10 +97,19 @@
     }
 
     function saveActiveIds() {
+        var ids = Object.keys(state.activeIds);
         try {
-            localStorage.setItem(STORAGE_KEY,
-                JSON.stringify(Object.keys(state.activeIds)));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
         } catch (e) {}
+        activeSaveQueue = activeSaveQueue.catch(function () {})
+            .then(function () {
+                return api('POST', API_BASE + '/active-prompts', { ids: ids });
+            })
+            .catch(function (e) {
+                console.error('[DSDT] 注入状態をサーバーへ保存できませんでした', e);
+                toast(T('注入状態をサーバーへ保存できませんでした：{0}', e.message), 'error');
+            });
+        return activeSaveQueue;
     }
 
     // 既に存在しないプロンプトの注入状態を整理
@@ -548,6 +561,10 @@
     // ダイアログ制御
     // ============================================================
     function openModal() {
+        if (!state.activeStateReady) {
+            window.__dsDevToolsReady.then(openModal);
+            return;
+        }
         ensureModal();
         var overlay = $('dsdtOverlay');
         if (!overlay) return;
@@ -609,19 +626,46 @@
     // 初始化
     // ============================================================
     function bootstrap() {
-        state.activeIds = loadActiveIds();
-
-        // 注入済みのプロンプトがあれば、先にプロンプト一覧を取得しておき、
-        // これにより window.__dsDevToolsGetInjectedContents() が内容を取得できる
-        if (Object.keys(state.activeIds).length > 0) {
-            api('GET', API_BASE + '/prompts').then(function (data) {
-                state.prompts = data.prompts || [];
-                state.loaded = true;
-                pruneActiveIds();
-                console.log('[DSDT] 注入状態を復元 ' +
-                    Object.keys(state.activeIds).length + ' 件');
-            }).catch(function () {});
-        }
+        var localIds = loadActiveIds();
+        window.__dsDevToolsReady = api('GET', API_BASE + '/active-prompts')
+            .then(function (saved) {
+                var ids = Array.isArray(saved.ids) ? saved.ids : [];
+                if (saved.initialized) {
+                    state.activeIds = {};
+                    ids.forEach(function (id) { if (id) state.activeIds[id] = true; });
+                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(ids)); } catch (e) {}
+                } else {
+                    state.activeIds = localIds;
+                    if (Object.keys(localIds).length > 0) return saveActiveIds();
+                }
+            })
+            .then(function () {
+                if (Object.keys(state.activeIds).length === 0) return null;
+                return api('GET', API_BASE + '/prompts').then(function (data) {
+                    state.prompts = data.prompts || [];
+                    state.loaded = true;
+                    pruneActiveIds();
+                    console.log('[DSDT] 注入状態を復元 ' +
+                        Object.keys(state.activeIds).length + ' 件');
+                });
+            })
+            .catch(function (e) {
+                state.activeIds = localIds;
+                console.error('[DSDT] 注入状態の同期に失敗しました', e);
+                toast(T('注入状態の同期に失敗しました：{0}', e.message), 'error');
+                if (Object.keys(state.activeIds).length === 0) return null;
+                return api('GET', API_BASE + '/prompts').then(function (data) {
+                    state.prompts = data.prompts || [];
+                    state.loaded = true;
+                    pruneActiveIds();
+                }).catch(function (loadError) {
+                    console.error('[DSDT] 注入プロンプトの読み込みに失敗しました', loadError);
+                });
+            });
+        window.__dsDevToolsReady = window.__dsDevToolsReady.then(function () {
+            state.activeStateReady = true;
+        });
+        return window.__dsDevToolsReady;
     }
 
     function init() {
