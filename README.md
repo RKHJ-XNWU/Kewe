@@ -14,7 +14,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 最新源码同步（2026-12-12）
 
-本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示三项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 中 `deepseek-chat.css` 与 `deepseek-chat.js` 的缓存版本均为 `20261212-hit1`。
+本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 中 `deepseek-chat.css` 与 `deepseek-chat.js` 的缓存版本均为 `20261212-toastmode1`。
 
 ### 流式渲染
 
@@ -30,8 +30,17 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - **3 列起进入宽列布局**：`.dsc-tbl-fit` 生效，`th/td` 最小宽 300px；2 列及以下为普通表格，最小宽 230px、首列 6em。两者共同项：`table-layout: auto`、`vertical-align: middle`、正文 15px / 行高 1.5、表头 13px。短内容格不再贴顶留出大块空白。
 - **横向滚动只发生在表格内**：`.dsc-table-scroll` 设 `overflow-x: auto`、`overscroll-behavior-x: contain`、`touch-action: pan-x pan-y`，滚到两端不触发浏览器返回手势；页面自身不横向溢出。滚动条通过 `scrollbar-width: none` 与 `::-webkit-scrollbar` 隐藏——横滑时冒出的灰条会盖住最后一行；滑动能力本身保留。
 - **滑动提示条**：溢出的表格在表头上方与表格底部各显示一条 `←　左右滑动查看全部内容　→`（六语）；表头那条由 `.dsc-table-wrap::before` 渲染，底条由 `.dsc-tbl-hint-bot` 节点承载。未溢出的表格两条都不出现。打印时两条都隐藏。
-- **行内代码为 GitHub 风格**：`rgba(175,184,193,.34)` 半透明灰底、`#1f2328` 字、6px 圆角、1px 灰内描边、等宽字体栈，文字对比度 12.7:1。公式格内代码底色加深一档 `rgba(175,184,193,.42)`。表格内外同一套规则，不再分两套。
+- **行内代码为暖米色标记**：底 `#f2e8cf`、字 `#57471f`、字重 600、6px 圆角、1px 内描边 `rgba(87,71,31,.28)`，左侧 3px 竖条 `rgba(87,71,31,.45)` 由 `linear-gradient` 绘制、不占布局宽度。走色相通道而非亮度堆砌：页面与表格是冷白冷灰，米色饱和度仅 14.5%，明度差 1.22:1，但红>绿>蓝的暖色倾向与周围冷色相反，四个通道（色相 / 边界 / 字重 / 形状）同时产生差异。文字对比度 7.40:1。公式格内代码底色加深一档 `#ecdfc0`、竖条 `.5`。表格内外同一套规则，另加 `.dsc-table-wrap code` 基础规则使其不依赖气泡容器。
 - **代码块长行自动换行**：`pre` 改 `white-space: pre-wrap` 加 `overflow-wrap: anywhere`，390px 宽下长行溢出从 319px 降到 0，不再需要左右拖动。
+
+### 吐司通知
+
+- **两套互斥模式，由配置项决定**：`localStorage` 键 `dsc_toast_mode`，取值 `unified`（默认关闭）或 `status`（默认值）。运行时由 `dscToastModeApply` 写到 `<html>` 的 `dsc-toast-mode-unified` / `dsc-toast-mode-status` 类名上，样式只按类名分支，两套规则不会叠加。可用 `window.dscToastMode()` 读取、`window.dscToastModeSet('unified')` 切换；传入非法值会被拒绝并保持原模式。
+- **模式一 · 统一样式**：成功 / 信息 / 警告 / 错误四种状态底色、文字色、边框色完全相同（白底 `#ffffff`、`#1f2937` 字、`#e5e7eb` 边），完全靠文案传递信息。
+- **模式二 · 状态色**：成功绿 `#dcfce7` / 信息浅蓝 `#e0f2fe` / 警告黄 `#fef3c7` / 错误红 `#fee2e2`，文字对比度 7.79–8.30 : 1，达 WCAG AAA 正文标准。此前项目只有 success / error / info 三色且缺 warning，本轮补齐。
+- **深色页适配**：两个固定深色页面（最大输出核心 / 上下文窗口）打开时，`dscToastOnDark()` 在吐司创建那一刻判定，命中则追加 `on-dark` 类，改用深色面（如成功 `#14532d` 底 + `#4ade80` 边 + `#dcfce7` 字），对比度 8.15–8.35 : 1；并额外加 `0 8px 28px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06)`，轮廓不融背景。
+- **新增 `warning` 类型**：`.dsc-toast.warning` 黄 `#fef3c7` / `#713f12`。
+- **不擅自混用**：统一模式下不会自动补状态色，状态色模式下不会全部改灰。
 
 ### 设置弹窗
 

@@ -1082,11 +1082,53 @@
         });
     }
 
+    // ── 吐司模式配置（两套互斥，由配置项决定，运行中不混用） ──
+    //   unified 统一样式：状态不靠颜色区分，只靠文案
+    //   status  状态色  ：成功绿 / 信息浅蓝 / 警告黄 / 错误红
+    var DSC_TOAST_MODE_KEY = 'dsc_toast_mode';
+    var DSC_TOAST_MODES = ['unified', 'status'];
+    var DSC_TOAST_MODE_DEFAULT = 'status';
+
+    function dscToastMode() {
+        var v = '';
+        try { v = String(localStorage.getItem(DSC_TOAST_MODE_KEY) || ''); } catch (e) {}
+        return DSC_TOAST_MODES.indexOf(v) >= 0 ? v : DSC_TOAST_MODE_DEFAULT;
+    }
+
+    function dscToastModeApply(mode) {
+        var root = document.documentElement;
+        if (!root) return;
+        root.classList.remove('dsc-toast-mode-unified', 'dsc-toast-mode-status');
+        root.classList.add('dsc-toast-mode-' + mode);
+    }
+
+    function dscToastModeSet(mode) {
+        if (DSC_TOAST_MODES.indexOf(mode) < 0) return dscToastMode();
+        try { localStorage.setItem(DSC_TOAST_MODE_KEY, mode); } catch (e) {}
+        dscToastModeApply(mode);
+        return mode;
+    }
+
+    // 深色页判定：输出核心 / 上下文窗口打开时吐司贴在深色面上，
+    // 必须在创建那一刻切到深色面样式，否则浅底在暗遮罩里发白、深底又会融进背景。
+    function dscToastOnDark() {
+        var ov = document.querySelector('.dsc-cc-overlay.open');
+        if (!ov) return false;
+        var cs = window.getComputedStyle(ov);
+        if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
+        if (!ov.getClientRects || ov.getClientRects().length === 0) return false;
+        return !!ov.querySelector('.dsc-cc-dialog');
+    }
+
+    dscToastModeApply(dscToastMode());
+    window.dscToastMode = dscToastMode;
+    window.dscToastModeSet = dscToastModeSet;
+
     function toast(msg, type) {
         var wrap = $('dscToastWrap');
         if (!wrap) { console.log('[DSC]', msg); return; }
         var el = document.createElement('div');
-        el.className = 'dsc-toast ' + (type || '');
+        el.className = 'dsc-toast ' + (type || '') + (dscToastOnDark() ? ' on-dark' : '');
         el.textContent = type === 'error' ? dscLocalizeError(msg) : dscT(msg);
         wrap.appendChild(el);
         setTimeout(function () { el.remove(); }, 2600);
@@ -1098,7 +1140,7 @@
         var wrap = $('dscToastWrap');
         if (!wrap) { console.log('[DSC]', msg); return { el: null, setText: function () {}, close: function () {} }; }
         var el = document.createElement('div');
-        el.className = 'dsc-toast persist ' + (type || '');
+        el.className = 'dsc-toast persist ' + (type || '') + (dscToastOnDark() ? ' on-dark' : '');
         el.textContent = dscT(msg);
         wrap.appendChild(el);
         var closed = false;

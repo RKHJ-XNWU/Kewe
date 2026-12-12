@@ -247,7 +247,7 @@
 .dsc-msg-bubble a:hover, .dsc-msg-translation a:hover { color: #3730a3; background: rgba(79, 70, 229, 0.08); border-bottom-style: solid; }
 .dsc-msg-bubble blockquote, .dsc-msg-translation blockquote { border-left: 3px solid #c7d2fe; background: linear-gradient(90deg, rgba(79, 70, 229, 0.05) 0%, transparent 100%); padding: 10px 16px; margin: 0.85em 0; color: #4b5563; font-style: italic; border-radius: 0 10px 10px 0; line-height: 1.75; }
 .dsc-msg-bubble blockquote p:last-child, .dsc-msg-translation blockquote p:last-child { margin-bottom: 0; }
-.dsc-msg-bubble code, .dsc-msg-translation code { background: rgba(175, 184, 193, 0.34); padding: 0.18em 0.42em; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em; font-weight: 500; letter-spacing: 0; color: #1f2328; border: 0; box-shadow: inset 0 0 0 1px rgba(31, 35, 40, 0.12); -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+.dsc-msg-bubble code, .dsc-msg-translation code { background: linear-gradient(to right, rgba(87, 71, 31, 0.45) 0 3px, #f2e8cf 3px 100%); padding: 0.18em 0.42em 0.18em calc(0.42em + 3px); border-radius: 6px; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em; font-weight: 600; letter-spacing: 0; color: #57471f; border: 0; box-shadow: inset 0 0 0 1px rgba(87, 71, 31, 0.28); -webkit-box-decoration-break: slice; box-decoration-break: slice; }
 .dsc-msg-bubble pre, .dsc-msg-translation pre { background: #f8f9fb; padding: 14px 16px; border-radius: 12px; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; margin: 0.85em 0; border: 1px solid #e5e7eb; font-size: 0.83rem; line-height: 1.7; position: relative; }
 .dsc-msg-bubble pre::-webkit-scrollbar, .dsc-msg-translation pre::-webkit-scrollbar { height: 5px; }
 .dsc-msg-bubble pre::-webkit-scrollbar-thumb, .dsc-msg-translation pre::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
@@ -401,10 +401,15 @@
 .dsc-table-wrap td.is-num { text-align: left; font-variant-numeric: tabular-nums; }
 /* 表底汇总行：浅底 + 600 字重 + 深顶线，与表身明确分层 */
 .dsc-table-wrap tfoot td { background: #f6f8fa; font-weight: 600; color: #24292f; border-top: 1px solid #d0d7de; }
+/* 表格内行内代码：不依赖外层气泡容器，自身带暖米色底与左侧竖条 */
+.dsc-table-wrap code { background: linear-gradient(to right, rgba(87, 71, 31, 0.45) 0 3px, #f2e8cf 3px 100%); color: #57471f; font-weight: 600; padding-left: calc(0.42em + 3px); border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(87, 71, 31, 0.28); }
 /* 公式格内若再嵌代码，保持与公式格同底，不叠第二层底色 */
 .dsc-table-wrap td.is-math code, .dsc-table-wrap td:has(.mjx-container) code {
-    background: rgba(175, 184, 193, 0.42);
-    color: #1f2328;
+    background: linear-gradient(to right, rgba(87, 71, 31, 0.5) 0 3px, #ecdfc0 3px 100%);
+    color: #57471f;
+    font-weight: 600;
+    padding-left: calc(0.42em + 3px);
+    box-shadow: inset 0 0 0 1px rgba(87, 71, 31, 0.34);
 }
 
 /* 移动端：任何列数都保持表格形态，且一律横排阅读。
@@ -446,7 +451,7 @@
     /* 表内行内代码收窄一档：13px/1px 4px 的胶囊在窄列里是「原子块」，
        一行放不下就整块换行，导致行尾大片留白（实测行宽填充率仅 50%）。
        12px/1px 2px 后同样内容行数由 10 降到 8，行宽填充率 68%。 */
-    .dsc-table-wrap code { font-size: 12px; padding: 1px 2px; word-break: normal; }
+    .dsc-table-wrap code { font-size: 12px; padding: 2px 5px 2px 8px; word-break: normal; border-radius: 5px; }
     /* 交替行底色：横向扫读时把同一行的各格连成一条 */
     .dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfc; }
 }
@@ -805,6 +810,41 @@
 .dsc-toast.success { border-color: #bfdbfe; color: #1d6fb8; background: #eff6ff; }
 .dsc-toast.error { border-color: #fecaca; color: #dc2626; background: #fef2f2; }
 .dsc-toast.info { border-color: #c7d2fe; color: #4f46e5; background: #eef2ff; }
+.dsc-toast.warning { border-color: #fcd34d; color: #713f12; background: #fef3c7; }
+
+/* ── 吐司互动信号：双模式互斥 ─────────────────────────────────
+   模式由配置项 dsc_toast_mode 决定（unified / status），运行时写到
+   html 上的类名，样式只按该类名分支，两套规则不会叠加：
+     html.dsc-toast-mode-unified  统一样式：全部同外观，只靠文案传递信息
+     html.dsc-toast-mode-status   状态色：成功绿 / 信息浅蓝 / 警告黄 / 错误红
+   .on-dark 由 JS 在吐司创建时判定（两个固定深色页面打开中），
+   保证吐司落在深色底上时不发白刺眼、也不与背景融在一起。
+   ─────────────────────────────────────────────────────────── */
+
+/* 模式一 · 统一：抹平所有状态色 */
+html.dsc-toast-mode-unified .dsc-toast,
+html.dsc-toast-mode-unified .dsc-toast.success,
+html.dsc-toast-mode-unified .dsc-toast.error,
+html.dsc-toast-mode-unified .dsc-toast.info,
+html.dsc-toast-mode-unified .dsc-toast.warning {
+    background: #ffffff;
+    border-color: #e5e7eb;
+    color: #1f2937;
+}
+
+/* 模式二 · 状态色 */
+html.dsc-toast-mode-status .dsc-toast.success { background: #dcfce7; border-color: #86efac; color: #14532d; }
+html.dsc-toast-mode-status .dsc-toast.info    { background: #e0f2fe; border-color: #7dd3fc; color: #0c4a6e; }
+html.dsc-toast-mode-status .dsc-toast.warning { background: #fef3c7; border-color: #fcd34d; color: #713f12; }
+html.dsc-toast-mode-status .dsc-toast.error   { background: #fee2e2; border-color: #fca5a5; color: #7f1d1d; }
+
+/* 深色页面（最大输出核心 / 上下文窗口）打开时：深色面 + 亮字 + 亮环 */
+.dsc-toast.on-dark { box-shadow: 0 8px 28px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .06); }
+html.dsc-toast-mode-unified .dsc-toast.on-dark { background: #1e293b; border-color: #64748b; color: #f1f5f9; }
+html.dsc-toast-mode-status .dsc-toast.on-dark.success { background: #14532d; border-color: #4ade80; color: #dcfce7; }
+html.dsc-toast-mode-status .dsc-toast.on-dark.info    { background: #0c4a6e; border-color: #38bdf8; color: #e0f2fe; }
+html.dsc-toast-mode-status .dsc-toast.on-dark.warning { background: #78350f; border-color: #fbbf24; color: #fef3c7; }
+html.dsc-toast-mode-status .dsc-toast.on-dark.error   { background: #7f1d1d; border-color: #f87171; color: #fee2e2; }
 @keyframes dscToastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes dscToastOut { from { opacity: 1; } to { opacity: 0; transform: translateY(-6px); } }
 
