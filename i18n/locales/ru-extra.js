@@ -589,4 +589,6 @@ I18N.add('ru',`
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key задан · Модель DeepSeek: {0}
     ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key не задан
 
+項目|Пункт
+内容|Содержание
 `);

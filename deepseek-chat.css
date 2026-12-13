@@ -273,14 +273,13 @@
 }
 /* 横滑容器：宽表与超长公式在表格内部滚动，页面本身不横向溢出 */
 .dsc-table-scroll {
-    overflow-x: auto;
+    /* 不横向滚动：表格一律压进容器宽度，溢出由折行与分档字号消化。
+       客户最终决定：宁可字小、宁可多折几行，也不出现左右滑动。 */
+    overflow-x: hidden;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
-    touch-action: pan-x pan-y;
-    /* 滚动条不显示：横滑时出现的灰条会盖住表格最后一行，观感突兀。
-       滑动能力本身保留（overflow-x:auto + touch-action），只是条不见；
-       是否可滑由顶部/底部提示条告知，不依赖滚动条。 */
+    touch-action: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
 }
@@ -353,7 +352,10 @@
 .dsc-table-wrap table {
     border-collapse: collapse;
     display: table;
+    table-layout: fixed;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     background: #ffffff;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -367,7 +369,7 @@
     text-align: left;
     vertical-align: middle;
     border: 0;
-    min-width: 4em;
+    min-width: 0;
     overflow-wrap: anywhere;
     word-break: break-word;
 }
@@ -412,49 +414,69 @@
     box-shadow: inset 0 0 0 1px rgba(87, 71, 31, 0.34);
 }
 
-/* 移动端：任何列数都保持表格形态，且一律横排阅读。
-   历史问题：3 列及以下的表格沿用桌面规则（width:100% 压进屏宽 + min-width:7em），
-   360-412px 屏上每列仅约 118px，14px 字号下每行 7-8 个汉字，读起来就是竖排条。
-   现在统一：正常阅读字号（正文 15px、表头 13px）+ 列宽下限 230px（首列 6em），
-   表格按内容自然变宽，超出屏幕的部分由 .dsc-table-scroll 横滑承载。
-   列宽下限的依据：230px 内容宽在 15px 字号下每行约 15 个汉字，属正常横排行长；
-   实测（390px 视口）长格折行数比 200px 再降约四分之一，整行高 155.5px。
-   垂直对齐用 middle：行高由该行最高的单元格决定，内容少的格用 top 会把空白
-   全堆在文字下方（「漏了一块」），middle 让空白上下均分。
-   min-width: 100% 保证内容少时仍铺满容器，不出现半张表留白。 */
+/* 移动端：表格压进屏幕宽度，一律不横向滚动，全部文字可见。
+   决定来源：客户最终要求——宁可字号变小、宁可多折几行，也不要左右滑动。
+   做法：
+   1) .dsc-table-scroll 与 table 都不产生横向溢出，表格宽度恒等于容器宽度；
+   2) 单元格 min-width 归零 + overflow-wrap: anywhere，路径、哈希、模型 ID 在格内断开；
+   3) 3 列及以上整表等比缩放（zoom），保持多列形态与 14px 逻辑字号，
+      每行 8–10 个汉字，文字恒为横排，缩放后视觉宽度等于容器宽；
+   4) 2 列表格不缩放，首列 30%，把宽度留给内容列。 */
 @media (max-width: 767px) {
-    /* 全部列数统一一套：正常阅读字号 + 列宽下限 + 表内横滑，不再按列数切方案。
-       3 列表格此前沿用桌面规则（width:100% + min-width:7em），360px 屏上每列约 118px，
-       14px 字号下每行只有 7-8 个汉字，就是「竖排」观感的来源。
-       现在所有表格都按列宽下限自然变宽，超出屏幕的部分由 .dsc-table-scroll 横滑承载。 */
-    .dsc-table-wrap .dsc-table-scroll { overflow-x: auto; }
-    .dsc-table-wrap table { table-layout: auto; width: auto; min-width: 100%; font-size: 15px; }
+    .dsc-table-wrap .dsc-table-scroll { overflow-x: hidden; }
+    .dsc-table-wrap table {
+        table-layout: fixed;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        font-size: 14px;
+    }
     .dsc-table-wrap th, .dsc-table-wrap td {
-        min-width: 230px;
-        padding: 10px 12px;
-        font-size: 15px;
-        line-height: 1.5;
+        min-width: 0;
+        width: auto;
+        padding: 7px 7px;
+        font-size: 14px;
+        line-height: 1.45;
         letter-spacing: normal;
         white-space: normal;
-        word-break: normal;
-        overflow-wrap: break-word;
+        word-break: break-word;
+        overflow-wrap: anywhere;
         vertical-align: middle;
     }
-    .dsc-table-wrap th { font-size: 13px; font-weight: 600; padding: 10px 12px; }
-    /* 首列多为编号/标签，下限收到 6em；内容长时仍由 auto 布局自然加宽 */
-    .dsc-table-wrap th:first-child,
-    .dsc-table-wrap td:first-child { min-width: 6em; width: auto; }
-    /* 3 列及以上再加宽：列一多，230px 分到每列后长格仍会碎成短行；
-       300px 实测让纯文本每行约 22 个汉字、含行内代码的格每行约 15 个汉字 */
-    .dsc-table-wrap.dsc-tbl-fit th,
-    .dsc-table-wrap.dsc-tbl-fit td { min-width: 300px; }
-    /* 表内行内代码收窄一档：13px/1px 4px 的胶囊在窄列里是「原子块」，
-       一行放不下就整块换行，导致行尾大片留白（实测行宽填充率仅 50%）。
-       12px/1px 2px 后同样内容行数由 10 降到 8，行宽填充率 68%。 */
-    .dsc-table-wrap code { font-size: 12px; padding: 2px 5px 2px 8px; word-break: normal; border-radius: 5px; }
+    .dsc-table-wrap th { font-size: 12px; font-weight: 600; padding: 7px 7px; }
+    /* 两列表（项目/内容）首列是字段名，按 30% 分配，把宽度留给内容列：
+       均分时内容列只有 178px（约 12 个汉字/行），30% 后约 250px（17 个汉字/行） */
+    .dsc-table-wrap.dsc-tbl-c2 th:first-child,
+    .dsc-table-wrap.dsc-tbl-c2 td:first-child { width: 30%; }
+    /* 3 列及以上：整体等比缩放塞进容器，不改字号、不改列数、不改列结构。
+       zoom 只改变视觉尺寸，不改变表内比例，所以每行字数恒等于
+       「逻辑列宽 / 逻辑字号」：每列逻辑宽 111–138px、字号 14px，
+       即每行 8–10 个汉字，必然是横排；width 取 1/k，缩放后视觉宽正好等于容器宽，
+       因此不产生横向滚动。视觉字号 = 14 × k，最小档约 6.5px（客户已确认可接受）。 */
+    .dsc-table-wrap.dsc-tbl-c3 .dsc-table-scroll { zoom: .90; }
+    .dsc-table-wrap.dsc-tbl-c4 .dsc-table-scroll { zoom: .70; }
+    .dsc-table-wrap.dsc-tbl-c5 .dsc-table-scroll { zoom: .575; }
+    .dsc-table-wrap.dsc-tbl-c6 .dsc-table-scroll { zoom: .50; }
+    .dsc-table-wrap.dsc-tbl-c7 .dsc-table-scroll { zoom: .44; }
+    /* 3 列以上收窄内边距：把宽度让给文字而不是留白。
+       实测每行汉字数（逻辑列宽 − padding）÷ 字号：3 列 8.3、4 列 8.0、5 列 7.8、6 列 7.4、7 列 7.2 */
+    .dsc-table-wrap[class*="dsc-tbl-c"]:not(.dsc-tbl-c2) th,
+    .dsc-table-wrap[class*="dsc-tbl-c"]:not(.dsc-tbl-c2) td { padding: 5px 4px; }
+    /* 表内行内代码随正文字号缩放，不再固定 12px */
+    .dsc-table-wrap code { font-size: 0.94em; padding: 1px 3px 1px 6px; border-radius: 4px; }
+    /* 公式格同步缩放；等宽字形在 8-9px 下仍比宋体宽，故略收 */
+    .dsc-table-wrap td.is-math,
+    .dsc-table-wrap td:has(.mjx-container) { font-size: 0.9em; }
     /* 交替行底色：横向扫读时把同一行的各格连成一条 */
     .dsc-table-wrap tbody tr:nth-child(even) td { background: #fafbfc; }
 }
+/* 表格不再横向滚动：溢出全部靠折行与分档字号消化，横滑提示随之失效 */
+.dsc-table-wrap.dsc-tbl-scrollable { padding-top: 0; }
+.dsc-table-wrap.dsc-tbl-scrollable::before,
+.dsc-table-wrap.dsc-tbl-scrollable::after { display: none; }
+.dsc-tbl-hint-bot { display: none; }
+
+
 /* 打印/导出 PDF：展开滚动区，表头跨页重复 */
 @media print {
     .dsc-table-wrap { overflow: visible; box-shadow: none; }

@@ -589,4 +589,6 @@ I18N.add('zh',`
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key 已设置 · DeepSeek 模型：{0}
     ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key 未设置
 
+項目|项目
+内容|内容
 `);

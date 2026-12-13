@@ -589,4 +589,6 @@ I18N.add('fr',`
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ Clé API DeepSeek définie · Modèle DeepSeek : {0}
     ⚠️ DeepSeek API Key 未設定|⚠️ Clé API DeepSeek non définie
 
+項目|Élément
+内容|Contenu
 `);

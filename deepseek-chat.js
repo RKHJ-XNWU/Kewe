@@ -2335,8 +2335,13 @@
             rows.push(mdSplitRow(ln));
             j++;
         }
-        var fitCls = head.length >= 3 ? ' dsc-tbl-fit' : '';
-        var html = '<div class="dsc-table-wrap' + fitCls + '"><div class="dsc-table-scroll"><table><thead><tr>';
+        /* 列数类供 CSS 按列数分档字号：不横滑的前提下，列越多字越小，保证每列放得下字 */
+        var colN = head.length;
+        var colCls = ' dsc-tbl-c' + (colN > 7 ? 7 : colN);
+        /* 一律保持原多列表格形态，不改列数、不换结构：
+           窄屏由 CSS 给 zoom 系数 + JS 精确设宽，表内比例不变，
+           每行字数只由「逻辑列宽 / 逻辑字号」决定。 */
+        var html = '<div class="dsc-table-wrap' + colCls + '"><div class="dsc-table-scroll"><table><thead><tr>';
         for (var c = 0; c < head.length; c++) {
             html += '<th scope="col"' + (aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '') + '>' +
                 mdInline(head[c]) + '</th>';
@@ -3017,8 +3022,44 @@
         el.__dscBlockTexts = texts;
 
         if (tailEl.textContent !== tailText) tailEl.textContent = tailText;
+        dscFitTables(el);
         return true;
     }
+
+    /* 多列表格等比缩放：CSS 只给 zoom 系数，宽度必须用 px 精确设置。
+       Chromium 里 zoom 元素用百分比宽度会被自补偿（视觉宽 = 百分比 × 父宽，
+       zoom 被抵消），只有长度值才真正生效；故按容器实测宽除系数反推逻辑宽。
+       效果：表内比例不变（逻辑列宽 111–138px / 字号 14px → 每行 8–10 个汉字，横排），
+       缩放后视觉宽等于容器宽，不产生横向滚动。 */
+    var DSC_TBL_ZOOM = { 3: 0.90, 4: 0.70, 5: 0.575, 6: 0.50, 7: 0.44 };
+    function dscFitTables(root) {
+        var scope = (root && root.querySelectorAll) ? root : document;
+        var list = scope.querySelectorAll('.dsc-table-wrap[class*="dsc-tbl-c"]');
+        for (var i = 0; i < list.length; i++) {
+            var w = list[i];
+            var m = /dsc-tbl-c(\d+)/.exec(w.className || '');
+            if (!m) continue;
+            var sc = w.querySelector('.dsc-table-scroll');
+            if (!sc) continue;
+            /* 桌面且容器足够宽才不缩放；窄桌面/平板下容器仍可能只有 350px，
+               不缩放会让 5 列压到每列 70px（每行 3 个字），所以一并缩放 */
+            var wide = window.innerWidth > 767 && w.clientWidth >= 520;
+            var k = wide ? 0 : DSC_TBL_ZOOM[Math.min(7, parseInt(m[1], 10))];
+            if (!k) { sc.style.zoom = ''; sc.style.width = ''; continue; }
+            var avail = w.clientWidth;
+            if (!avail) { sc.style.zoom = ''; sc.style.width = ''; continue; }
+            sc.style.zoom = String(k);
+            sc.style.width = Math.floor(avail / k) + 'px';
+        }
+    }
+    window.dscFitTables = dscFitTables;
+    (function () {
+        var t = null;
+        window.addEventListener('resize', function () {
+            if (t) clearTimeout(t);
+            t = setTimeout(function () { dscFitTables(document); }, 150);
+        }, { passive: true });
+    })();
 
     // 测试入口
     window.dscRenderStream = dscRenderStream;

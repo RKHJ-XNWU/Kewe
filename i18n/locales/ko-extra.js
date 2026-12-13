@@ -589,4 +589,6 @@ I18N.add('ko',`
     ✅ DeepSeek API Key 設定済み · DeepSeek モデル：{0}|✅ DeepSeek API Key 설정됨 · DeepSeek 모델: {0}
     ⚠️ DeepSeek API Key 未設定|⚠️ DeepSeek API Key 미설정
 
+項目|항목
+内容|내용
 `);
