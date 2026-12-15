@@ -1,5 +1,5 @@
 // ============================================================
-// stream_pacer.dart —— 流式接收侧：限流积压检测 + 平滑分发
+// stream_pacer.dart —— 流式接收侧：突发积压检测 + 平滑分发
 //
 // 只负责「收到之后怎么分发给渲染层」，不参与请求构造。
 // 请求参数 stream 恒为 true，不降级、不改模型、不改计费口径。
@@ -127,7 +127,7 @@ class DsStreamPacer {
   int get budgetExhausted => _budgetExhausted;
   int get floodCount => _floodCount;
 
-  /// 是否出现过限流积压特征。
+  /// 是否出现过积压特征（上游停顿 / 批量包 / 窗口涌入）。
   bool get throttled =>
       _stallCount > 0 ||
       _burstCount > 0 ||
@@ -149,7 +149,7 @@ class DsStreamPacer {
     _lastGap = gap;
     if (gap >= stallMs) {
       _stallCount++;
-      onAlert?.call('⏸ 上游停顿 ${gap}ms 后恢复下发，判定为限流积压，开始平滑');
+      onAlert?.call('⏸ 上游停顿 ${gap}ms 后恢复下发，按突发积压平滑下发（非限流）');
     }
     return gap;
   }
@@ -185,7 +185,7 @@ class DsStreamPacer {
       } else if (flood) {
         _floodCount++;
         onAlert?.call('🌊 ${span}ms 内累计 $winChars 字（$ratePerSec 字/秒，'
-            '阈值 $rateMinCharsPerSec 字/秒），判定为限流积压涌入，切片平滑下发');
+            '阈值 $rateMinCharsPerSec 字/秒），按突发积压切片平滑下发');
       }
     }
 
@@ -273,8 +273,8 @@ class DsStreamPacer {
 
   /// 一行摘要，供调用方在流结束时打日志。
   String summary() {
-    if (!throttled) return '正常流式，无限流积压特征';
-    return '限流积压特征: 停顿 $_stallCount 次 / 批量包 $_burstCount 次 / '
+    if (!throttled) return '正常流式，无积压特征';
+    return '积压特征: 停顿 $_stallCount 次 / 批量包 $_burstCount 次 / '
         '窗口涌入 $_floodCount 次 / 平滑 $_smoothChars 字 '
         '累计补时 ${_smoothMs}ms / 预算耗尽 $_budgetExhausted 次';
   }

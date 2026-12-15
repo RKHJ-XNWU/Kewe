@@ -1261,7 +1261,10 @@
                    s.indexOf('残高') !== -1 || s.indexOf('余额') !== -1) {
             kind = 'balance';
             text = dscT('豆包アカウントの残高またはクォータが不足しています');
-        } else if (low.indexOf('ratelimit') !== -1 || low.indexOf('rate limit') !== -1 || /\b429\b/.test(s)) {
+        } else if (low.indexOf('ratelimit') !== -1 || low.indexOf('rate limit') !== -1 ||
+                   low.indexOf('rate_limit') !== -1 || low.indexOf('too many requests') !== -1 ||
+                   /(?:http|status|code|error|錯誤|错误|失敗|失败)[^\n]{0,24}\b429\b/i.test(s) ||
+                   /\b429\b[^\n]{0,24}(?:too many|rate.?limit)/i.test(s)) {
             kind = 'rate';
             text = dscT('リクエストが多すぎます。しばらく待ってから再試行してください。');
         } else {
@@ -4736,6 +4739,8 @@
 
         function tick(ts) {
             t.rafId = null;
+            var __tickFinished = false;
+            try {
 
             // ★ done 後も「残りを一括確定」はしない（429 バースト到着対策）
             //   旧実装は done と同時に contentShown = contentBuf で全量確定していた。
@@ -4920,7 +4925,7 @@
                 (!!t.bubbleEl && t.lastContentDrawn !== t.contentShown);
 
             if (stillWriting || !t.done) {
-                t.rafId = requestAnimationFrame(tick);
+                // 下一帧由函数末尾统一续订
             } else {
                 if (t.bubbleEl) {
                     t.bubbleEl.innerHTML = renderMarkdown(t.contentBuf);
@@ -4928,7 +4933,23 @@
                 }
                 dscFlushThinkText(t, true);
                 if (t.msgEl) requestAnimationFrame(function () { renderMath(t.msgEl); });
+                __tickFinished = true;
             }
+
+            } catch (eTickDraw) {
+                // ★ 渲染帧里抛错不能让循环死掉：
+                //   旧实现里 tick 一旦抛异常，requestAnimationFrame 不再续订，
+                //   contentShown 永远追不上 contentBuf —— 界面上就是
+                //   「文本 / 思考链停止渲染，后端却还在输出」，done 之后的
+                //   30ms 轮询还会永远等不到追平，直接卡死。
+                //   这里兜住异常并照常续订下一帧，恢复后继续渲染。
+                t.__tickErr = (t.__tickErr || 0) + 1;
+                if (window.console && console.warn && t.__tickErr <= 5) {
+                    console.warn('[DSC] render tick error', eTickDraw && eTickDraw.message);
+                }
+                if (t.__tickErr > 600) __tickFinished = true;
+            }
+            if (!__tickFinished) t.rafId = requestAnimationFrame(tick);
         }
         t.rafId = requestAnimationFrame(tick);
     }
@@ -5042,6 +5063,7 @@
         t.lastContentDrawn = '';
         t.srcItems = [];
         t.srcSeen = {};
+        t.__tickErr = 0;
 
         var ctrl = new AbortController();
         state.abortCtrl = ctrl;
@@ -5053,6 +5075,46 @@
         //   真正的“正在搜索「xxx」”由 search_progress 事件到达后再显示，
         //   避免没搜索却写着“正在联网搜索”造成误解。
         t.searchCountShown = false;
+
+        // ★ 首包等待监测（从发出请求那一刻开始计时，覆盖 fetch 建连阶段）
+        //   · 只在「本轮还没有收到任何 data 帧」时才会显示；
+        //   · 一旦收到过 reasoning / content / tool_call / sources 等 data 帧，
+        //     说明链路已通、模型正在产出，就不再弹「等待响应」提示；
+        //     旧实现按「2.6 秒收不到任何字节」触发，正常思考的帧间隔就误报
+        //     「正在等待服务器响应」，且 15 秒心跳会把提示反复清掉再冒出；
+        //   · SSE 心跳（: ping）不是数据帧，不能重置计时；
+        //   · 本轮请求结束（ctrl 被换掉 / 已 done）后计时器自停。
+        var dscWaitGotData = false;
+        var dscWaitLastTs = Date.now();
+        var waitToast = null;
+        var waitShown = false;
+        function dscWaitHintClear() {
+            if (waitToast) { waitToast.close(); waitToast = null; }
+            waitShown = false;
+        }
+        function dscWaitHintShow() {
+            if (t.done || waitShown) return;
+            waitShown = true;
+            waitToast = toastPersist('⏳ サーバーの応答を待っています…', 'info');
+        }
+        var waitTicks = 0;
+        var waitTimer = setTimeout(function dscWaitTick() {
+            try {
+                if (t.done || state.abortCtrl !== ctrl || waitTicks++ > 4000) {
+                    dscWaitHintClear();
+                    return;
+                }
+                if (dscWaitGotData) {
+                    dscWaitHintClear();
+                } else if (Date.now() - dscWaitLastTs > 8000) {
+                    dscWaitHintShow();
+                }
+            } catch (eTick) {
+                if (window.console && console.warn) console.warn('[DSC] wait tick error', eTick && eTick.message);
+            }
+            waitTimer = setTimeout(dscWaitTick, 400);
+        }, 400);
+
         if (aiMsgEl) {
             var phPanel = aiMsgEl.querySelector('#dscStreamThinkPanel');
             var phLabel = aiMsgEl.querySelector('#dscStreamThinkLabel');
@@ -5130,48 +5192,6 @@
         hideTyping();
         if (aiMsgEl) startTyper();
 
-        // ★ 無データ監視（429 待機・上流停止で「固まった」に見えるのを防ぐ）
-        //   旧実装は無音のまま数十秒待たされ、何が起きているか分からなかった。
-        //   2.6 秒以上イベントが来なければ控えめな待機表示を出し、
-        //   データが届いた瞬間に消す。DOM は 1 個だけ、終了時に必ず除去。
-        var lastDataTs = Date.now();
-        // ★ 等待提示改用页面级常驻吐司：不再塞进 .dsc-msg-content。
-        //   放在消息流内侧会占正文高度、把气泡撑高（上下都嫌突兀），
-        //   固定定位的吐司不参与布局，正文排版一格不变。
-        //   只在「完全收不到任何数据」时提示。思考链正在流时不再另提示——
-        //   正文有没有在输出，用户自己看得见，额外提醒只是噪音。
-        var waitToast = null;
-        var waitShown = false;
-        function dscWaitHintClear() {
-            if (waitToast) { waitToast.close(); waitToast = null; }
-            waitShown = false;
-        }
-        function dscWaitHintShow() {
-            if (t.done || waitShown) return;
-            waitShown = true;
-            waitToast = toastPersist('⏳ サーバーの応答を待っています…', 'info');
-        }
-        // 自己限界的递归定时器：异常路径即使跳过清理，900 tick（约 6 分钟）后
-        // 也会自行终止，不会留下永久空转的定时器。
-        // ★ 旧写法在这里调用了从未定义的 waitHintEnabled()，
-        //   第一次 tick（400ms 后）就抛 ReferenceError，
-        //   后面那行 setTimeout 不执行，链条断裂，提示永远不出现。
-        var waitTicks = 0;
-        var waitTimer = setTimeout(function dscWaitTick() {
-            try {
-                if (t.done || waitTicks++ > 900) { dscWaitHintClear(); return; }
-                var idle = Date.now() - lastDataTs;
-                if (idle > 2600) {
-                    dscWaitHintShow();
-                } else {
-                    dscWaitHintClear();
-                }
-            } catch (eTick) {
-                if (window.console && console.warn) console.warn('[DSC] wait tick error', eTick && eTick.message);
-            }
-            waitTimer = setTimeout(dscWaitTick, 400);
-        }, 400);
-
         // ツールラウンドのカウント
         var toolRound = 0;
         var toolModeActive = false;
@@ -5188,8 +5208,6 @@
             if (r.done) break;
             if (state.stopRequested) throw makeStopError();
             buffer += decoder.decode(r.value, { stream: true });
-            lastDataTs = Date.now();
-            dscWaitHintClear();
 
             var lines = buffer.split('\n');
             buffer = lines.pop();
@@ -5199,6 +5217,10 @@
                 if (line.startsWith('event: ')) {
                     currentEvent = line.slice(7).trim();
                 } else if (line.startsWith('data: ')) {
+                    // ★ 收到真实 data 帧：本轮已开始产出，清掉首包等待提示
+                    dscWaitGotData = true;
+                    dscWaitLastTs = Date.now();
+                    dscWaitHintClear();
                     var raw = line.slice(6);
                     if (!raw) continue;
                     var obj;
@@ -5476,9 +5498,19 @@
         dscWaitHintClear();
         t.done = true;
         await new Promise(function (resolve) {
+            var waitDeadline = Date.now() + 8000;
             function wait() {
                 if (t.contentShown.length >= t.contentBuf.length &&
                     t.reasoningShown.length >= t.reasoningBuf.length) {
+                    resolve();
+                } else if (Date.now() >= waitDeadline) {
+                    // ★ 兜底：渲染帧如果已经停摆（rAF 被挂起 / tick 抛错），
+                    //   这里永远等不到追平；旧实现会无限 30ms 轮询，界面就是「卡死」。
+                    //   超时后直接把显示游标推到全文，并同步补一次绘制。
+                    t.contentShown = t.contentBuf;
+                    t.reasoningShown = t.reasoningBuf;
+                    try { if (t.bubbleEl) dscRenderStream(t.bubbleEl, t.contentBuf); } catch (eW1) {}
+                    try { dscFlushThinkText(t, true); } catch (eW2) {}
                     resolve();
                 } else {
                     setTimeout(wait, 30);
