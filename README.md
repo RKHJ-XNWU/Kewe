@@ -8,17 +8,47 @@
 
 Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作台。后端使用 Dart，前端使用原生 HTML、CSS 与 JavaScript；会话、配置和文件默认保存在本机，无需单独部署数据库或前端构建工具。
 
->重要提醒：首次运行时务必把 Kewe 目录改成 `kewe`（区分大小写），然后运行 `chmod +x kewe/st.py`，再运行 `./kewe/st.py` 启动。安装依赖和工具前，请完整阅读本文档。
+当前版本：`pubspec.yaml` 声明 `2.1.0`，服务端 `kAppVersion` 为 `2.1.0-dart`，默认监听端口 `9999`。
 
-当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已在前后端停用，本文不再提供其使用方法。
+> **⚠️ 只在本机或个人局域网内使用，不要上云。** Kewe 的账号、备份与恢复接口是按「单机、单人」场景设计的：`POST /api/auth/register` 默认开放，既没有邀请码也没有频率限制；登录后 `GET /api/backup` 会把整个 `data/` 目录打包下载——里面是所有账号的**明文**聊天记录与上传文件（旧版 `KWENC1:` 密文会在首次登录时迁移成明文），外加 `data/auth/master.key` 与加密的会话表。聊天内容不需要解密就能读，`master.key` 的作用是可以伪造任意账号的登录态。**不要部署到云服务器，不要做公网端口映射或内网穿透，不要挂在反向代理后面暴露。** 确需公网访问时，先按「安全说明」里的加固清单逐项处理。
 
-## 最新源码同步（2026-12-13）
+> 重要提醒：首次运行时务必把 Kewe 目录改成 `kewe`（区分大小写），然后运行 `chmod +x kewe/st.py`，再运行 `./kewe/st.py` 启动。`st.py` 只做编译与进程管理，等价于 `dart compile exe bin/main.dart -o app` 后运行 `./app`。安装依赖和工具前，请完整阅读本文档。
 
-为了方便一览无余，我们把表格改成了可以一览无余的样式，但是缺点也不少没有，就是字特别小，这个还请见谅，毕竟之前的又大字又一览无余是真做不到，除非你的显示屏足够大
+当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已停用：`lib/src/relay.dart` 里 `RELAY_DISABLED = true`，`/api/relay/*` 一律返回 403；设置页仍保留该标签，但只能看到停用说明，无法再读写端点或 Key。本文不提供其使用方法。
 
-## 昨日源码同步（2026-12-12）
+## 最新源码同步（2026-12-15）
 
-本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 中 `deepseek-chat.css` 与 `deepseek-chat.js` 的缓存版本均为 `20261212-toastmode1`。
+按 GitHub `main` 当前提交 `fe976ec` 核对。本次改动集中在三件事：等待提示不再误报、429 不再被误判、渲染帧抛异常后循环不再永久停住。
+
+### 首包等待提示
+
+- 触发条件从「2.6 秒收不到任何字节」改为「本轮还没收到任何 `data` 帧，且距发出请求已满 8 秒」；计时从发出请求那一刻开始，覆盖 fetch 建连阶段。
+- SSE 心跳 `: ping` 不算数据帧，不会再出现「每 15 秒闪一次又消失」的循环。
+- 收到任意 `reasoning` / `content` / `tool_call` / `sources` 帧后，本轮不再弹提示；请求结束或切换会话时计时器自停。
+- 文案统一为「⏳ 正在等待模型响应…」，六语同步。
+
+### 429 判定收紧
+
+- 前端识别限流时，除 `ratelimit` / `rate limit` 外新增 `rate_limit`、`too many requests`，以及「`429` 出现在 `http` / `status` / `code` / `error` 等词后 24 字以内」的形态。
+- 正文里恰好出现数字 `429`（例如在讲 HTTP 状态码）不再被当成限流，避免误弹等待提示、把正常流式误判为失败。
+
+### 渲染帧异常保活
+
+- 旧实现里 `tick` 一旦抛异常，`requestAnimationFrame` 不再续订，`contentShown` 永远追不上 `contentBuf`，界面表现是「后端还在输出、前端停止渲染」，`done` 之后的追平轮询也永远等不到。
+- 现在异常被兜住并照常续订下一帧，恢复后继续渲染；连续异常超过 600 次才停，`console.warn` 最多打印 5 条，避免刷屏。
+
+### 命名与缓存版本
+
+- `lib/src/stream_pacer.dart` 把「限流积压」改称「突发积压」：该模块只处理上游停顿与批量包，与 429 无关，旧命名会把排查方向带偏。
+- 缓存版本：`deepseek-chat.js?v=20261215-waitfix1`，`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
+
+## 上一版源码同步（2026-12-13）
+
+表格改为可横向一览的紧凑排版，代价是字号偏小。此前「字号大」与「一览无余」无法同时成立，除非屏幕足够宽。
+
+## 更早源码同步（2026-12-12）
+
+本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261215-waitfix1`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
 
 ### 流式渲染
 
@@ -68,7 +98,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ### 六语与工具
 
-- **六语字典**：主字典 + extra 各 2241 条，六种语言键集合零差异、空译文 0、占位符不符 0。
+- **六语字典**：`tools/i18n_audit.py` 统计各语种 2421 条，六种语言键集合零差异、空译文 0、占位符不符 0。
 - **补齐的唯一缺口**：`⚠️ DeepSeek API Key 未設定`（`deepseek-chat.js` 真实调用点）六语此前全缺，现已补齐；未配置 Key 时五个非日语界面不再显示日文。
 - **新增 `tools/i18n_audit.py`**：七项审计（词条数 / 键集合对称 / 假名键未译 / 空译文 / 占位符一致 / 调用键覆盖 / 同文件重复键），手动执行，失败返回退出码 1。当前对 294 个调用点、191 个去重字面量键审计，缺口 0，全部通过。用法见 `tools/README.md`。
 
@@ -674,7 +704,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **ADBKeyboard**：向其他 App 注入中文/日文/emoji（Android 输入法）
 - **Termux:API**：`termux-wake-lock`、`termux-media-player`
 - **前端**：原生 HTML / CSS / JavaScript，无 npm 构建步骤
-- **测试**：Dart（`test/backup_tar_test.dart`）与 AST 协议生成物校验（`tool/gen_ast_proto.dart`）；六语完整性由 `tools/i18n_audit.py` 手动执行，七项全部通过时退出码 0
+- **测试**：Dart（`test/backup_tar_test.dart`、`test/devtools_active_prompts_test.dart`）与 AST 协议生成物校验（`tool/gen_ast_proto.dart`）；六语完整性由 `tools/i18n_audit.py` 手动执行，七项全部通过时退出码 0
 - **主要运行环境**：Android Termux；也可在具备 Dart SDK 的桌面环境运行
 
 ## 快速开始
@@ -786,7 +816,7 @@ DSH_BASE="$PWD" DSH_PORT=9999 ./app
 | `ru` | Русский |
 | `fr` | Français |
 
-语言资源位于 `i18n/locales/`。六种语言的主字典与扩展字典各合计 **2241 个唯一键**，含 `fixes.js` 与模块级字典的四层合计各 **2419 个**，六语键集合零差异。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
+语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2421 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
 
 ```text
 i18n/
@@ -840,8 +870,19 @@ i18n/
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DSH_BASE` | `/data/data/com.termux/files/home/kewe` | 静态文件与数据的基础目录 |
+| `DSH_BASE` | `/data/data/com.termux/files/home/kewe` | 静态文件与 `data/` 的根目录；换机器运行必须显式指定 |
 | `DSH_PORT` | `9999` | HTTP 监听端口 |
+| `DSH_DEBUG` | 未设置 | 设为 `1` 时把未捕获异常的完整堆栈打到 stderr |
+| `DS_WORKSPACE` | `$HOME` | 工具模式的工作区根目录 |
+| `DS_MASTER_KEY` | 未设置 | 32 字节主密钥，接受 64 位十六进制或 base64；设置后优先于磁盘上的密钥文件 |
+| `DS_RATE_MAX_WAIT_SEC` | `900` | 单次请求允许为 429 等待的总预算（秒） |
+| `KEWE_ADB_BIN` | 自动探测 | adb 可执行文件路径 |
+| `KEWE_FFMPEG_BIN` | 自动探测 | ffmpeg 路径，屏幕共享编码用 |
+| `KEWE_AST_UPSTREAM` | 官方 WebSocket 地址 | 同传上游，可指向本地 mock 做端到端验证 |
+| `KEWE_DOUBAO_SEARCH_URL` | 官方搜索端点 | 豆包搜索地址，同样可指向本地 mock |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `SOCKS5_PROXY` | 未设置 | 出站代理；媒体下载遇到空密码的非法代理配置会自动退回直连 |
+
+`.env` 会按 `$DSH_BASE/.env` → 当前工作目录 `.env` 的顺序查找，找到第一个就停；文件里已存在的同名系统环境变量不会被覆盖。`.env` 已写入 `.gitignore`，不要提交。
 
 运行数据位于 `$DSH_BASE/data/`。API Key、会话、上传文件和用户配置不应提交到 Git。分享源码前请检查运行数据、日志和备份文件。
 
@@ -912,40 +953,66 @@ dart test/backup_tar_test.dart
 
 覆盖长 ASCII / UTF-8 路径、长目录、100 字节 name、USTAR prefix 上限、路径校验和、不可表示路径报错及重复文件路径拒绝。
 
+### 外部提示词启用状态回归
+
+```bash
+dart test/devtools_active_prompts_test.dart
+```
+
+在临时目录里模拟两个账号，校验 `devtools/active_prompt_ids.json` 的启用 id 会去重、过滤不存在的 id、清空后仍以空选择落盘，以及切换账号时状态不会串号。
+
 ### AST 协议生成物同步检查
 
 ```bash
 dart run tool/gen_ast_proto.dart --check
 ```
 
-比较 `third_party/volc_ast/protos/` 与已跟踪的 `lib/src/gen/ast_proto.dart`；不同步时命令失败。当前仓库只包含以上列出的专项测试和生成器，不包含旧版文档曾引用的 `tools/validate_i18n.js`、`tools/validate_output_limits.dart` 或 `tools/smoke_test.py`。
+比较 `third_party/volc_ast/protos/` 与已跟踪的 `lib/src/gen/ast_proto.dart`；不同步时命令失败。
+
+### 关于历史章节里的测试命令
+
+`test/` 目录当前只有 `backup_tar_test.dart` 与 `devtools_active_prompts_test.dart` 两个文件，`tool/` 目录只有 `gen_ast_proto.dart`。本文 2026-12-11 及更早的维护记录里提到的 `tool/*_test.js`、`tool/*_test.dart`、`tools/i18n_rewrite.py`、`tools/validate_i18n.js`、`tools/validate_output_limits.dart`、`tools/smoke_test.py` 都已不在当前仓库中——那些是当时在本机跑过的验证记录，不能当作现在可执行的命令。仍保留的审计脚本是 `tools/i18n_audit.py`，用法见 `tools/README.md`。
 
 ## 项目结构
 
 ```text
 kewe/
-  bin/main.dart                 # 服务入口与路由注册
-  lib/src/                     # Dart 后端模块
+  bin/main.dart                 # 服务入口：.env 加载、目录初始化、路由注册、HTTP 监听
+  lib/src/                      # 58 个 Dart 后端模块
+    globals.dart                # 路径、环境变量、日志、.sts 转义
+    httpsrv.dart                # CORS / 日志中间件 / body 读取 / SSE / 静态文件与 Range
+    kewe_auth.dart              # 注册、登录、会话 Cookie、迁移链接
+    kewe_secrets.dart           # 账号主密钥与按用户派生的数据密钥
+    aes_gcm.dart / sha256.dart  # 纯 Dart 密码学实现，无第三方库
+    backup.dart                 # tar.gz 备份与恢复（USTAR name + prefix）
+    chat_send.dart              # 聊天请求构造与统一 max_tokens 注入
     chat_handlers.dart          # 会话、输出档位、上下文等 HTTP handler
-    chat_send.dart              # 聊天请求与统一 max_tokens 注入
-    globals.dart                # 路径、运行配置、通用状态与本地化错误
-    backup.dart                 # tar.gz 备份与恢复
-    rate_guard.dart             # DeepSeek 请求 429 重试与节流
+    deepseek_api.dart           # DeepSeek 各档位模型调用
+    rate_guard.dart             # 429 判定、等待与重发
+    stream_pacer.dart           # 流式接收侧积压检测与平滑分发
     doubao.dart                 # 豆包接口与模型能力目录
     doubao_ast.dart             # 火山引擎同声传译
+    doubao_realtime.dart        # Seeduplex / Seed-Realtime 实时通话
+    doubao_video_ark.dart       # 方舟视频理解：切段、转写、续写
+    doubao_search.dart / doubao_translate.dart / doubao_wiki.dart
+    doubao_tools.dart / tools.dart / tool_gate.dart   # 工具模式 schema 与执行器
+    files.dart / sessions.dart / knowledge.dart / forum.dart / vocab.dart
+    media_proxy.dart            # 媒体代理与下载，含 SSRF 防护
+    realtime_screen.dart / android_aaudio.dart / virtual_display.dart
     gen/ast_proto.dart          # 从官方 AST proto 生成的协议常量
   index.html                    # 单页入口
-  deepseek-chat.js              # 主聊天逻辑
-  deepseek-chat.css             # 既有组件样式
-  dsc-control-center.js         # 输出选择器与实时上下文面板
-  kewe-ui.css                   # 全站视觉、响应式和动画层
-  dsc-*.js / dsc-*.css           # 豆包、论坛、词汇等扩展模块
-  i18n/                         # 六语运行时与字典
+  deepseek-chat.js / .css       # 主聊天逻辑与既有组件样式
+  dsc-*.js / dsc-*.css          # 豆包、同传、画中画、论坛、词汇等扩展模块
+  kewe-*.js / kewe-*.css        # 登录、主题、语言切换、全屏等界面层
+  i18n/                         # i18n.js 运行时 + locales/ 六语字典
+  knowledge/                    # 内置知识库：base/ 文档与 db/ 集合定义
+  st.py                         # 一键启动脚本：编译 + 前台 / 后台 / 守护服务
+  adb_up.sh / auto.py / doubao_auto.py / ha.py   # ADB 自动化脚本
   tool/gen_ast_proto.dart       # AST 协议生成与 --check 校验
-  test/backup_tar_test.dart     # USTAR 路径与重复文件回归测试
+  test/                         # backup_tar_test.dart、devtools_active_prompts_test.dart
+  tools/i18n_audit.py           # 六语审计，用法见 tools/README.md
   third_party/volc_ast/         # 随仓库维护的官方 AST proto / Demo 资料
-  adb_up.sh / auto.py           # 自动化相关脚本
-  pubspec.yaml                  # Dart 项目配置
+  pubspec.yaml                  # Dart 项目配置，dependencies 为空
 ```
 
 ## GitHub 仓库 About 建议
@@ -1072,9 +1139,38 @@ DSH_BASE="$PWD" dart run bin/main.dart
 
 ## 安全说明
 - 不要在源码、README、Issue 或提交历史中写入 API Key、GitHub Token、Cookie 或个人隐私数据。
+- **运行数据默认明文落盘**：聊天正文与上传文件都不加密，旧版 `KWENC1:` 密文会在首次登录时迁移成明文（见 `lib/src/sessions.dart` 的 `encryptLegacyUserDataForCurrentUser`）。磁盘、备份包、云同步目录被拿走，等于内容直接泄露。
 - 中转站维度已停用，不应通过修改前端隐藏状态重新开放不可信转发通道。
 - ADB 与工具模式具有高权限，应仅在明确授权和可信环境中使用。
 - 上游模型可用性、额度和内容限制由对应服务商决定。
+
+### 本地使用边界（默认部署方式）
+
+Kewe 的鉴权模型假设「一台机器、一个使用者」。下面这些设计在单机上是便利，搬到公网就变成入口：
+
+| 能力 | 位置 | 单机时 | 暴露到公网时 |
+| --- | --- | --- | --- |
+| 注册接口无开关、无限流 | `lib/src/kewe_auth.dart:465` | 方便加账号 | 任何人可注册，继而调用备份接口 |
+| 整库备份导出 `data/` | `lib/src/backup.dart:315` | 方便迁移 | 任一登录用户可导出全部账号与 `master.key` |
+| 整库恢复覆盖 `data/` | `lib/src/backup.dart:605` | 方便回滚 | 任一登录用户可替换全实例数据 |
+| 登录页 `?login=1` 恢复 | `bin/main.dart:282` | 本机可自救 | 反向代理后所有请求都是 127.0.0.1，回环判定失效 |
+| 监听 `0.0.0.0` | `bin/main.dart:431` | 局域网内可访问 | 端口直接对公网开放 |
+| 静态目录按登录放行 | `bin/main.dart:266` | 使用方便 | 登录后可下载整个仓库源码 |
+
+**结论：默认配置只适合 `127.0.0.1` 或家庭局域网。** 不要把它部署到云服务器，不要做公网端口映射、内网穿透或反向代理对外暴露。
+
+### 确需公网访问时的加固清单
+
+1. 先在本地注册好账号并确认能正常登录，再把注册口关掉：在 `lib/src/kewe_auth.dart` 第 465 行前直接返回 403。
+2. 应用只绑回环：把 `bin/main.dart` 第 431 行的 `InternetAddress.anyIPv4` 换成 `loopbackIPv4`。
+3. TLS 交给 Caddy / nginx，不要让 Dart 服务直接对外；同时给 `lib/src/kewe_auth.dart` 第 245 行的 Cookie 补上 `Secure`（没有 HTTPS 时别加，否则浏览器不保存 Cookie）。
+4. 关闭或限制 `?login=1` 的本机恢复入口（`bin/main.dart:282`），反代场景下它会默认放行。
+5. 给 `/api/auth/*` 加频率限制，当前登录与注册都没有任何限流。
+6. 把 `/lib/`、`/bin/`、`/tool/`、`/test/`、`*.dart`、`*.py` 加进 `_isPrivateStaticPath` 的黑名单。
+7. 云厂商 AK/SK 使用子账号并收窄到最小权限，不要用主账号密钥。
+8. 会话有效期是 30 天且不轮换，公网场景建议缩短。
+
+以上做完只代表「可以暴露」，不代表已通过安全审计。个人使用的最优解仍然是不暴露。
 
 ## 维护记录
 
