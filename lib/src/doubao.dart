@@ -74,6 +74,8 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
   DbModelSpec('doubao-seed-2-0-lite-260428', 'Doubao-Seed-2.0-lite', 'chat'),
   DbModelSpec('deepseek-v4-1-flash-261017',
       'DeepSeek-V4.1-Flash（方舟短视频理解）', 'chat'),
+  DbModelSpec('deepseek-v4-1-flash-1214-261214',
+      'DeepSeek-V4.1-Flash-1214（方舟短视频理解）', 'chat'),
   DbModelSpec('doubao-seedream-5-5-261028', '生图5.5升级版', 'image'),
 ];
 
@@ -338,6 +340,7 @@ const Set<String> dbVideoUnderstandModels = <String>{
   'doubao-seed-2-1-pro-260628',
   'doubao-seed-evolving-latest-version',
   'deepseek-v4-1-flash-261017',
+  'deepseek-v4-1-flash-1214-261214',
 };
 
 /// 该模型能否直接理解原始音频

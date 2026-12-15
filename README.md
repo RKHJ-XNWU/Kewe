@@ -31,6 +31,18 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 六语文案：新增模型展示名与「缓存存储单价」标签，日语 / 简体中文 / English / 한국어 / Русский / Français 六语 100% 同步，`tools/i18n_audit.py` 全部通过。
 - 静态资源版本提升至 `20261216-coze1`（`deepseek-chat.js`、`dsc-doubao.js`、六语基础词典）。
 
+### DeepSeek-V4.1-Flash-1214 接入
+
+- 模型 ID：`deepseek-v4-1-flash-1214-261214`，显示名 `DeepSeek-V4.1-Flash-1214（方舟短视频理解）`，加入豆包（方舟）对话模型目录。
+- 价格表前后端对齐，与火山引擎上的 DeepSeek-V4.1-Flash（1017，`deepseek-v4-1-flash-261017`）完全一致，并保留高峰 / 空闲时段计价（`flat: false`：高峰 ×2、空闲 ×1）：
+  - 输入（缓存命中）：0.02 元 / 百万 tokens
+  - 输入（缓存未命中）：1.0 元 / 百万 tokens
+  - 输出：4.0 元 / 百万 tokens
+  - 后端 `lib/src/token_cost.dart` 的 `_PRICE` 与前端 `deepseek-chat.js` 的 `DSC_PRICE` 均新增精确键 `deepseek-v4-1-flash-1214-261214`，并同步 `deepseek-v4-1-flash-1214` / `deepseek-v4.1-flash-1214` 前缀归并。
+- 最大输出：**384K = 384,000 tokens** 上限，可低于上限。沿用现有全局 64K / 128K / 256K / 384K 输出档位（全局最高档位即 384K），不新增模型特例限制，也不额外改动设置页说明。
+- 视频理解：与 1017 相同的方法。已加入 `dbVideoUnderstandModels`（模型目录返回 `videoInput: true`），沿用 DeepSeek V4 系列的 Responses API 路径，并在 `dbRouteSegmentMaxBytes` 中应用与 1017 相同的 48MB 单分片路由上限。
+- 六语文案：新增模型展示名六语 100% 同步（`i18n/locales/fixes.js`），`tools/i18n_audit.py` 全部通过；静态资源 `deepseek-chat.js` 与 `fixes.js` 缓存版本提升至 `20261216-ds1214`。
+
 ## 最新源码同步（2026-12-15）
 
 按 GitHub `main` 当前提交 `fe976ec` 核对。本次改动集中在三件事：等待提示不再误报、429 不再被误判、渲染帧抛异常后循环不再永久停住。
@@ -63,7 +75,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 更早源码同步（2026-12-12）
 
-本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-coze1`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-coze1`（六语基础词典）、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
+本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-ds1214`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-coze1`（六语基础词典）、`i18n/locales/fixes.js?v=20261216-ds1214`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
 
 ### 流式渲染
 
@@ -831,7 +843,7 @@ DSH_BASE="$PWD" DSH_PORT=9999 ./app
 | `ru` | Русский |
 | `fr` | Français |
 
-语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2423 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
+语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2424 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
 
 ```text
 i18n/
@@ -878,6 +890,7 @@ i18n/
 - 只有明确的超时才写入「失败记忆」（`doubao_ark_slowpath.sts`），且只对同一个文件生效，不会因为某个文件失败就把所有大文件判死；
 - 预处理等待上限按体积自适应：20 分钟基础 + 每 GB 25 分钟，上限 3 小时；
 - `segmentMaxBytes` 只决定切片后每段多大，必须小于 50MB（base64 请求体上限），与单文件 2GB 上限无关；写大了会被钳制回 45MB 并打日志。
+- `deepseek-v4-1-flash-261017` 与 `deepseek-v4-1-flash-1214-261214`（DeepSeek-V4.1-Flash 系列）的视频理解走 Responses API，并在路由层叠加 48MB 单分片体积上限。
 
 ## 配置与数据
 

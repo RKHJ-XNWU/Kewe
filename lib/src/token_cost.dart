@@ -64,6 +64,10 @@ const Map<String, TokenPrice> _PRICE = {
   'deepseek-v4.1-flash-1017': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
   // ★ 翻译按钮经火山方舟的 deepseek-v4-1-flash-261017：与 DeepSeek 官方同价
   'deepseek-v4-1-flash-261017': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
+  // ★ DeepSeek-V4.1-Flash-1214（deepseek-v4-1-flash-1214-261214）：方舟刊例价与 1017 完全一致
+  //   分高峰 / 空闲时段（flat=false，高峰 ×2、空闲 ×1）；
+  //   输入（缓存命中）0.02 / 输入（缓存未命中）1.0 / 输出 4.0（元 / 百万 tokens）。
+  'deepseek-v4-1-flash-1214-261214': TokenPrice(hit: 0.02, miss: 1.0, out: 4.0),
   'deepseek-v4-pro': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
   'deepseek-v4-pro-0813': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
   'deepseek-chat': TokenPrice(hit: 0.15, miss: 4.5, out: 13.5),
@@ -134,6 +138,8 @@ const List<List<String>> _PRICE_PREFIX = [
   ['coze-2-2-turbo', 'coze-2-2-turbo-261215'],
   ['coze-2.2-turbo', 'coze-2-2-turbo-261215'],
   ['deepseek-v4-flash-ga', 'deepseek-v4-flash-ga-260731'],
+  ['deepseek-v4-1-flash-1214', 'deepseek-v4-1-flash-1214-261214'],
+  ['deepseek-v4.1-flash-1214', 'deepseek-v4-1-flash-1214-261214'],
   ['glm-5-3-flash', 'glm-5-3-flash-260828'],
 ];
 

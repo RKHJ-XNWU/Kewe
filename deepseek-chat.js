@@ -1732,6 +1732,11 @@
         'deepseek-v4.1-flash-1017': { hit: 0.02, miss: 1.0, out: 4.0 },
         // ★ 翻译按钮経由の火山方舟 deepseek-v4-1-flash-261017：DeepSeek 公式と同一単価
         'deepseek-v4-1-flash-261017': { hit: 0.02, miss: 1.0, out: 4.0 },
+        // ★ DeepSeek-V4.1-Flash-1214（deepseek-v4-1-flash-1214-261214）：方舟刊例价与 1017 完全一致
+        //   高峰 / 空闲时段计价（flat=false：高峰 ×2、空闲 ×1）
+        //   输入（缓存命中）0.02 / 输入（缓存未命中）1.0 / 输出 4.0（元 / 百万 tokens）
+        'deepseek-v4-1-flash-1214-261214': { hit: 0.02, miss: 1.0, out: 4.0 },
+        'deepseek-v4.1-flash-1214': { hit: 0.02, miss: 1.0, out: 4.0 },
         'deepseek-v4-pro': { hit: 0.15, miss: 4.5, out: 13.5 },
         'deepseek-v4-pro-0813': { hit: 0.15, miss: 4.5, out: 13.5 },
         'deepseek-chat': { hit: 0.15, miss: 4.5, out: 13.5 },
@@ -1808,6 +1813,8 @@
         ['coze-2-2-turbo', 'coze-2-2-turbo-261215'],
         ['coze-2.2-turbo', 'coze-2-2-turbo-261215'],
         ['deepseek-v4-flash-ga', 'deepseek-v4-flash-ga-260731'],
+        ['deepseek-v4-1-flash-1214', 'deepseek-v4-1-flash-1214-261214'],
+        ['deepseek-v4.1-flash-1214', 'deepseek-v4-1-flash-1214-261214'],
         ['glm-5-3-flash', 'glm-5-3-flash-260828']
     ];
 

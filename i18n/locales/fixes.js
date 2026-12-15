@@ -376,6 +376,8 @@ I18N.add("ja", {
         "Doubao-Seedance-2.5（次世代動画生成・4-30秒・4K対応）",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash（Ark ショート動画理解）",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214（Ark ショート動画理解）",
 });
 
 I18N.add("zh", {
@@ -403,6 +405,8 @@ I18N.add("zh", {
         "Doubao-Seedance-2.5（新一代视频生成・4-30秒・支持 4K）",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash（方舟短视频理解）",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214（方舟短视频理解）",
 });
 
 I18N.add("en", {
@@ -430,6 +434,8 @@ I18N.add("en", {
         "Doubao-Seedance-2.5 (next-gen video, 4-30s, 4K)",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash (Ark short-video understanding)",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214 (Ark short-video understanding)",
 });
 
 I18N.add("ko", {
@@ -457,6 +463,8 @@ I18N.add("ko", {
         "Doubao-Seedance-2.5(차세대 동영상 생성·4-30초·4K 지원)",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash(Ark 숏폼 영상 이해)",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214(Ark 숏폼 영상 이해)",
 });
 
 I18N.add("ru", {
@@ -484,6 +492,8 @@ I18N.add("ru", {
         "Doubao-Seedance-2.5 (видео нового поколения, 4-30с, 4K)",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash (понимание коротких видео Ark)",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214 (понимание коротких видео Ark)",
 });
 
 I18N.add("fr", {
@@ -511,6 +521,8 @@ I18N.add("fr", {
         "Doubao-Seedance-2.5 (vidéo nouvelle génération, 4-30s, 4K)",
     "DeepSeek-V4.1-Flash（方舟短视频理解）":
         "DeepSeek-V4.1-Flash (compréhension de vidéos courtes Ark)",
+    "DeepSeek-V4.1-Flash-1214（方舟短视频理解）":
+        "DeepSeek-V4.1-Flash-1214 (compréhension de vidéos courtes Ark)",
 });
 
 // 模板字符串在 JS 解析阶段会先吃掉一层反斜杠，旧的

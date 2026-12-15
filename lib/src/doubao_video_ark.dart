@@ -66,11 +66,14 @@ const int dbDeepSeek1017SegmentMaxBytes = 48 * 1024 * 1024;
 
 /// 目标模型对应的「路由层单分片体积上限」；0 = 不限制（保留长分片）。
 ///
-/// 火山方舟上的 DeepSeek-V4.1-Flash（短视频理解）单次请求有 50MB 上限，
+/// 火山方舟上的 DeepSeek-V4.1-Flash（短视频理解，含 1017 / 1214）单次请求有 50MB 上限，
 /// 因此路由层在规划分片数时叠加体积维度；豆包音视频模型没有这条限制。
 int dbRouteSegmentMaxBytes(String model) {
   final m = model.trim().toLowerCase();
-  if (m == 'deepseek-v4-1-flash-261017') return dbDeepSeek1017SegmentMaxBytes;
+  if (m == 'deepseek-v4-1-flash-261017' ||
+      m == 'deepseek-v4-1-flash-1214-261214') {
+    return dbDeepSeek1017SegmentMaxBytes;
+  }
   return 0;
 }
 
@@ -515,7 +518,7 @@ Future<({List<Map<String, dynamic>> parts, String text})>
           code: 'tos_not_configured');
     }
     final dur = await _dbProbeDurationSec(f);
-    // ★ 路由层与切片内核解耦：只有目标模型（DeepSeek 1017）要求 50MB 时，
+    // ★ 路由层与切片内核解耦：只有目标模型（DeepSeek 1017 / 1214）要求 50MB 时，
     //   才在「段数规划」里叠加体积维度；切片内核本身不读 50MB、不主动缩片。
     final routeSegMax = dbRouteSegmentMaxBytes(model);
     final segCount = dbArkPlanSegCount(
