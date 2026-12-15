@@ -70,6 +70,7 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
   DbModelSpec('doubao-seed-2-1-pro-260915', 'Doubao-Seed-2.1-pro', 'chat'),
   DbModelSpec('doubao-seed-2-1-lite-260915', 'Doubao-Seed-2.1-lite', 'chat'),
   DbModelSpec('doubao-seed-2-1-turbo-260628', 'Doubao-Seed-2.1-turbo', 'chat'),
+  DbModelSpec('coze-2-2-turbo-261215', 'Coze-2.2-turbo（言語モデル）', 'chat'),
   DbModelSpec('doubao-seed-2-0-lite-260428', 'Doubao-Seed-2.0-lite', 'chat'),
   DbModelSpec('deepseek-v4-1-flash-261017',
       'DeepSeek-V4.1-Flash（方舟短视频理解）', 'chat'),
@@ -838,7 +839,9 @@ bool dbIsChatModel(String model) {
       m.startsWith('doubao-seed') ||
       m.startsWith('doubao-1') ||
       m.startsWith('doubao-pro') ||
-      m.startsWith('doubao-lite')) {
+      m.startsWith('doubao-lite') ||
+      m.startsWith('coze-2-2-turbo') ||
+      m.startsWith('coze-2.2-turbo')) {
     return true;
   }
   return false;

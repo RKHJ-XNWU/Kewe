@@ -1379,6 +1379,7 @@ I18N.add('zh',`
     Doubao-Seed-Evolving（エージェント言語モデル）|Doubao-Seed-Evolving（智能体语言模型）
     Doubao-Seed-2.1-pro（コーディング言語モデル）|Doubao-Seed-2.1-pro（编程语言模型）
     Doubao-Seed-2.1-turbo（言語モデル）|Doubao-Seed-2.1-turbo（语言模型）
+    Coze-2.2-turbo（言語モデル）|Coze-2.2-turbo（语言模型）
     Doubao-Seed-2.0-lite（マルチモーダル推論モデル）|Doubao-Seed-2.0-lite（模态推理模型）
     録音ファイルを豆包で認識|用豆包识别录音文件
     豆包録音ファイル認識|豆包录音文件识别
@@ -1470,6 +1471,7 @@ I18N.add('zh',`
     音声入力|音频输入
     統一単価|统一定价
     単価（元/百万tokens）：|单价（元/百万tokens）：
+    キャッシュ保存単価（元/千tokens/時間）：|缓存存储单价（元/千tokens/小时）：
     統一単価（時間帯による変動なし）：|统一定价（不随时间波动）：
     DeepSeek ディメンション|DeepSeek 维度
     豆包ディメンション|豆包维度

@@ -102,7 +102,7 @@
     }
 
     // 模型上限（非强制固定值）：角色扮演固定 32K=32,000；
-    // 2.0-lite / 2.0-mini 上限 128K=128,000；2.0-turbo / GLM-5.2 / 2.1 系列上限 256K=256,000。
+    // 2.0-lite / 2.0-mini 上限 128K=128,000；2.0-turbo / GLM-5.2 / 2.1 系列 / Coze-2.2-turbo 上限 256K=256,000。
     // 实际发送 = min(全局档位, 模型上限)，允许低于上限。
     function dscModelOutputCap(m) {
         m = dscCanonicalLimitModel(m);
@@ -132,6 +132,10 @@
             m.indexOf('doubao-seed-2-1-pro') === 0 || m.indexOf('doubao-seed-2.1-pro') === 0 ||
             m.indexOf('doubao-seed-2-1-turbo') === 0 || m.indexOf('doubao-seed-2.1-turbo') === 0 ||
             m.indexOf('doubao-seed-evolving') === 0 || m.indexOf('doubao-seed-evo') === 0) {
+            return DSC_LIMIT_DOUBAO_21_OUTPUT_TOKENS;
+        }
+        // Coze-2.2-turbo：最大上限 256K（十进制 256,000），允许更低。
+        if (m.indexOf('coze-2-2-turbo') === 0 || m.indexOf('coze-2.2-turbo') === 0) {
             return DSC_LIMIT_DOUBAO_21_OUTPUT_TOKENS;
         }
         return DSC_LIMIT_OUTPUT_TOKENS;
@@ -203,12 +207,12 @@
         var ctx = dscTokenLabel(lim.context);
         var globalOut = dscOutputTokenLabel(DSC_LIMIT_OUTPUT_TOKENS);
         var map = {
-            zh: '上下文窗口 ' + ctx + '（固定）；全局最大输出 ' + globalOut + '。当前模型实际上限 ' + out + '。角色扮演固定 32K；2.0-lite / 2.0-mini 上限 128K；2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving 上限 256K（均为十进制）。特例模型取「所选档位」与「模型上限」的较小值，允许更低；推理等级内的输出设置已忽略。',
-            ja: 'コンテキスト ' + ctx + '（固定）。グローバル最大出力 ' + globalOut + '。現在のモデル実際上限 ' + out + '。ロールプレイは 32K 固定、2.0-lite / 2.0-mini は上限 128K、2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving は上限 256K（10進）。特例モデルは「選択した段階」と「モデル上限」の小さい方を採用し、より低い値も選択できます。推論レベル内の出力設定は無視されます。',
-            en: 'Context window ' + ctx + ' (fixed); global maximum output ' + globalOut + '. Current model effective cap: ' + out + '. Roleplay is fixed at 32K; 2.0-lite / 2.0-mini cap at 128K; 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving cap at 256K (decimal). Special models use the smaller of the selected tier and the model cap, so lower values are allowed; output settings inside the reasoning level are ignored.',
-            ko: '컨텍스트 ' + ctx + '(고정); 전역 최대 출력 ' + globalOut + '. 현재 모델 실제 상한 ' + out + '. 역할극은 32K 고정, 2.0-lite / 2.0-mini는 상한 128K, 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving은 상한 256K(10진수). 특례 모델은 선택한 단계와 모델 상한 중 작은 값을 쓰며 더 낮은 값도 허용됩니다. 추론 레벨의 출력 설정은 무시됩니다.',
-            ru: 'Контекст ' + ctx + ' (фиксированный); глобальный максимум вывода ' + globalOut + '. Фактический лимит текущей модели: ' + out + '. Ролевые модели — ровно 32K, 2.0-lite / 2.0-mini — предел 128K, 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving — предел 256K (десятичные). Для особых моделей берётся меньшее из выбранного уровня и предела модели, поэтому допустимы меньшие значения; настройки вывода уровня рассуждений игнорируются.',
-            fr: "Contexte " + ctx + " (fixe) ; sortie maximale globale " + globalOut + ". Plafond effectif du modèle courant : " + out + ". Roleplay fixé à 32K ; 2.0-lite / 2.0-mini plafonnés à 128K ; 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving plafonnés à 256K (décimal). Pour ces modèles, la plus petite valeur entre le palier choisi et le plafond du modèle est utilisée, donc des valeurs inférieures restent possibles ; le réglage de sortie du niveau de raisonnement est ignoré."
+            zh: '上下文窗口 ' + ctx + '（固定）；全局最大输出 ' + globalOut + '。当前模型实际上限 ' + out + '。角色扮演固定 32K；2.0-lite / 2.0-mini 上限 128K；2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving / Coze-2.2-turbo 上限 256K（均为十进制）。特例模型取「所选档位」与「模型上限」的较小值，允许更低；推理等级内的输出设置已忽略。',
+            ja: 'コンテキスト ' + ctx + '（固定）。グローバル最大出力 ' + globalOut + '。現在のモデル実際上限 ' + out + '。ロールプレイは 32K 固定、2.0-lite / 2.0-mini は上限 128K、2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving / Coze-2.2-turbo は上限 256K（10進）。特例モデルは「選択した段階」と「モデル上限」の小さい方を採用し、より低い値も選択できます。推論レベル内の出力設定は無視されます。',
+            en: 'Context window ' + ctx + ' (fixed); global maximum output ' + globalOut + '. Current model effective cap: ' + out + '. Roleplay is fixed at 32K; 2.0-lite / 2.0-mini cap at 128K; 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving / Coze-2.2-turbo cap at 256K (decimal). Special models use the smaller of the selected tier and the model cap, so lower values are allowed; output settings inside the reasoning level are ignored.',
+            ko: '컨텍스트 ' + ctx + '(고정); 전역 최대 출력 ' + globalOut + '. 현재 모델 실제 상한 ' + out + '. 역할극은 32K 고정, 2.0-lite / 2.0-mini는 상한 128K, 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving / Coze-2.2-turbo는 상한 256K(10진수). 특례 모델은 선택한 단계와 모델 상한 중 작은 값을 쓰며 더 낮은 값도 허용됩니다. 추론 레벨의 출력 설정은 무시됩니다.',
+            ru: 'Контекст ' + ctx + ' (фиксированный); глобальный максимум вывода ' + globalOut + '. Фактический лимит текущей модели: ' + out + '. Ролевые модели — ровно 32K, 2.0-lite / 2.0-mini — предел 128K, 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving / Coze-2.2-turbo — предел 256K (десятичные). Для особых моделей берётся меньшее из выбранного уровня и предела модели, поэтому допустимы меньшие значения; настройки вывода уровня рассуждений игнорируются.',
+            fr: "Contexte " + ctx + " (fixe) ; sortie maximale globale " + globalOut + ". Plafond effectif du modèle courant : " + out + ". Roleplay fixé à 32K ; 2.0-lite / 2.0-mini plafonnés à 128K ; 2.0-turbo / GLM-5.2 / 2.1 lite·Pro·turbo·Evolving / Coze-2.2-turbo plafonnés à 256K (décimal). Pour ces modèles, la plus petite valeur entre le palier choisi et le plafond du modèle est utilisée, donc des valeurs inférieures restent possibles ; le réglage de sortie du niveau de raisonnement est ignoré."
         };
         return map[lang] || map.zh;
     }
@@ -1518,7 +1522,7 @@
         try {
             if (typeof window.dscIsDoubaoModelId === 'function') return !!window.dscIsDoubaoModelId(v);
         } catch (e) {}
-        return /^(doubao|glm|seed|volc)/i.test(v);
+        return /^(doubao|glm|seed|volc|coze)/i.test(v);
     }
 
     // ★ 中转站（OpenAI 兼容）预置模型集合：与后端 relay.dart 的 relayPresetModels 一致。
@@ -1751,6 +1755,14 @@
         'doubao-seed-2-1-pro-260628': { hit: 1.2, miss: 6, out: 30, flat: true },
         'doubao-seed-2-1-turbo-260628': { hit: 0.6, miss: 3, out: 15, flat: true },
         'doubao-seed-evolving-latest-version': { hit: 1.2, miss: 6, out: 30, flat: true },
+        // ★ Coze-2.2-turbo（coze-2-2-turbo-261215）：终日均价（元 / 百万 tokens）
+        //   输入（缓存未命中）3 / 输入（缓存命中）0.15 / 输出 15；
+        //   上下文存储 0.017 元 / 千 tokens / 小时（按存储 token × 时长另行结算，
+        //   不并入单次对话 token 费用）。
+        'coze-2-2-turbo-261215': {
+            hit: 0.15, miss: 3, out: 15, flat: true,
+            cacheStoragePerKTokenHour: 0.017
+        },
         // ★ 豆包（火山方舟）Seed-Character：入力 token 数（コンテキスト窓）による段階料金
         //   単位は元 / 100 万 tokens（火山方舟 公式価格ページ）
         //     入力 ≦ 32K  ：未命中 0.8 / 命中 0.16 / 出力 2.0
@@ -1793,6 +1805,8 @@
         ['doubao-seed-2-1-pro', 'doubao-seed-2-1-pro-260915'],
         ['doubao-seed-2-1-turbo', 'doubao-seed-2-1-turbo-260628'],
         ['doubao-seed-evolving', 'doubao-seed-evolving-latest-version'],
+        ['coze-2-2-turbo', 'coze-2-2-turbo-261215'],
+        ['coze-2.2-turbo', 'coze-2-2-turbo-261215'],
         ['deepseek-v4-flash-ga', 'deepseek-v4-flash-ga-260731'],
         ['glm-5-3-flash', 'glm-5-3-flash-260828']
     ];
@@ -1998,6 +2012,10 @@
                 if (pr.audio != null) {
                     tip += ' / ' + dscT('音声入力') + ' ' + pr.audio +
                         (pr.audioHit != null ? ' (' + dscT('キャッシュ命中') + ' ' + pr.audioHit + ')' : '');
+                }
+                if (pr.cacheStoragePerKTokenHour != null) {
+                    tip += ' · ' + dscT('キャッシュ保存単価（元/千tokens/時間）：') +
+                        pr.cacheStoragePerKTokenHour;
                 }
             }
         } else {

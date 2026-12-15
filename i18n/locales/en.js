@@ -1379,6 +1379,7 @@ I18N.add('en',`
     Doubao-Seed-Evolving（エージェント言語モデル）|Doubao-Seed-Evolving (agent language model)
     Doubao-Seed-2.1-pro（コーディング言語モデル）|Doubao-Seed-2.1-pro (coding language model)
     Doubao-Seed-2.1-turbo（言語モデル）|Doubao-Seed-2.1-turbo (language model)
+    Coze-2.2-turbo（言語モデル）|Coze-2.2-turbo (language model)
     Doubao-Seed-2.0-lite（マルチモーダル推論モデル）|Doubao-Seed-2.0-lite (multimodal reasoning model)
     録音ファイルを豆包で認識|Recognize audio file with Doubao
     豆包録音ファイル認識|Doubao audio file recognition
@@ -1470,6 +1471,7 @@ I18N.add('en',`
     音声入力|Audio input
     統一単価|Flat rate
     単価（元/百万tokens）：|Unit price (CNY per 1M tokens):
+    キャッシュ保存単価（元/千tokens/時間）：|Cache storage price (CNY per 1K tokens/hour):
     統一単価（時間帯による変動なし）：|Flat rate (no time-of-day variation):
     DeepSeek ディメンション|DeepSeek Dimension
     豆包ディメンション|Doubao Dimension

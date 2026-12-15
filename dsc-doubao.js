@@ -422,6 +422,7 @@ var EDGE_VOICE_POOL = {
         'doubao-seed-2-0-mini-260428', 'doubao-seed-evolving-latest-version',
         'doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915',
         'doubao-seed-2-1-turbo-260628',
+        'coze-2-2-turbo-261215',
         'doubao-seed-2-0-lite-260428', 'glm-5-2-260617',
         // 旧版模型值：仅用于识别（清理遗留 option），不再作为可选值
         'doubao-seed-2-1-pro-260628'
@@ -433,7 +434,7 @@ var EDGE_VOICE_POOL = {
         if (DB_CHAT_VALUES.indexOf(v) >= 0) return true;
         if (S.catalog && S.catalog.some(function (m) { return m.value === v && m.category === 'chat'; })) return true;
         if (S.cfg && (S.cfg.customModels || []).indexOf(v) >= 0) return true;
-        return /^(doubao-seed|doubao-1|doubao-pro|doubao-lite|glm-)/.test(v);
+        return /^(doubao-seed|doubao-1|doubao-pro|doubao-lite|glm-|coze-)/.test(v);
     }
 
     function purgeLegacyChatModels() {
@@ -3816,7 +3817,7 @@ var EDGE_VOICE_POOL = {
         if (!v) return false;
         if (isDbModelValue(v)) return true;
         if (S.catalog && S.catalog.some(function (m) { return m.value === v; })) return true;
-        return /^(doubao|glm|seed|volc)/i.test(v);
+        return /^(doubao|glm|seed|volc|coze)/i.test(v);
     };
 
     function syncDbModeUI() {

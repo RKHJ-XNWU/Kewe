@@ -1379,6 +1379,7 @@ I18N.add('ko',`
     Doubao-Seed-Evolving（エージェント言語モデル）|Doubao-Seed-Evolving (에이전트 언어 모델)
     Doubao-Seed-2.1-pro（コーディング言語モデル）|Doubao-Seed-2.1-pro (코딩 언어 모델)
     Doubao-Seed-2.1-turbo（言語モデル）|Doubao-Seed-2.1-turbo (언어 모델)
+    Coze-2.2-turbo（言語モデル）|Coze-2.2-turbo (언어 모델)
     Doubao-Seed-2.0-lite（マルチモーダル推論モデル）|Doubao-Seed-2.0-lite (멀티모달 추론 모델)
     録音ファイルを豆包で認識|더우바오로 녹음 파일 인식
     豆包録音ファイル認識|더우바오 녹음 파일 인식
@@ -1470,6 +1471,7 @@ I18N.add('ko',`
     音声入力|오디오 입력
     統一単価|단일 요금
     単価（元/百万tokens）：|단가(위안/백만 tokens):
+    キャッシュ保存単価（元/千tokens/時間）：|캐시 저장 단가(위안/1K tokens/시간):
     統一単価（時間帯による変動なし）：|단일 요금(시간대 변동 없음):
     DeepSeek ディメンション|DeepSeek 차원
     豆包ディメンション|Doubao 차원

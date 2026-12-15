@@ -22,6 +22,7 @@ class TokenPrice {
   final double out;      // 输出单价
   final double? audio;   // 音声输入单价（未命中）
   final double? audioHit; // 音声输入单价（命中）
+  final double? cacheStoragePerKTokenHour; // 缓存存储单价（元/千 tokens/小时）
   final bool flat;       // 终日均价（无高峰/闲时倍率）
   final double? perRequest; // 固定价（元/请求），>0 时优先按请求计费
   final List<TokenPriceTier>? tier; // 阶梯计价（存在时按 prompt 分段取单价）
@@ -32,6 +33,7 @@ class TokenPrice {
     required this.out,
     this.audio,
     this.audioHit,
+    this.cacheStoragePerKTokenHour,
     this.flat = false,
     this.perRequest,
     this.tier,
@@ -82,6 +84,14 @@ const Map<String, TokenPrice> _PRICE = {
   'doubao-seed-2-1-pro-260628': TokenPrice(hit: 1.2, miss: 6, out: 30, flat: true),
   'doubao-seed-2-1-turbo-260628': TokenPrice(hit: 0.6, miss: 3, out: 15, flat: true),
   'doubao-seed-evolving-latest-version': TokenPrice(hit: 1.2, miss: 6, out: 30, flat: true),
+  // Coze-2.2-turbo（coze-2-2-turbo-261215）：终日均价（元 / 百万 tokens）
+  //   输入（缓存未命中）3 / 输入（缓存命中）0.15 / 输出 15；
+  //   上下文存储 0.017 元 / 千 tokens / 小时（按存储 token × 时长另行结算；
+  //   当前 usage 不含存储时长，该字段仅作价目记录，不并入单次 token 费用）。
+  'coze-2-2-turbo-261215': TokenPrice(
+    hit: 0.15, miss: 3, out: 15, flat: true,
+    cacheStoragePerKTokenHour: 0.017,
+  ),
   'doubao-seed-2-1-lite-260915': TokenPrice(
     hit: 0.16, miss: 0.8, out: 2.7,
     audio: 12, audioHit: 2.4, flat: true,
@@ -121,6 +131,8 @@ const List<List<String>> _PRICE_PREFIX = [
   ['doubao-seed-2-1-pro', 'doubao-seed-2-1-pro-260915'],
   ['doubao-seed-2-1-turbo', 'doubao-seed-2-1-turbo-260628'],
   ['doubao-seed-evolving', 'doubao-seed-evolving-latest-version'],
+  ['coze-2-2-turbo', 'coze-2-2-turbo-261215'],
+  ['coze-2.2-turbo', 'coze-2-2-turbo-261215'],
   ['deepseek-v4-flash-ga', 'deepseek-v4-flash-ga-260731'],
   ['glm-5-3-flash', 'glm-5-3-flash-260828'],
 ];
