@@ -329,7 +329,7 @@ const List<String> dbAudioUnderstandPrefixes = <String>[
   'doubao-2.0-mini',
 ];
 
-/// 音频理解兜底模型：2.1-lite 原生全模态，音频 / 带音轨视频都能直接理解。
+/// 音频理解兜底模型：2.2-turbo 原生全模态，音频 / 带音轨视频都能直接理解。
 const String dbAudioFallbackModel = 'doubao-seed-2-1-lite-260915';
 
 /// 支持「视频理解」的模型：可直接把视频字节作为 video_url 送入对话。
