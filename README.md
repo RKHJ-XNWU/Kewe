@@ -18,6 +18,21 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 最新源码同步（2026-12-16）
 
+### Doubao-Seed-2.2-turbo 接入
+
+- 模型 ID：`doubao-seed-2-2-turbo-261215`，显示名 `Doubao-Seed-2.2-turbo`，加入豆包（方舟）对话模型目录；支持文本、图片、视频、音频输入，文本输出。后端已同步加入音频理解白名单 / 前缀与视频理解白名单，模型目录返回 `audioInput: true`、`videoInput: true`，前端下拉显示对应能力标签，六语能力说明同步补充该模型。
+- 价格表前后端对齐（终日均价 `flat: true`，单位：元 / 百万 tokens）：
+  - 非音频输入（缓存未命中）：3
+  - 非音频缓存命中：0.15
+  - 音频输入：45
+  - 音频缓存命中：2.25
+  - 输出：15
+  - 缓存存储：0.017 元 / 百万 tokens / 小时（按存储 token × 时长另行结算；当前 usage 不返回存储时长，仅作价目展示，不并入单次对话 token 费用）
+- 后端 `lib/src/token_cost.dart` 的 `_PRICE` 与前端 `deepseek-chat.js` 的 `DSC_PRICE` 均新增精确键 `doubao-seed-2-2-turbo-261215`，并同步 `doubao-seed-2-2-turbo` / `doubao-seed-2.2-turbo` 前缀归并；音频输入与音频缓存命中分别按 45 / 2.25 计费，并沿用既有逻辑先从普通输入中扣除音频 token，避免重复计费。新增 `cacheStoragePerMTokenHour` 字段（元 / 百万 tokens / 小时）及六语 tooltip 标签；Coze-2.2-turbo 原有的 `cacheStoragePerKTokenHour`（元 / 千 tokens / 小时）口径保持不变。
+- 最大输出上限：**256K = 256,000 tokens**。只设最大上限，实际发送 = min(所选全局档位, 256,000)，允许低于上限。前端 `dscModelOutputCap` 与后端 `dbSpecialModelMaxOutput`（`DB_DOUBAO_22_TURBO_OUTPUT_TOKENS`）同步，六语推理等级说明同步更新。
+- 六语文案：能力说明、缓存存储单价标签与推理等级说明在日语 / 简体中文 / English / 한국어 / Русский / Français 六语 100% 同步，`tools/i18n_audit.py` 全部通过（六语各 2425 条）。
+- 静态资源版本提升至 `20261216-seed22turbo1`（`deepseek-chat.js`、`dsc-doubao.js`、六语基础词典）。
+
 ### Coze-2.2-turbo 接入
 
 - 模型 ID：`coze-2-2-turbo-261215`，显示名 `Coze-2.2-turbo（语言模型）`，加入豆包（方舟）对话模型目录；前端豆包维度识别同步纳入 `coze-` 前缀。
@@ -75,7 +90,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 更早源码同步（2026-12-12）
 
-本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-ds1214`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-coze1`（六语基础词典）、`i18n/locales/fixes.js?v=20261216-ds1214`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
+本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-seed22turbo1`、`dsc-doubao.js?v=20261216-seed22turbo1`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-seed22turbo1`（六语基础词典）、`i18n/locales/fixes.js?v=20261216-ds1214`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
 
 ### 流式渲染
 
@@ -633,8 +648,8 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - 推理弹窗两端说明随中文、英语、日语、韩语、俄语、法语实时切换，不再残留“固定 Lv.999”。
 - 左上角新增游戏化最大输出选择器：**64K / 128K / 256K / 384K**。
 - 默认 **384K（384,000）**；选择结果由后端持久化，并应用到对话模型、续写请求与模型能力目录；模型上限优先（取档位与上限的较小值）。
-- 用户规则优先于上游二进制：角色扮演（charter / character）模型固定 **32K=32,000**；Doubao-Seed-2.0-lite 与 Doubao-Seed-2.0-mini **上限 128K=128,000**；Doubao-Seed-2.0-turbo、GLM-5.2、Doubao-Seed-2.1 lite / Pro / turbo / Evolving 与 Coze-2.2-turbo **上限 256K=256,000**。上限模型实际发送 = min(所选档位, 模型上限)，允许更低。
-- 模型特例由「固定值」改为「最大上限」：2.0-lite / 2.0-mini ≤ 128K，2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo / Evolving / Coze-2.2-turbo ≤ 256K，实际发送取所选档位与上限的较小值；角色扮演仍固定 32K。
+- 用户规则优先于上游二进制：角色扮演（charter / character）模型固定 **32K=32,000**；Doubao-Seed-2.0-lite 与 Doubao-Seed-2.0-mini **上限 128K=128,000**；Doubao-Seed-2.0-turbo、GLM-5.2、Doubao-Seed-2.1 lite / Pro / turbo / Evolving、Doubao-Seed-2.2-turbo 与 Coze-2.2-turbo **上限 256K=256,000**。上限模型实际发送 = min(所选档位, 模型上限)，允许更低。
+- 模型特例由「固定值」改为「最大上限」：2.0-lite / 2.0-mini ≤ 128K，2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo / Evolving / Doubao-Seed-2.2-turbo / Coze-2.2-turbo ≤ 256K，实际发送取所选档位与上限的较小值；角色扮演仍固定 32K。
 - Kimi 系列（kimi-k3 / kimi-k3.1-pro 等）强制 temperature=1.0；非 Kimi 模型完全沿用原有温度逻辑。
 - 未登录访问任何页面或深链统一返回 404 错误页，仅放行登录页与其最小资源；登录后才可访问全部页面。
 - 账号菜单拆分为「退出登录」与「注销账号」：退出登录只清除当前会话 Cookie，账号、聊天、知识库与文件全部保留；注销账号才会删除数据。
@@ -645,7 +660,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - 中文、英语、日语、韩语、俄语、法语六语资源全部规范化：键集合一致、无重复注册；本次新增的搜索、同传、37 语言与提示文案已同步六语。
 - 新增可复现的六语、输出档位和 HTTP 冒烟测试工具。
 
-> 全站统一使用自定义十进制 K：**1K = 1000 tokens**。上下文窗口为 **1024K = 1,024,000 tokens**；输出档位为 **64K / 128K / 256K / 384K**。输出档位表示应用发送给上游的 `max_tokens` 请求上限，不代表上游一定返回该长度。用户自定义的角色扮演 32K、2.0-lite / 2.0-mini 上限 128K、2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving / Coze-2.2-turbo 上限 256K 规则优先（取档位与上限的较小值）；其余情况服务商自身的模型限制、额度和截断规则仍然有效。上下文占用估算不用于计费；真实用量只采用上游响应中的 usage 数据。
+> 全站统一使用自定义十进制 K：**1K = 1000 tokens**。上下文窗口为 **1024K = 1,024,000 tokens**；输出档位为 **64K / 128K / 256K / 384K**。输出档位表示应用发送给上游的 `max_tokens` 请求上限，不代表上游一定返回该长度。用户自定义的角色扮演 32K、2.0-lite / 2.0-mini 上限 128K、2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo・Evolving / Doubao-Seed-2.2-turbo / Coze-2.2-turbo 上限 256K 规则优先（取档位与上限的较小值）；其余情况服务商自身的模型限制、额度和截断规则仍然有效。上下文占用估算不用于计费；真实用量只采用上游响应中的 usage 数据。
 
 ## 功能概览
 
@@ -811,7 +826,7 @@ DSH_BASE="$PWD" DSH_PORT=9999 ./app
 2. 后端将档位原子写入 `$DSH_BASE/data/output_limit.txt`。
 3. DeepSeek、豆包、预设和自定义对话模型读取同一档位。
 4. 新聊天与续写请求统一使用该值覆盖旧的推理等级输出设置。
-5. 模型特例优先：角色扮演固定 32K；2.0-lite / 2.0-mini 上限 128K；2.0-turbo / GLM-5.2 / 2.1 lite/Pro/turbo/Evolving / Coze-2.2-turbo 上限 256K。上限模型实际取「所选档位」与「模型上限」的较小值，允许更低。
+5. 模型特例优先：角色扮演固定 32K；2.0-lite / 2.0-mini 上限 128K；2.0-turbo / GLM-5.2 / 2.1 lite/Pro/turbo/Evolving / Doubao-Seed-2.2-turbo / Coze-2.2-turbo 上限 256K。上限模型实际取「所选档位」与「模型上限」的较小值，允许更低。
 6. 上游若仍以二进制上限拒绝请求，后端会解析错误并按十进制档位自动收敛后重试。
 7. 非法档位会被 HTTP 400 拒绝；配置文件缺失或损坏时回退到 384K。
 
@@ -843,7 +858,7 @@ DSH_BASE="$PWD" DSH_PORT=9999 ./app
 | `ru` | Русский |
 | `fr` | Français |
 
-语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2424 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
+语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2425 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
 
 ```text
 i18n/

@@ -1454,7 +1454,7 @@ I18N.add('fr',`
     テキストを入力してください|Veuillez saisir le texte
     ✅ 音声を生成しました：{0}|✅ Audio généré : {0}
     オフにすると推論レベルはデフォルト Lv.|En le désactivant, le niveau de raisonnement revient à Lv.
-    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。|Compréhension audio : doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite (2.1-lite est nativement omni-modal et comprend aussi la vidéo avec sa piste audio). Compréhension vidéo : les modèles ci-dessus plus doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving.
+    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。Doubao-Seed-2.2-turbo はテキスト・画像・動画・音声入力、テキスト出力に対応します。|Compréhension audio : doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite (2.1-lite est nativement omni-modal et comprend aussi la vidéo avec sa piste audio). Compréhension vidéo : les modèles ci-dessus plus doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving. Doubao-Seed-2.2-turbo prend en charge les entrées texte, image, vidéo et audio, avec une sortie texte.
     文字起こしに使うモデル：{0}（音声理解）／{1}（音声認識）。豆包の用量を消費し、DeepSeek の用量は消費しません。|Modèle utilisé pour la transcription : {0} (compréhension audio) / {1} (reconnaissance vocale). Consomme le quota Doubao, pas celui de DeepSeek.
     （音声理解・動画理解）|(compréhension audio et vidéo)
     （動画理解）|(compréhension vidéo)
@@ -1472,6 +1472,7 @@ I18N.add('fr',`
     統一単価|Tarif unique
     単価（元/百万tokens）：|Prix unitaire (yuans par million de tokens) :
     キャッシュ保存単価（元/千tokens/時間）：|Prix de stockage du cache (yuans par 1K tokens/heure) :
+    キャッシュ保存単価（元/百万tokens/時間）：|Prix de stockage du cache (yuans par 1M tokens/heure) :
     統一単価（時間帯による変動なし）：|Tarif unique (sans variation selon l'heure) :
     DeepSeek ディメンション|Dimension DeepSeek
     豆包ディメンション|Dimension Doubao

@@ -1454,7 +1454,7 @@ I18N.add('ja',`
     テキストを入力してください|テキストを入力してください
     ✅ 音声を生成しました：{0}|✅ 音声を生成しました：{0}
     オフにすると推論レベルはデフォルト Lv.|オフにすると推論レベルはデフォルト Lv.
-    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。|音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。
+    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。Doubao-Seed-2.2-turbo はテキスト・画像・動画・音声入力、テキスト出力に対応します。|音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。Doubao-Seed-2.2-turbo はテキスト・画像・動画・音声入力、テキスト出力に対応します。
     文字起こしに使うモデル：{0}（音声理解）／{1}（音声認識）。豆包の用量を消費し、DeepSeek の用量は消費しません。|文字起こしに使うモデル：{0}（音声理解）／{1}（音声認識）。豆包の用量を消費し、DeepSeek の用量は消費しません。
     （音声理解・動画理解）|（音声理解・動画理解）
     （動画理解）|（動画理解）
@@ -1472,6 +1472,7 @@ I18N.add('ja',`
     統一単価|統一単価
     単価（元/百万tokens）：|単価（元/百万tokens）：
     キャッシュ保存単価（元/千tokens/時間）：|キャッシュ保存単価（元/千tokens/時間）：
+    キャッシュ保存単価（元/百万tokens/時間）：|キャッシュ保存単価（元/百万tokens/時間）：
     統一単価（時間帯による変動なし）：|統一単価（時間帯による変動なし）：
     DeepSeek ディメンション|DeepSeek ディメンション
     豆包ディメンション|豆包ディメンション

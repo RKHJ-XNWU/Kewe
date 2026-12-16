@@ -70,6 +70,7 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
   DbModelSpec('doubao-seed-2-1-pro-260915', 'Doubao-Seed-2.1-pro', 'chat'),
   DbModelSpec('doubao-seed-2-1-lite-260915', 'Doubao-Seed-2.1-lite', 'chat'),
   DbModelSpec('doubao-seed-2-1-turbo-260628', 'Doubao-Seed-2.1-turbo', 'chat'),
+  DbModelSpec('doubao-seed-2-2-turbo-261215', 'Doubao-Seed-2.2-turbo', 'chat'),
   DbModelSpec('coze-2-2-turbo-261215', 'Coze-2.2-turbo（言語モデル）', 'chat'),
   DbModelSpec('doubao-seed-2-0-lite-260428', 'Doubao-Seed-2.0-lite', 'chat'),
   DbModelSpec('deepseek-v4-1-flash-261017',
@@ -306,6 +307,7 @@ const Set<String> dbAudioUnderstandModels = <String>{
   'doubao-seed-2-0-mini-260428',
   'doubao-seed-2-0-lite-260428',
   'doubao-seed-2-1-lite-260915',
+  'doubao-seed-2-2-turbo-261215',
 };
 
 /// 音频理解家族前缀（含点号 / 无 seed 的中转写法）：
@@ -313,6 +315,8 @@ const Set<String> dbAudioUnderstandModels = <String>{
 const List<String> dbAudioUnderstandPrefixes = <String>[
   'doubao-seed-2-1-lite',
   'doubao-seed-2.1-lite',
+  'doubao-seed-2-2-turbo',
+  'doubao-seed-2.2-turbo',
   'doubao-2-1-lite',
   'doubao-2.1-lite',
   'doubao-seed-2-0-lite',
@@ -329,7 +333,7 @@ const List<String> dbAudioUnderstandPrefixes = <String>[
 const String dbAudioFallbackModel = 'doubao-seed-2-1-lite-260915';
 
 /// 支持「视频理解」的模型：可直接把视频字节作为 video_url 送入对话。
-/// 注意：2.1-lite 同时具备音频理解，带音轨的视频可音画联合理解；
+/// 注意：2.1-lite 与 Doubao-Seed-2.2-turbo 同时具备音频理解，带音轨的视频可音画联合理解；
 /// turbo / pro / evolving 走视频理解通道，音频能力以官方模型页为准。
 const Set<String> dbVideoUnderstandModels = <String>{
   'doubao-seed-2-0-mini-260428',
@@ -338,6 +342,7 @@ const Set<String> dbVideoUnderstandModels = <String>{
   'doubao-seed-2-1-turbo-260628',
   'doubao-seed-2-1-pro-260915',
   'doubao-seed-2-1-pro-260628',
+  'doubao-seed-2-2-turbo-261215',
   'doubao-seed-evolving-latest-version',
   'deepseek-v4-1-flash-261017',
   'deepseek-v4-1-flash-1214-261214',

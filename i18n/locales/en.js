@@ -1454,7 +1454,7 @@ I18N.add('en',`
     テキストを入力してください|Please enter text
     ✅ 音声を生成しました：{0}|✅ Audio generated: {0}
     オフにすると推論レベルはデフォルト Lv.|Turning it off sets the reasoning level to the default Lv.
-    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。|Audio understanding: doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite (2.1-lite is natively omni-modal and understands video together with its audio track). Video understanding: the models above plus doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving.
+    音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。Doubao-Seed-2.2-turbo はテキスト・画像・動画・音声入力、テキスト出力に対応します。|Audio understanding: doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite (2.1-lite is natively omni-modal and understands video together with its audio track). Video understanding: the models above plus doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving. Doubao-Seed-2.2-turbo supports text, image, video, and audio input with text output.
     文字起こしに使うモデル：{0}（音声理解）／{1}（音声認識）。豆包の用量を消費し、DeepSeek の用量は消費しません。|Model used for transcription: {0} (audio understanding) / {1} (speech recognition). Uses Doubao quota, not DeepSeek quota.
     （音声理解・動画理解）|(Audio & Video Understanding)
     （動画理解）|(Video Understanding)
@@ -1472,6 +1472,7 @@ I18N.add('en',`
     統一単価|Flat rate
     単価（元/百万tokens）：|Unit price (CNY per 1M tokens):
     キャッシュ保存単価（元/千tokens/時間）：|Cache storage price (CNY per 1K tokens/hour):
+    キャッシュ保存単価（元/百万tokens/時間）：|Cache storage price (CNY per 1M tokens/hour):
     統一単価（時間帯による変動なし）：|Flat rate (no time-of-day variation):
     DeepSeek ディメンション|DeepSeek Dimension
     豆包ディメンション|Doubao Dimension

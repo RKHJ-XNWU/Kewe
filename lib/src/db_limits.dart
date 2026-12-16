@@ -12,6 +12,7 @@
 //     Doubao-Seed-2.0-mini → 128K=128,000；
 //     Doubao-Seed-2.0-turbo / GLM-5.2 → 256K=256,000；
 //     Doubao-Seed-2.1 lite / Pro / turbo / Evolving → 256K=256,000；
+//     Doubao-Seed-2.2-turbo → 256K=256,000；
 //     Coze-2.2-turbo → 256K=256,000。
 // · 档位保存在 data/output_limit.txt；预设、自定义、DeepSeek、豆包、
 //   聊天、续写及模型能力目录都读取同一个值。
@@ -42,6 +43,7 @@ const int DB_DOUBAO_20_LITE_OUTPUT_TOKENS = 128 * DB_TOKEN_K;
 const int DB_DOUBAO_20_MINI_OUTPUT_TOKENS = 128 * DB_TOKEN_K;
 const int DB_GLM_52_OUTPUT_TOKENS = 256 * DB_TOKEN_K;
 const int DB_DOUBAO_21_OUTPUT_TOKENS = 256 * DB_TOKEN_K;
+const int DB_DOUBAO_22_TURBO_OUTPUT_TOKENS = 256 * DB_TOKEN_K;
 const int DB_COZE_22_OUTPUT_TOKENS = 256 * DB_TOKEN_K;
 
 const double DB_KIMI_TEMPERATURE = 1.0;
@@ -103,6 +105,11 @@ const List<String> dbDoubao21ModelPrefixes = <String>[
   'doubao-2.0-turbo',
   'doubao-seed-evolving',
   'doubao-seed-evo',
+];
+// 用户指定：Doubao-Seed-2.2-turbo 最大上限 256K（十进制 256000），允许低于上限。
+const List<String> dbDoubao22TurboModelPrefixes = <String>[
+  'doubao-seed-2-2-turbo',
+  'doubao-seed-2.2-turbo',
 ];
 // 用户指定：Coze-2.2-turbo 最大上限 256K（十进制 256000），允许低于上限。
 const List<String> dbCoze22ModelPrefixes = <String>[
@@ -272,6 +279,15 @@ bool dbIsDoubao21Model(String model) {
   return false;
 }
 
+bool dbIsDoubao22TurboModel(String model) {
+  final m = dbCanonicalModelValue(model).toLowerCase();
+  if (m.isEmpty) return false;
+  for (final p in dbDoubao22TurboModelPrefixes) {
+    if (m.startsWith(p)) return true;
+  }
+  return false;
+}
+
 bool dbIsCoze22Model(String model) {
   final m = dbCanonicalModelValue(model).toLowerCase();
   if (m.isEmpty) return false;
@@ -284,7 +300,7 @@ bool dbIsCoze22Model(String model) {
 bool dbHasForcedLimits(String model) => model.trim().isNotEmpty;
 
 /// 返回「模型最大上限」：角色扮演 32,000；2.0-lite / 2.0-mini 128,000；
-/// 2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo / Evolving / Coze-2.2-turbo 256,000；其它 0。
+/// 2.0-turbo / GLM-5.2 / 2.1 lite・Pro・turbo / Evolving / Doubao-Seed-2.2-turbo / Coze-2.2-turbo 256,000；其它 0。
 /// 该值只是上限：调用方可以传更小的 max_tokens，但绝不能超过它。
 int dbSpecialModelMaxOutput(String model) {
   if (dbIsCharacterModel(model)) return DB_CHARACTER_OUTPUT_TOKENS;
@@ -292,6 +308,7 @@ int dbSpecialModelMaxOutput(String model) {
   if (dbIsDoubao20MiniModel(model)) return DB_DOUBAO_20_MINI_OUTPUT_TOKENS;
   if (dbIsGlm52Model(model)) return DB_GLM_52_OUTPUT_TOKENS;
   if (dbIsDoubao21Model(model)) return DB_DOUBAO_21_OUTPUT_TOKENS;
+  if (dbIsDoubao22TurboModel(model)) return DB_DOUBAO_22_TURBO_OUTPUT_TOKENS;
   if (dbIsCoze22Model(model)) return DB_COZE_22_OUTPUT_TOKENS;
   return 0;
 }

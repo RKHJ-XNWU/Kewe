@@ -422,6 +422,7 @@ var EDGE_VOICE_POOL = {
         'doubao-seed-2-0-mini-260428', 'doubao-seed-evolving-latest-version',
         'doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-lite-260915',
         'doubao-seed-2-1-turbo-260628',
+        'doubao-seed-2-2-turbo-261215',
         'coze-2-2-turbo-261215',
         'doubao-seed-2-0-lite-260428', 'glm-5-2-260617',
         // 旧版模型值：仅用于识别（清理遗留 option），不再作为可选值
@@ -688,7 +689,7 @@ var EDGE_VOICE_POOL = {
         var grid = el('div', 'dsc-db-grid');
         grid.appendChild(field('対話モデル', select('dscDbChatModel', modelsByCat('chat'))));
         card.appendChild(el('div', 'dsc-db-sub',
-            T('音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。')));
+            T('音声理解に対応：doubao-seed-2-1-lite / doubao-seed-2-0-mini / doubao-seed-2-0-lite（2.1-lite はネイティブ全モーダルで、音声付き動画もそのまま理解できます）。動画理解に対応：上記に加え doubao-seed-2-1-turbo / doubao-seed-2-1-pro / doubao-seed-evolving。Doubao-Seed-2.2-turbo はテキスト・画像・動画・音声入力、テキスト出力に対応します。')));
         grid.appendChild(field('画像モデル', select('dscDbImageModel', modelsByCat('image'))));
         grid.appendChild(field('動画モデル', select('dscDbVideoModel', modelsByCat('video'))));
         grid.appendChild(field('音声合成モデル', select('dscDbTtsModel', modelsByCat('tts'))));
