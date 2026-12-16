@@ -30,7 +30,103 @@
     reviewStats: { correct: 0, wrong: 0 }
   };
 
-  
+  // ============ Edge TTS 朗読（単語ごと） ============
+  // 同一時刻に鳴らす音声は 1 本だけ。新しい単語を読む前に旧音声を停止し、
+  // Blob URL も revoke してリークを防ぐ。後端ファイルは落とさない。
+  var vocabAudio = { audio: null, url: '', token: 0, btn: null, restore: null };
+
+  function stopVocabAudio(restore) {
+    var audio = vocabAudio.audio;
+    vocabAudio.audio = null;
+    if (audio) {
+      try { audio.onended = null; audio.onerror = null; audio.pause(); } catch (e) {}
+    }
+    if (vocabAudio.url) {
+      try { URL.revokeObjectURL(vocabAudio.url); } catch (e) {}
+      vocabAudio.url = '';
+    }
+    if (restore && vocabAudio.restore) {
+      var r = vocabAudio.restore;
+      vocabAudio.restore = null;
+      try { r(); } catch (e) {}
+    }
+  }
+
+  function speakVocabWord(w, btn) {
+    var text = String((w && (w.reading || w.word)) || '').trim();
+    if (!text) { showToast(T('読み上げる内容がありません'), 'error'); return; }
+
+    // 切り替え前に旧ボタンを元の状態へ戻し、旧音声を停止する。
+    if (vocabAudio.restore) {
+      var prevRestore = vocabAudio.restore;
+      vocabAudio.restore = null;
+      try { prevRestore(); } catch (e) {}
+    }
+    stopVocabAudio(false);
+    var token = ++vocabAudio.token;
+    var orig = btn ? btn.innerHTML : '';
+    var restore = function () {
+      if (!btn) return;
+      btn.classList.remove('is-playing');
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    };
+    vocabAudio.btn = btn;
+    vocabAudio.restore = restore;
+    if (btn) {
+      btn.classList.add('is-playing');
+      btn.disabled = true;
+      btn.innerHTML = T('⏳ 読み込み中...');
+    }
+
+    fetch('/api/doubao/tts/raw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, voice: 'ja-JP-NanamiNeural', lang: 'ja-JP', format: 'mp3' })
+    }).then(async function (res) {
+      if (!res.ok) {
+        var data = {};
+        try { data = JSON.parse(await res.text()); } catch (_) {}
+        throw new Error(data.message || data.error || ('HTTP ' + res.status));
+      }
+      return res.blob();
+    }).then(function (blob) {
+      if (token !== vocabAudio.token) {
+        if (blob) { try { URL.revokeObjectURL(blob); } catch (e) {} }
+        return;
+      }
+      if (!blob || !blob.size) throw new Error('TTS 返回空音频');
+      stopVocabAudio(false);
+      var url = URL.createObjectURL(blob);
+      var audio = new Audio(url);
+      vocabAudio.audio = audio;
+      vocabAudio.url = url;
+      vocabAudio.restore = restore;
+      audio.onplaying = function () {
+        if (token !== vocabAudio.token) return;
+        if (btn) btn.innerHTML = T('読み上げ中…');
+      };
+      audio.onended = function () {
+        if (token !== vocabAudio.token) return;
+        stopVocabAudio(true);
+      };
+      audio.onerror = function () {
+        if (token !== vocabAudio.token) return;
+        stopVocabAudio(true);
+        showToast(T('読み上げに失敗:'), 'error');
+      };
+      audio.play().catch(function () {
+        if (token !== vocabAudio.token) return;
+        stopVocabAudio(true);
+        showToast(T('ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください'), 'error');
+      });
+    }).catch(function (e) {
+      if (token !== vocabAudio.token) return;
+      stopVocabAudio(true);
+      showToast(T('音声生成に失敗：{0}', e && e.message ? e.message : ''), 'error');
+    });
+  }
+
   // ============ 統一された美しい確認ダイアログ ============
   function showConfirmDialog(title, msg) {
     return new Promise(function(resolve) {
@@ -398,6 +494,18 @@ async function loadList(reset) {
     main.appendChild(meta);
     top.appendChild(main);
 
+    var speakBtn = document.createElement('button');
+    speakBtn.className = 'dsc-vocab-card-speak';
+    speakBtn.type = 'button';
+    speakBtn.textContent = '🔊';
+    speakBtn.title = T('読み上げ');
+    speakBtn.setAttribute('data-id', w.id);
+    speakBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      speakVocabWord(w, speakBtn);
+    });
+    top.appendChild(speakBtn);
+
     var moreBtn = document.createElement('button');
     moreBtn.className = 'dsc-vocab-card-more';
     moreBtn.textContent = '⋯';
@@ -646,6 +754,7 @@ async function loadList(reset) {
     var actions = $('dscVocabReviewActions');
     if (!body) return;
     body.innerHTML = ''; if (actions) actions.innerHTML = '';
+    stopVocabAudio(false);
 
     if (state.reviewIdx >= state.reviewQueue.length) {
       var done = document.createElement('div');
@@ -664,10 +773,23 @@ async function loadList(reset) {
     var w = state.reviewQueue[state.reviewIdx];
     var card = document.createElement('div');
     card.className = 'dsc-vocab-review-card';
+    var wordRow = document.createElement('div');
+    wordRow.className = 'dsc-vocab-review-word-row';
     var wordEl = document.createElement('div');
     wordEl.className = 'dsc-vocab-review-word';
     wordEl.textContent = w.word || '';
-    card.appendChild(wordEl);
+    wordRow.appendChild(wordEl);
+    var reviewSpeak = document.createElement('button');
+    reviewSpeak.className = 'dsc-vocab-card-speak';
+    reviewSpeak.type = 'button';
+    reviewSpeak.textContent = '🔊';
+    reviewSpeak.title = T('読み上げ');
+    reviewSpeak.addEventListener('click', function (e) {
+      e.stopPropagation();
+      speakVocabWord(w, reviewSpeak);
+    });
+    wordRow.appendChild(reviewSpeak);
+    card.appendChild(wordRow);
     if (w.imageUrl) {
       var wrap = document.createElement('div');
       wrap.style.cssText = 'width:100%;max-width:320px;margin:12px auto 0;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#f3f4f6;';
