@@ -159,9 +159,15 @@
   font-size: 1rem; cursor: pointer; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   font-family: inherit; line-height: 1; transition: all 0.15s;
+  white-space: nowrap; overflow: hidden;
 }
 .dsc-vocab-card-speak:hover { background: #e5e7eb; color: #1f2937; }
 .dsc-vocab-card-speak.is-playing { background: #eef2ff; color: #4f46e5; }
+.dsc-vocab-card-speak.is-busy {
+  width: auto; min-width: 30px; padding: 0 10px;
+  border-radius: 999px; font-size: 0.72rem; line-height: 1.2;
+  white-space: nowrap; overflow: visible;
+}
 
 .dsc-vocab-loadmore {
   text-align: center;

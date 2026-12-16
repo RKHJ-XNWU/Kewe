@@ -67,14 +67,14 @@
     var orig = btn ? btn.innerHTML : '';
     var restore = function () {
       if (!btn) return;
-      btn.classList.remove('is-playing');
+      btn.classList.remove('is-playing', 'is-busy');
       btn.disabled = false;
       btn.innerHTML = orig;
     };
     vocabAudio.btn = btn;
     vocabAudio.restore = restore;
     if (btn) {
-      btn.classList.add('is-playing');
+      btn.classList.add('is-playing', 'is-busy');
       btn.disabled = true;
       btn.innerHTML = T('⏳ 読み込み中...');
     }
