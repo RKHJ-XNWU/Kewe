@@ -9,7 +9,7 @@
 //
 // 主密钥（APP_AES_MASTER_KEY）：
 //   · 只从环境变量读，约定 Base64 编码，解码后必须正好 32 字节；
-//   · 环境变量缺失 → 在内存中随机生成一把，只记一次日志，绝不写文件；
+//   · ❗环境变量缺失 → 直接抛出致命异常，拒绝启动程序，不再内存生成临时密钥；
 //   · 编码非法或长度不对 → 直接抛异常，绝不静默降级成明文。
 //
 // 迁移策略（旧明文自动迁移）：
@@ -19,34 +19,25 @@
 //   · 写路径：保存配置时把明文加密成密文；
 //   · 解密 / 加密 / 写回失败：保留原值（fail_keep_origin），不丢用户数据。
 // ============================================================
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-
 import 'aes_gcm.dart';
 import 'globals.dart';
-
 /// 主密钥环境变量名（Base64，解码后 32 字节）。
 const String kAesMasterKeyEnvVar = 'APP_AES_MASTER_KEY';
-
 /// 密文三段分隔符。
 const String kAesGcmPayloadSep = ':';
-
 /// 随机数（IV）长度：12 字节。
 const int kAesGcmIvLength = 12;
-
 /// GCM 认证标签长度：16 字节。
 const int kAesGcmTagLength = 16;
-
 /// 主密钥长度：32 字节（AES-256）。
 const int kAesMasterKeyLength = 32;
-
 /// 三段 Base64：base64(iv):base64(ciphertext):base64(tag)
 final RegExp aesGcmPayloadPattern =
     RegExp(r'^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$');
-
 /// 迁移分支判定（detect_regex）：值是否「长得像」三段密文。
 /// 命中 → 密文分支（解密）；未命中 → 旧明文分支（读时自动迁移加密）。
 bool matchesAesGcmPayloadShape(String value) {
@@ -54,7 +45,6 @@ bool matchesAesGcmPayloadShape(String value) {
   if (s.isEmpty) return false;
   return aesGcmPayloadPattern.hasMatch(s);
 }
-
 /// 加密层专用异常：结构错用 FormatException，认证失败用本异常。
 class CryptoException implements Exception {
   final String message;
@@ -62,12 +52,10 @@ class CryptoException implements Exception {
   @override
   String toString() => 'CryptoException: $message';
 }
-
 // ------------------------------------------------------------
 // 主密钥
 // ------------------------------------------------------------
 List<int>? _aesMasterKeyCache;
-bool _aesMasterKeyGeneratedLogged = false;
 
 Uint8List _aesRandomBytes(int n) {
   final rnd = math.Random.secure();
@@ -81,7 +69,6 @@ Uint8List _aesRandomBytes(int n) {
 List<int> _resolveAesMasterKey() {
   final cached = _aesMasterKeyCache;
   if (cached != null) return cached;
-
   final raw = getEnv(kAesMasterKeyEnvVar);
   if (raw != null && raw.trim().isNotEmpty) {
     List<int> decoded;
@@ -97,18 +84,13 @@ List<int> _resolveAesMasterKey() {
     _aesMasterKeyCache = decoded;
     return decoded;
   }
-
-  // 环境变量缺失：内存里随机生成，只记一次日志，不落盘。
-  final key = _aesRandomBytes(kAesMasterKeyLength);
-  _aesMasterKeyCache = key;
-  if (!_aesMasterKeyGeneratedLogged) {
-    _aesMasterKeyGeneratedLogged = true;
-    logp('🔑 未设置 $kAesMasterKeyEnvVar：已在内存中生成 AES-256 主密钥（不写文件，重启后失效）');
-  }
-  return key;
+  // 移除内存随机生成兜底；环境变量缺失直接致命异常，禁止启动
+  throw Exception('FATAL: 环境变量 $kAesMasterKeyEnvVar 未设置！\n'
+      '请使用脚本生成主密钥写入 ~/kewe/.env ，启动前 source .env 加载环境变量。\n'
+      '禁止内存临时密钥，防止重启后全部加密API凭证报废。');
 }
 
-/// 取 AES-256 主密钥（32 字节）。首次调用会解析环境变量，缺失则生成临时密钥。
+/// 取 AES-256 主密钥（32 字节）。必须配置环境变量，缺失抛出异常。
 Future<List<int>> getAes256MasterKey() async => _resolveAesMasterKey();
 
 // ------------------------------------------------------------

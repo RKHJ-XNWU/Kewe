@@ -10,6 +10,92 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前版本：`pubspec.yaml` 声明 `2.1.0`，服务端 `kAppVersion` 为 `2.1.0-dart`，默认监听端口 `9999`。
 
+# 密钥加密使用说明
+> ⚠️ **重要提示**
+> 本项目运行于 Termux(Linux) 环境，**不支持直接编译为 Android APK**。
+> 程序本身**不会自动生成、不会自动读取 `.env` 文件**，主密钥通过 shell 注入为进程环境变量。
+> 环境变量缺失程序将直接抛出致命异常退出，不存在内存临时密钥，避免重启后全部加密凭证丢失。
+>
+> **操作顺序：先生成AES主密钥 → 配置环境加载 → 启动程序 → 在网页UI填写API密钥**
+> 禁止反过来先填API再配置密钥。
+
+## 1. 生成 AES‑256 主密钥
+> ⚠️ **该脚本仅执行一次！重复运行会覆盖旧密钥，历史加密的API密钥将全部无法解密！**
+
+```bash
+NEW=$(head -c 32 /dev/urandom | base64 -w0)
+printf 'APP_AES_MASTER_KEY=%s\n' "$NEW" > ~/kewe/.env
+chmod 600 ~/kewe/.env
+```
+
+> ✅ **务必备份密钥**
+```bash
+cat ~/kewe/.env
+```
+> 将输出的 `APP_AES_MASTER_KEY=xxx` 完整字符串复制保存到程序外部。
+> 如果 `.env` 文件丢失且无备份，所有加密保存的 API 密钥将不可恢复。
+
+## 2. 配置终端自动加载密钥
+编辑 `.bashrc`
+```bash
+nano ~/.bashrc
+```
+
+将下面代码追加到文件**末尾**：
+```bash
+if [ -f "${HOME}/kewe/.env" ]; then
+    set -o allexport
+    source "${HOME}/kewe/.env"
+    set +o allexport
+fi
+```
+
+保存退出 nano：`Ctrl+X` → `Y` → 回车。
+
+执行使配置生效：
+```bash
+source ~/.bashrc
+```
+
+> 💡注意：修改 `.bashrc` 后，**新开 Termux 终端窗口才能完全生效**。
+> 校验密钥是否正常加载：
+```bash
+echo $APP_AES_MASTER_KEY
+```
+
+## 3. 启动程序
+交互式终端（已配置.bashrc）
+```bash
+cd ~/kewe
+./app
+```
+
+> ⚠️ tmux / nohup 后台运行，不会读取 `.bashrc`，必须手动source加载环境变量：
+```bash
+cd ~/kewe && set -o allexport; source .env; set +o allexport && ./app
+```
+
+## 4. 填入API密钥
+程序启动成功后，打开网页UI，在设置页面填入各类API Key并保存。
+业务密钥会使用AES‑256‑GCM加密存储在JSON配置，磁盘不会保存明文密钥。
+
+## 🔁 手机关机重启后操作
+1. 打开 Termux，`.bashrc` 会自动加载主密钥
+2. 启动程序
+```bash
+cd ~/kewe
+./app
+```
+历史加密的API密钥可直接解密使用，无需重新录入。
+
+## ⚠️ 常见坑
+1. 生成密钥脚本**只能运行一次**，重复执行会覆盖密钥，旧密文全部失效。
+2. `.bashrc` 仅对交互式Termux窗口生效；后台服务必须手动`source .env`。
+3. 启动报错 `FATAL: 环境变量 APP_AES_MASTER_KEY 未设置！` 代表环境变量注入失败。
+4. `.env`权限必须保持 `chmod 600 ~/kewe/.env`，防止其他程序读取主密钥。
+5. 务必备份主密钥字符串，丢失备份=全部加密API无法恢复。
+
+
 > **⚠️ 只在本机或个人局域网内使用，不要上云。** Kewe 的账号、备份与恢复接口是按「单机、单人」场景设计的：`POST /api/auth/register` 默认开放，既没有邀请码也没有频率限制；登录后 `GET /api/backup` 会把整个 `data/` 目录打包下载——里面是所有账号的**明文**聊天记录与上传文件（旧版 `KWENC1:` 密文会在首次登录时迁移成明文），外加 `data/auth/master.key` 与加密的会话表。聊天内容不需要解密就能读，`master.key` 的作用是可以伪造任意账号的登录态。**不要部署到云服务器，不要做公网端口映射或内网穿透，不要挂在反向代理后面暴露。** 确需公网访问时，先按「安全说明」里的加固清单逐项处理。
 
 > 重要提醒：首次运行时务必把 Kewe 目录改成 `kewe`（区分大小写），然后运行 `chmod +x kewe/st.py`，再运行 `./kewe/st.py` 启动。`st.py` 只做编译与进程管理，等价于 `dart compile exe bin/main.dart -o app` 后运行 `./app`。安装依赖和工具前，请完整阅读本文档。
