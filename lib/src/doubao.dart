@@ -68,7 +68,7 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
   DbModelSpec('doubao-seedance-2-0-260128', 'Doubao-Seedance-2.0（動画生成）', 'video'),
   DbModelSpec('glm-5-2-260617', 'GLM-5.2（编程模型）', 'chat'),
   DbModelSpec('doubao-seed-2-0-mini-260428', 'Doubao-Seed-2.0-mini', 'chat'),
-  DbModelSpec('doubao-seed-evolving-latest-version',
+  DbModelSpec('doubao-seed-evolving',
       'Doubao-Seed-Evolving（新版evo）', 'chat'),
   DbModelSpec('doubao-seed-2-1-pro-260915', 'Doubao-Seed-2.1-pro', 'chat'),
   DbModelSpec('doubao-seed-2-1-lite-260915', 'Doubao-Seed-2.1-lite', 'chat'),
