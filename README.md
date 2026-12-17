@@ -16,6 +16,30 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已停用：`lib/src/relay.dart` 里 `RELAY_DISABLED = true`，`/api/relay/*` 一律返回 403；设置页仍保留该标签，但只能看到停用说明，无法再读写端点或 Key。本文不提供其使用方法。
 
+## 最新源码同步（2026-12-17）
+
+### 修复「流式过程中前端卡死、不再出字、不再渲染（后端一切正常）」
+
+**现象**：模型（任一维度）流式输出中途，界面突然不再出字、不再重绘，后端日志照常打印；不是 429 限流，也不是回答结束。
+
+**根因（实测）**：工具模式多轮会话里，单条消息的思考链可以长到 **54.9 万字**（会话记录实测：295,983 / 549,304 / 115,364 字）。旧实现把这整段写进**同一个文本节点**，流式期间每 16ms `appendData` 一次、每 40ms 读一次 `scrollHeight`（强制同步布局）。headless Chromium 实测：**40.5 万字的单个文本节点每追加一次 + 重新布局 = 588ms**；同样内容按 4000 字分块后追加一次 = **3ms（差 196 倍）**。主线程被这个布局吃满，界面就此冻结，而后端只是往 socket 写数据，日志当然一切正常。
+
+**修复清单**（`deepseek-chat.js` / `deepseek-chat.css`）：
+
+- **流式思考链 DOM 窗口**：`dscFlushThinkText` 只把尾部窗口（上限 24000 字，超限一次滑到 16000 字）写进 DOM，不再把几十万字塞进一个文本节点；窗口按块滑动，不是每帧滑。窗口内再按 4000 字分块（`.dsc-think-chunk` + `content-visibility:auto`），每帧只更新最后一块：实测 2.4 万字单文本节点每次追加 + 布局 13.5ms，分块后 0.1ms。流式期间用户跟的就是尾部最新内容，结束时由完整内容接管。
+- **完整思考链分块渲染**：新增 `dscSetThinkContent`，超过 8000 字按 4000 字切块（块边界优先落在换行符，避免插入多余换行），配合 CSS `.dsc-think-chunk { content-visibility: auto }`，屏幕外的块不参与布局。用于流结束（`finalizeStreamingMsg`）、历史消息（`createMsgEl`）、展开全文（`loadFullReasoning`）三处。
+- **历史消息不再把 50 万字拼进 innerHTML**：`createMsgEl` 对 `reasoning.length > 8000` 走分块渲染路径。
+- **MathJax 只排正文气泡**：`renderMath` 对 `.dsc-msg` 容器自动收窄到 `.dsc-msg-bubble`，不再把几十万字思考链一起交给 `typesetPromise`。
+- **结束不再空等 8 秒**：`done` 后若思考链积压 > 20000 字，直接追平（旧实现逐字 60 字/帧，54.9 万字要 150 秒，只能等 8 秒兜底超时，表现为「流结束了又卡 8 秒」）。
+- **重渲染节流上限 60ms → 400ms**：按实测渲染成本让出主线程（此前成本 > 60ms 时条件恒成立，等于每帧都重渲染）。
+- **`dscFitTables` 只在块内容变化时调用**：读 `clientWidth` 会强制同步布局，流式期间大多数帧只有 tail 在变。
+- **滚动/思考链跟随节流**：50ms → 100ms、40ms → 90ms。
+- **`stillWriting` 改长度比较**：`reasoningShown` / `contentShown` / `lastContentDrawn` 恒为各自缓冲区前缀，几十万字的全等比较每帧白扫一遍。
+- **渲染循环永不永久停**：`tick` 连续异常不再在 600 次后停止（改为 120ms 缩频重试）；SSE 每收到一帧 data 都 `if (aiMsgEl && !t.rafId) startTyper()` 重新点火。
+- 缓存版本：`deepseek-chat.js?v=20261217-freeze1`、`deepseek-chat.css?v=20261217-freeze1`。
+
+**验证**：`node --check` 通过；node 单测（窗口化 55 万字 DOM 恒 ≤ 24000、滑动正确、分块不丢字、块边界落换行）全部通过；headless Chromium（Chromium 155）加载 `deepseek-chat.js` 无 JS 报错，段落级流式渲染正常；布局对比：单文本节点追加 588ms / 161ms（有无 CSS） vs 分块追加 3ms / 0ms。
+
 ## 最新源码同步（2026-12-16）
 
 ### Doubao-Seed-2.2-turbo 接入
@@ -918,6 +942,7 @@ i18n/
 | `DSH_DEBUG` | 未设置 | 设为 `1` 时把未捕获异常的完整堆栈打到 stderr |
 | `DS_WORKSPACE` | `$HOME` | 工具模式的工作区根目录 |
 | `DS_MASTER_KEY` | 未设置 | 32 字节主密钥，接受 64 位十六进制或 base64；设置后优先于磁盘上的密钥文件 |
+| `APP_AES_MASTER_KEY` | 未设置 | API Key 落盘加密（AES-256-GCM）的主密钥：Base64，解码后必须正好 32 字节；缺失时在内存中随机生成并只记一次日志，不写文件（重启后失效）；编码非法或长度不对直接抛异常 |
 | `DS_RATE_MAX_WAIT_SEC` | `900` | 单次请求允许为 429 等待的总预算（秒） |
 | `KEWE_ADB_BIN` | 自动探测 | adb 可执行文件路径 |
 | `KEWE_FFMPEG_BIN` | 自动探测 | ffmpeg 路径，屏幕共享编码用 |

@@ -6,8 +6,9 @@
 //
 //   设计原则：
 //     1) 零第三方依赖（与整个项目一致，仅 dart:io / dart:convert）
-//     2) API Key 独立保存（与 DeepSeek Key、豆包 Key 分离），明文 JSON
-//        只存放在数据目录 data/relay/relay_config.sts（独立维度目录）。
+//     2) API Key 独立保存（与 DeepSeek Key、豆包 Key 分离），JSON 落盘在
+//        数据目录 data/relay/relay_config.sts（独立维度目录），apiKey 字段
+//        用 AES-256-GCM 加密（base64(iv):base64(ciphertext):base64(tag)）。
 //        源码绝不硬编码任何 Key，Key 一律由前端页面填写后落盘到数据目录。
 //     3) 调用复用 deepseek_api.dart 的 callDsChatAPI / callDsChatAPIStream，
 //        它们本身就是标准 OpenAI Chat Completions 客户端，只是默认端点
@@ -19,6 +20,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'api_key_crypto.dart';
 import 'globals.dart';
 import 'httpsrv.dart';
 
@@ -102,7 +104,8 @@ const List<RelayModelSpec> relayModelCatalog = <RelayModelSpec>[
 ];
 
 // ------------------------------------------------------------
-// 配置（明文 JSON，存放在 data/relay/relay_config.sts —— 独立维度目录）
+// 配置（JSON，存放在 data/relay/relay_config.sts —— 独立维度目录；
+//       apiKey 落盘为 AES-256-GCM 密文，旧明文读取时自动迁移）
 // ------------------------------------------------------------
 String get relayDir => '$DATA_DIR/relay';
 String get relayConfigFile => '$relayDir/relay_config.sts';
@@ -122,19 +125,37 @@ class RelayConfig {
     this.stream = true,
   }) : customModels = customModels ?? <String>[];
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
-        'baseUrl': baseUrl,
-        'apiKey': apiKey,
-        'customModels': customModels,
-        'stream': stream,
-      };
+  /// 落盘前必须 AES-256-GCM 加密的字段（内存里始终是明文）。
+  static const List<String> secretFields = <String>['apiKey'];
 
-  factory RelayConfig.fromJson(Map<String, dynamic> j) => RelayConfig(
+  Map<String, dynamic> toJson() {
+    final j = <String, dynamic>{
+      'baseUrl': baseUrl,
+      'apiKey': apiKey,
+      'customModels': customModels,
+      'stream': stream,
+    };
+    // 落盘前把密钥字段逐个加密成 base64(iv):base64(ciphertext):base64(tag)
+    for (final field in secretFields) {
+      final v = j[field];
+      if (v is String) j[field] = encryptApiKeyValue(v);
+    }
+    return j;
+  }
+
+  factory RelayConfig.fromJson(Map<String, dynamic> j) {
+    // 读路径：先逐个把密文字段解回明文（老明文值原样返回，不回写文件）
+    final secret = <String, String>{
+      for (final field in secretFields)
+        field: decryptApiKeyValue(mStr(j, field)),
+    };
+    return RelayConfig(
         baseUrl: trimOr(mStr(j, 'baseUrl'), RELAY_DEFAULT_BASE),
-        apiKey: mStr(j, 'apiKey'),
+        apiKey: secret['apiKey'] ?? '',
         customModels: asList(j['customModels']).map((e) => '$e').toList(),
         stream: j.containsKey('stream') ? mBool(j, 'stream') : true,
       );
+  }
 }
 
 RelayConfig? _relayCfgCache;
@@ -148,7 +169,20 @@ RelayConfig getRelayConfig() {
     }
     final raw = f.readAsStringSync();
     if (_relayCfgCache != null && raw == _relayCfgCacheRaw) return _relayCfgCache!;
-    final cfg = RelayConfig.fromJson(asMap(jsonDecode(raw)));
+    final map = asMap(jsonDecode(raw));
+    final cfg = RelayConfig.fromJson(map);
+    // 读路径自动迁移：旧明文 apiKey → AES-256-GCM 密文并写回磁盘（无 UI）。
+    if (migrateLegacySecretsInPlace(map, RelayConfig.secretFields)) {
+      final migratedRaw = const JsonEncoder.withIndent('  ').convert(map);
+      if (writeConfigFileSafely(relayConfigFile, migratedRaw)) {
+        try {
+          Process.runSync('chmod', ['600', relayConfigFile]);
+        } catch (_) {}
+        _relayCfgCache = cfg;
+        _relayCfgCacheRaw = migratedRaw;
+        return cfg;
+      }
+    }
     _relayCfgCache = cfg;
     _relayCfgCacheRaw = raw;
     return cfg;
@@ -162,7 +196,7 @@ bool saveRelayConfig(RelayConfig cfg) {
   try {
     ensureDir(relayDir);
     final raw = const JsonEncoder.withIndent('  ').convert(cfg.toJson());
-    File(relayConfigFile).writeAsStringSync(raw);
+    if (!writeConfigFileSafely(relayConfigFile, raw)) return false;
     Process.runSync('chmod', ['600', relayConfigFile]);
     _relayCfgCache = cfg;
     _relayCfgCacheRaw = raw;

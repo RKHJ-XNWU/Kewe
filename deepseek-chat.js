@@ -970,6 +970,10 @@
             lastThinkTs: 0,
             thinkDomText: '',
             thinkDomNode: null,   // 再利用する単一テキストノード
+            // ★ 思考链 DOM 窗口的起点（见 dscFlushThinkText）
+            thinkDomBase: 0,
+            thinkDomChunks: null,
+            thinkFlushedLen: -1,
             lastThinkScrollTs: 0,
             lastThinkTickTs: 0,
             thinkCarry: 0,
@@ -1064,11 +1068,20 @@
 
     function renderMath(container) {
         if (!container) return;
-        var txt = container.textContent || '';
+        // ★ 只对「正文气泡」做公式检测与排版：整条 .dsc-msg 里还包含思考链
+        //   （工具模式可达 50 万字）、翻译块等；思考内容里出现 $ 不算公式，
+        //   把几十万字整块交给 MathJax.typesetPromise 会直接卡死主线程。
+        var scope = container;
+        if (container.classList && container.classList.contains('dsc-msg') &&
+            container.querySelector) {
+            var bub = container.querySelector('.dsc-msg-bubble');
+            if (bub) scope = bub;
+        }
+        var txt = scope.textContent || '';
         if (!hasMathText(txt)) return;
         var typeset = function () {
             if (!window.MathJax || !window.MathJax.typesetPromise) return;
-            window.MathJax.typesetPromise([container]).catch(function (err) {
+            window.MathJax.typesetPromise([scope]).catch(function (err) {
                 console.warn('[DSC] MathJax 失敗:', err);
             });
         };
@@ -3050,6 +3063,7 @@
         }
 
         var texts = el.__dscBlockTexts || [];
+        var __blocksChanged = false;
         for (var i = 0; i < blockParts.length; i++) {
             var pt = blockParts[i];
             if (texts[i] === pt) continue;
@@ -3061,16 +3075,21 @@
             }
             child.innerHTML = renderMarkdown(pt);
             texts[i] = pt;
+            __blocksChanged = true;
         }
         // 段数变少（极少见）时清理多余节点
         while (holder.children.length > blockParts.length) {
             holder.removeChild(holder.lastChild);
             texts.pop();
+            __blocksChanged = true;
         }
         el.__dscBlockTexts = texts;
 
         if (tailEl.textContent !== tailText) tailEl.textContent = tailText;
-        dscFitTables(el);
+        // ★ 只有块内容真的变了才重算表格尺寸：dscFitTables 读取 clientWidth 会
+        //   强制同步布局，每帧无条件调用等于每帧强制 reflow 一次整条消息；
+        //   流式期间正文大部分帧只有 tail 在长，块没变时不必重算。
+        if (__blocksChanged) dscFitTables(el);
         return true;
     }
 
@@ -3980,7 +3999,7 @@
             var data = await res.json();
             var full = (data && data.reasoning) || '';
             if (full) {
-                body.innerHTML = escapeHtml(full);
+                dscSetThinkContent(body, full);
                 if (panel) panel.classList.add('open');
             } else {
                 btn.textContent = dscT('（内容なし）');
@@ -4008,10 +4027,22 @@
         }
 
         var thinkHtml = '';
+        // ★ 超长思考链（工具模式可达 50 万字）不塞进 innerHTML：
+        //   几十万字拼进 HTML 字符串会一次性触发巨型字符串构造 + 整段布局。
+        //   先留空，wrap 建好后用分块渲染填充（dscSetThinkContent）。
+        var thinkLongText = null;
+        var thinkLongBtn = '';
         if (!isUser && m.reasoning && String(m.reasoning).trim()) {
             var loadFullBtn = '';
             if (m.reasoningTruncated) {
                 loadFullBtn = '<button class="dsc-think-load-full" type="button" data-msg-id="' + escapeHtml(m.id) + '">' + dscT('思考チェーン全体を展開') + '</button>';
+            }
+            var thinkInner = escapeHtml(m.reasoning);
+            if (String(m.reasoning).length > 8000) {
+                thinkInner = '';
+                thinkLongText = String(m.reasoning);
+                thinkLongBtn = loadFullBtn;
+                loadFullBtn = '';
             }
             thinkHtml =
                 '<div class="dsc-think-panel">' +
@@ -4020,7 +4051,7 @@
                 '<span class="label">' + dscT('msg_reasoning_card_title') + '</span>' +
                 '<span class="arrow">›</span>' +
                 '</div>' +
-                '<div class="dsc-think-body">' + escapeHtml(m.reasoning) + loadFullBtn + '</div>' +
+                '<div class="dsc-think-body">' + thinkInner + loadFullBtn + '</div>' +
                 '</div>';
         }
 
@@ -4059,6 +4090,14 @@
             translateBtnHtml + copyBtnHtml + speakBtnHtml +
             '</div>' +
             '</div>';
+
+        if (thinkLongText) {
+            var thinkBodyEl = wrap.querySelector('.dsc-think-body');
+            if (thinkBodyEl) {
+                dscSetThinkContent(thinkBodyEl, thinkLongText);
+                if (thinkLongBtn) thinkBodyEl.insertAdjacentHTML('beforeend', thinkLongBtn);
+            }
+        }
 
         // ★ 交互卡片只在本会话内保留：切语言/重绘不丢，但刷新后不再从落库数据复活。
         //   落库消息在装载时打 _restored 标记，渲染时直接跳过卡片。
@@ -4655,30 +4694,66 @@
     //   線形に膨らんで「一卡一卡」になっていた。
     //   ここでは常に 1 ノードの data を差し替えるだけにして、
     //   思考が何万字になっても 1 回の描画コストを一定に保つ。
+    // ★ 思考链 DOM 窗口（2026-12-17 · 修复「前端卡死」）
+    //   工具模式的多轮会话里，一条消息的思考链实测可达 54.9 万字。
+    //   把整段写进同一个文本节点后，浏览器每次布局都要对这几十万字重新断行：
+    //   手机上单次 reflow 可达数百毫秒，而流式期间每 16ms 追加一次、每 40ms 读
+    //   一次 scrollHeight —— 主线程被永久占满，界面「不继续出字、不继续渲染」。
+    //   这里只把尾部窗口写进 DOM（流式期间用户跟的就是尾部最新内容），
+    //   窗口按块向前滑动（不是每帧都滑）；结束后的完整内容由分块渲染接管。
+    var DSC_THINK_DOM_WINDOW = 24000;
+    var DSC_THINK_DOM_KEEP = 16000;
+    var DSC_THINK_CHUNK_CHARS = 4000;
+
     function dscFlushThinkText(t, forceScroll) {
         var el = t.thinkBodyEl;
         if (!el) return;
-        var txt = t.reasoningShown || '';
-        var prev = (typeof t.thinkDomText === 'string') ? t.thinkDomText : '';
-        if (txt !== prev) {
-            var node = t.thinkDomNode;
-            if (!node || node.parentNode !== el) {
-                el.textContent = '';
-                node = document.createTextNode(txt);
-                el.appendChild(node);
-                t.thinkDomNode = node;
-            } else if (txt.length > prev.length && txt.indexOf(prev) === 0 &&
-                       typeof node.appendData === 'function') {
-                // ★ 追記のみ：毎回 node.data で全文を差し替えない。
-                //   思考 4125 字を 32ms ごとに丸ごと置換すると、1 秒あたり
-                //   約 12 万文字ぶんのテキスト再測定が走り、メインスレッドが埋まる。
-                //   その間 本文の描画がその後ろで待たされ、
-                //   「本文がなかなか出ない → 最後にまとめて出る」になる。
-                //   前端末が一致するときは差分だけ追加し、レイアウトを増分に抑える。
-                node.appendData(txt.slice(prev.length));
-            } else {
-                node.data = txt;
+        var full = t.reasoningShown || '';
+        var base = t.thinkDomBase || 0;
+        if (base > full.length) base = 0;
+        if (full.length - base > DSC_THINK_DOM_WINDOW) {
+            base = Math.max(0, full.length - DSC_THINK_DOM_KEEP);
+        }
+        var baseChanged = base !== (t.thinkDomBase || 0);
+        t.thinkDomBase = base;
+        var txt = base > 0 ? full.slice(base) : full;
+
+        // ★ 窗口内再按 DSC_THINK_CHUNK_CHARS 分块（每块一个 .dsc-think-chunk，
+        //   CSS content-visibility:auto）。实测 2.4 万字单个文本节点每次
+        //   追加 + 重新布局 13.5ms（手机上更高，帧预算 16ms 直接吃满），
+        //   分块后只有最后一块在长，追加 + 布局 0.1ms。窗口滑动时整窗重建一次。
+        var chunks = t.thinkDomChunks;
+        var chunksOk = chunks && chunks.length && chunks[0].parentNode === el;
+        if (baseChanged || !chunksOk) {
+            el.textContent = '';
+            chunks = [];
+            for (var ci = 0; ci < txt.length; ci += DSC_THINK_CHUNK_CHARS) {
+                var cd = document.createElement('div');
+                cd.className = 'dsc-think-chunk';
+                cd.textContent = txt.slice(ci, ci + DSC_THINK_CHUNK_CHARS);
+                el.appendChild(cd);
+                chunks.push(cd);
             }
+            t.thinkDomChunks = chunks;
+            t.thinkDomNode = null;
+            t.thinkDomText = txt;
+        } else if (t.thinkDomText !== txt) {
+            var need = Math.ceil(txt.length / DSC_THINK_CHUNK_CHARS);
+            if (need < 1) need = 1;
+            while (chunks.length < need) {
+                var nd = document.createElement('div');
+                nd.className = 'dsc-think-chunk';
+                el.appendChild(nd);
+                chunks.push(nd);
+            }
+            while (chunks.length > need) {
+                var od = chunks.pop();
+                if (od.parentNode === el) el.removeChild(od);
+            }
+            // 只有最后一块在增长（前面的块都是 txt 里完整的 4000 字切片）
+            var li = chunks.length - 1;
+            var want = txt.slice(li * DSC_THINK_CHUNK_CHARS);
+            if (chunks[li].textContent !== want) chunks[li].textContent = want;
             t.thinkDomText = txt;
         }
         if (t.thinkPanelEl && t.thinkPanelEl.classList.contains('open')) {
@@ -4686,10 +4761,50 @@
             // ★ DOM が実際に伸びた直後は必ず貼り付ける（40ms ≒ 2〜3 フレーム）。
             //   120ms に間引くと、その間に数百〜数千 px 伸びて
             //   「下に取り残される」感が出る。
-            if (forceScroll || !t.lastThinkScrollTs || now - t.lastThinkScrollTs > 40) {
+            // ★ 40ms → 90ms：窗口化后单次 reflow 已可控，但仍不应每 2~3 帧就
+            //   读一次 scrollHeight（读它必然强制同步布局）。90ms 视觉上依旧连续。
+            if (forceScroll || !t.lastThinkScrollTs || now - t.lastThinkScrollTs > 90) {
                 t.lastThinkScrollTs = now;
                 dscThinkFollowBottom(t, el, forceScroll);
             }
+        }
+        t.thinkFlushedLen = t.reasoningShown.length;
+    }
+
+    // ★ 把「完整」思考文本写入思考区（流结束 / 历史消息 / 展开全文）：
+    //   短文本仍然一句 textContent；超长文本按块切开，配合 CSS
+    //   `.dsc-think-chunk { content-visibility: auto; }`，屏幕外的块不参与布局，
+    //   54 万字的面板打开也不再卡死。
+    function dscSetThinkContent(el, text) {
+        if (!el) return;
+        var s = String(text || '');
+        if (s.length <= DSC_THINK_CHUNK_CHARS * 2) {
+            el.textContent = s;
+            return;
+        }
+        el.textContent = '';
+        var CH = DSC_THINK_CHUNK_CHARS;
+        var i = 0;
+        while (i < s.length) {
+            var end = Math.min(s.length, i + CH);
+            var body = null;
+            if (end < s.length) {
+                // ★ 块边界尽量落在换行符上：换行符被「吃掉」由块级 DIV 自带换行代替，
+                //   这样分块不会在句子中间插入新的换行，视觉与整段渲染一致。
+                var nl = s.lastIndexOf('\n', end);
+                if (nl > i + Math.floor(CH / 2)) {
+                    body = s.slice(i, nl);
+                    i = nl + 1;
+                }
+            }
+            if (body === null) {
+                body = s.slice(i, end);
+                i = end;
+            }
+            var d = document.createElement('div');
+            d.className = 'dsc-think-chunk';
+            d.textContent = body;
+            el.appendChild(d);
         }
     }
 
@@ -4798,6 +4913,11 @@
                 if (cRemain > 0 && cRemain <= 24) t.contentShown = t.contentBuf;
                 var rRemain = t.reasoningBuf.length - t.reasoningShown.length;
                 if (rRemain > 0 && rRemain <= 24) t.reasoningShown = t.reasoningBuf;
+                // ★ 积压过大（工具模式几十万字思考链）时，逐字追平要上百秒，
+                //   而流结束后马上就会用完整内容重绘思考面板 —— 直接追平，
+                //   不再空转到 8 秒兜底超时（表现为「流结束了又卡 8 秒」）。
+                if (rRemain > 20000) t.reasoningShown = t.reasoningBuf;
+                if (cRemain > 20000) t.contentShown = t.contentBuf;
             }
 
             // 本文：タイプライタ風に追従（チャネル別の歩幅）
@@ -4932,10 +5052,15 @@
                 t.lastRenderTs = rc1;
                 // ★ 間隔を指数平滑する。瞬時コストで 32↔150ms を往復すると
                 //   まさに「一卡一卡」に見えるため、平滑化して揺れを潰す。
-                var targetGap = Math.max(minGap, Math.min(60, Math.round(renderCost * 2.2) + 12));
+                // ★ 上限 60ms → 400ms：单次渲染贵（几千字 Markdown）时，60ms 的
+                //   间隔根本拦不住 —— 渲染本身耗时早已超过 60ms，条件
+                //   nowPerf-lastRenderTs>=renderGap 每帧都成立，于是每帧都重渲染，
+                //   主线程被吃满、页面看起来「卡死」。放宽上限后按实测成本让出
+                //   主线程，页面全程保持可交互。
+                var targetGap = Math.max(minGap, Math.min(400, Math.round(renderCost * 2.2) + 12));
                 if (!t.renderGapSmooth) t.renderGapSmooth = targetGap;
                 else t.renderGapSmooth = Math.round(t.renderGapSmooth * 0.8 + targetGap * 0.2);
-                t.renderGap = Math.max(minGap, Math.min(60, t.renderGapSmooth));
+                t.renderGap = Math.max(minGap, Math.min(400, t.renderGapSmooth));
                 // 増分追記できた回は再構築していないので、次回は最短間隔で進める
                 if (appended) {
                     t.renderGap = minGap;
@@ -4944,7 +5069,7 @@
             }
 
             // 思考チェーンの描画（32ms 間隔。50ms だと 1 回の飛びが大きく「一卡一卡」に見える）
-            if (t.thinkBodyEl && t.reasoningShown !== t.thinkDomText) {
+            if (t.thinkBodyEl && t.reasoningShown.length !== t.thinkFlushedLen) {
                 if (t.done || !t.lastThinkTs || nowPerf - t.lastThinkTs > 16) {
                     t.lastThinkTs = nowPerf;
                     dscFlushThinkText(t, false);
@@ -4956,7 +5081,7 @@
             //   伸びると、その次の判定で「読んでいる最中」と誤判定され、以降 scrollTop が
             //   更新されないまま差が開き続ける＝二度と追従しない（「自動で下にスクロール
             //   しない」の正体）。距離ではなく実操作だけを見る。
-            if ((contentDirty || t.done) && (!t.lastScrollTs || nowPerf - t.lastScrollTs > 50)) {
+            if ((contentDirty || t.done) && (!t.lastScrollTs || nowPerf - t.lastScrollTs > 100)) {
                 t.lastScrollTs = nowPerf;
                 var wrap = $('dscMessages');
                 if (wrap && !state.dscUserUp) {
@@ -4964,10 +5089,15 @@
                 }
             }
 
+            // ★ 用长度比较代替全等比较：reasoningShown / contentShown / lastContentDrawn
+            //   始终是各自缓冲区的前缀（所有赋值都来自 slice 或直接赋值），
+            //   长度相等即内容相等。几十万字的全等比较每帧都要扫一遍，白白吃主线程。
             var stillWriting =
                 t.contentShown.length < t.contentBuf.length ||
-                t.reasoningShown !== t.reasoningBuf ||
-                (!!t.bubbleEl && t.lastContentDrawn !== t.contentShown);
+                t.reasoningShown.length !== t.reasoningBuf.length ||
+                (!!t.bubbleEl && t.lastContentDrawn.length !== t.contentShown.length);
+
+            if (t.__tickErr) t.__tickErr = 0;
 
             if (stillWriting || !t.done) {
                 // 下一帧由函数末尾统一续订
@@ -4992,9 +5122,17 @@
                 if (window.console && console.warn && t.__tickErr <= 5) {
                     console.warn('[DSC] render tick error', eTickDraw && eTickDraw.message);
                 }
-                if (t.__tickErr > 600) __tickFinished = true;
+                // ★ 连续异常也不再永久停掉渲染循环（旧实现在 600 次后
+                //   __tickFinished=true，tick 再也不会续订，界面就此永久冻结）。
+                //   改成缩频重试：异常多时用 120ms 定时器重试，恢复后自动回到 rAF。
             }
-            if (!__tickFinished) t.rafId = requestAnimationFrame(tick);
+            if (!__tickFinished) {
+                if (t.__tickErr > 60) {
+                    t.rafId = setTimeout(function () { t.rafId = null; tick(); }, 120);
+                } else {
+                    t.rafId = requestAnimationFrame(tick);
+                }
+            }
         }
         t.rafId = requestAnimationFrame(tick);
     }
@@ -5104,6 +5242,9 @@
         t.thinkRate = 0;
         t.thinkDomText = '';
         t.thinkDomNode = null;
+        t.thinkDomBase = 0;
+        t.thinkDomChunks = null;
+        t.thinkFlushedLen = -1;
         t.renderGap = 0;
         t.lastContentDrawn = '';
         t.srcItems = [];
@@ -5274,6 +5415,11 @@
                     if (onEvent) {
                         try { onEvent(currentEvent, obj); } catch (e) {}
                     }
+
+                    // ★ 每收到一帧 data 都确认渲染循环在跑：万一 tick 因异常或其它
+                    //   原因停掉，新数据到达时立刻重新点火。startTyper 在运行中是
+                    //   no-op（t.rafId 非空直接 return），开销只有一次属性判断。
+                    if (aiMsgEl && !t.rafId) startTyper();
 
                     // ★ デスクトップペットの状態認識（dsh-pet 移植：SSE の段階をペットのアニメーションにマッピング）
                     if (typeof window.DscPetSetPhase === 'function') {
@@ -5627,7 +5773,7 @@
                     ? state.typer.reasoningBuf
                     : '');
             if (finalReasoning) {
-                thinkBody.textContent = finalReasoning;
+                dscSetThinkContent(thinkBody, finalReasoning);
                 aiMessage.reasoning = finalReasoning;
             } else {
                 aiMessage.reasoning = '';

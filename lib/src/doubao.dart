@@ -5,7 +5,8 @@
 //
 // 设计原则：
 //   1) 零第三方依赖（与整个项目一致，仅 dart:io / dart:convert）
-//   2) 豆包 API Key 独立保存（与 DeepSeek Key 分离），按要求明文存储
+//   2) 豆包 API Key 独立保存（与 DeepSeek Key 分离），落盘时用
+//      AES-256-GCM 加密（见 api_key_crypto.dart），内存里始终是明文
 //   3) 生成的图片 / 视频 / 音频统一落盘到 data/ds_files/blob，
 //      并写入 ds_files 元数据，前端可按 fileId 播放与下载
 //   4) 所有失败都如实返回错误，绝不伪造成功
@@ -16,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'api_key_crypto.dart';
 import 'db_limits.dart';
 import 'audio_format.dart';
 import 'backend_tts.dart';
@@ -551,6 +553,7 @@ String dbNormalizeDuplexVoice(String v) {
 
 class DbConfig {
   String apiKey;
+  String imgKey;
   String audioGenApiKey;
   String baseUrl;
   String chatModel;
@@ -621,6 +624,7 @@ class DbConfig {
 
   DbConfig({
     this.apiKey = '',
+    this.imgKey = '',
     this.audioGenApiKey = '',
     this.baseUrl = DB_DEFAULT_BASE,
     this.chatModel = DB_DEFAULT_CHAT_MODEL,
@@ -661,8 +665,26 @@ class DbConfig {
   })  : customModels = customModels ?? <String>[],
         webSources = webSources ?? <String>[];
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
+  /// 落盘前必须 AES-256-GCM 加密的字段（内存里始终是明文）。
+  /// 覆盖 DbConfig 的全部 API Key / 密钥类字段，一个不落。
+  static const List<String> secretFields = <String>[
+    'apiKey',
+    'imgKey',
+    'audioGenApiKey',
+    'translateApiKey',
+    'duplexApiKey',
+    'duplexWebsearchApiKey',
+    'doubaoSearchApiKey',
+    'astApiKey',
+    'rtcAccessKey',
+    'rtcSecretKey',
+    's2sToken',
+  ];
+
+  Map<String, dynamic> toJson() {
+    final j = <String, dynamic>{
         'apiKey': apiKey,
+        'imgKey': imgKey,
         'audioGenApiKey': audioGenApiKey,
         'baseUrl': baseUrl,
         'chatModel': chatModel,
@@ -700,11 +722,25 @@ class DbConfig {
         'customModels': customModels,
         'webSources': webSources,
         'wikiEnabled': wikiEnabled,
-      };
+    };
+    // 落盘前把密钥字段逐个加密成 base64(iv):base64(ciphertext):base64(tag)
+    for (final field in secretFields) {
+      final v = j[field];
+      if (v is String) j[field] = encryptApiKeyValue(v);
+    }
+    return j;
+  }
 
-  factory DbConfig.fromJson(Map<String, dynamic> j) => DbConfig(
-        apiKey: mStr(j, 'apiKey'),
-        audioGenApiKey: mStr(j, 'audioGenApiKey'),
+  factory DbConfig.fromJson(Map<String, dynamic> j) {
+    // 读路径：先逐个把密文字段解回明文（老明文值原样返回，不回写文件）
+    final secret = <String, String>{
+      for (final field in secretFields)
+        field: decryptApiKeyValue(mStr(j, field)),
+    };
+    return DbConfig(
+        apiKey: secret['apiKey'] ?? '',
+        imgKey: secret['imgKey'] ?? '',
+        audioGenApiKey: secret['audioGenApiKey'] ?? '',
         baseUrl: trimOr(mStr(j, 'baseUrl'), DB_DEFAULT_BASE),
         chatModel: trimOr(mStr(j, 'chatModel'), DB_DEFAULT_CHAT_MODEL),
         imageModel: trimOr(mStr(j, 'imageModel'), DB_DEFAULT_IMAGE_MODEL),
@@ -713,7 +749,7 @@ class DbConfig {
         podcastModel: trimOr(mStr(j, 'podcastModel'), DB_DEFAULT_PODCAST_MODEL),
         asrModel: trimOr(mStr(j, 'asrModel'), DB_DEFAULT_ASR_MODEL),
         translateModel: trimOr(mStr(j, 'translateModel'), 'Doubao-Seed-Translation'),
-        translateApiKey: mStr(j, 'translateApiKey'),
+        translateApiKey: secret['translateApiKey'] ?? '',
         realtimeModel:
             trimOr(mStr(j, 'realtimeModel'), DB_DEFAULT_REALTIME_MODEL),
         voice: trimOr(mStr(j, 'voice'), DB_DEFAULT_VOICE),
@@ -725,26 +761,27 @@ class DbConfig {
         duplexVoice: dbNormalizeDuplexVoice(mStr(j, 'duplexVoice')),
         duplexInstructions: mStr(j, 'duplexInstructions'),
         duplexLang: trimOr(mStr(j, 'duplexLang'), 'zh'),
-        duplexApiKey: mStr(j, 'duplexApiKey'),
+        duplexApiKey: secret['duplexApiKey'] ?? '',
         duplexMusic: mBool(j, 'duplexMusic'),
         duplexWebsearch: mBool(j, 'duplexWebsearch'),
-        duplexWebsearchApiKey: mStr(j, 'duplexWebsearchApiKey'),
-        doubaoSearchApiKey: mStr(j, 'doubaoSearchApiKey'),
-        astApiKey: mStr(j, 'astApiKey'),
+        duplexWebsearchApiKey: secret['duplexWebsearchApiKey'] ?? '',
+        doubaoSearchApiKey: secret['doubaoSearchApiKey'] ?? '',
+        astApiKey: secret['astApiKey'] ?? '',
         astResourceId: trimOr(
             mStr(j, 'astResourceId'), 'volc.service_type.10053'),
         duplexSpeechRate: int.tryParse('${j['duplexSpeechRate'] ?? ''}') ?? 0,
         rtcAppId: mStr(j, 'rtcAppId'),
-        rtcAccessKey: mStr(j, 'rtcAccessKey'),
-        rtcSecretKey: mStr(j, 'rtcSecretKey'),
+        rtcAccessKey: secret['rtcAccessKey'] ?? '',
+        rtcSecretKey: secret['rtcSecretKey'] ?? '',
         rtcRoomId: mStr(j, 'rtcRoomId'),
         s2sAppId: mStr(j, 's2sAppId'),
-        s2sToken: mStr(j, 's2sToken'),
+        s2sToken: secret['s2sToken'] ?? '',
         customModels: asList(j['customModels']).map((e) => '$e').toList(),
         webSources: dbWikiNormalizeSources(
             asList(j['webSources']).map((e) => '$e')),
         wikiEnabled: mBool(j, 'wikiEnabled'),
-      );
+    );
+  }
 }
 
 DbConfig? _dbCfgCache;
@@ -758,7 +795,21 @@ DbConfig getDbConfig() {
     }
     final raw = f.readAsStringSync();
     if (_dbCfgCache != null && raw == _dbCfgCacheRaw) return _dbCfgCache!;
-    final cfg = DbConfig.fromJson(asMap(jsonDecode(raw)));
+    final map = asMap(jsonDecode(raw));
+    final cfg = DbConfig.fromJson(map);
+    // 读路径自动迁移：旧明文 Key → AES-256-GCM 密文并写回磁盘（无 UI）。
+    // 已是密文的字段不动；写回失败按 fail_keep_origin 保留原值。
+    if (migrateLegacySecretsInPlace(map, DbConfig.secretFields)) {
+      final migratedRaw = const JsonEncoder.withIndent('  ').convert(map);
+      if (writeConfigFileSafely(dbConfigFile, migratedRaw)) {
+        try {
+          Process.runSync('chmod', ['600', dbConfigFile]);
+        } catch (_) {}
+        _dbCfgCache = cfg;
+        _dbCfgCacheRaw = migratedRaw;
+        return cfg;
+      }
+    }
     _dbCfgCache = cfg;
     _dbCfgCacheRaw = raw;
     return cfg;
@@ -772,7 +823,7 @@ bool saveDbConfig(DbConfig cfg) {
   try {
     ensureDir(dsChatDir);
     final raw = const JsonEncoder.withIndent('  ').convert(cfg.toJson());
-    File(dbConfigFile).writeAsStringSync(raw);
+    if (!writeConfigFileSafely(dbConfigFile, raw)) return false;
     Process.runSync('chmod', ['600', dbConfigFile]);
     _dbCfgCache = cfg;
     _dbCfgCacheRaw = raw;
@@ -2610,6 +2661,9 @@ Future<void> handleDbConfig(HttpRequest req) async {
     apiKey: mStr(body, 'apiKey').trim().isEmpty
         ? old.apiKey
         : mStr(body, 'apiKey').trim(),
+    imgKey: mStr(body, 'imgKey').trim().isEmpty
+        ? old.imgKey
+        : mStr(body, 'imgKey').trim(),
     audioGenApiKey: mStr(body, 'audioGenApiKey').trim().isEmpty
         ? old.audioGenApiKey
         : mStr(body, 'audioGenApiKey').trim(),

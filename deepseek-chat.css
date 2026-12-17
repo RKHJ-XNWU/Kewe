@@ -1293,6 +1293,12 @@ html.dsc-toast-mode-status .dsc-toast.on-dark.error   { background: #7f1d1d; bor
     contain: content;
 }
 
+/* ★ 超长思考链分块：屏幕外的块不参与布局（dscSetThinkContent 生成） */
+.dsc-think-body .dsc-think-chunk {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1200px;
+}
+
 /* コストの高いブラーと影を無効化 */
 .dsc-sidebar { box-shadow: none; }
 .dsc-modal { box-shadow: 0 12px 32px rgba(15,23,42,0.12); }
