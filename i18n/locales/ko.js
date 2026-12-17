@@ -1377,6 +1377,7 @@ I18N.add('ko',`
     GLM-5.2（コーディングモデル）|GLM-5.2 (코딩 모델)
     Doubao-Seed-2.0-mini（言語モデル）|Doubao-Seed-2.0-mini (언어 모델)
     Doubao-Seed-Evolving（エージェント言語モデル）|Doubao-Seed-Evolving (에이전트 언어 모델)
+    Doubao-Seed-Evolving（新版evo）|Doubao-Seed-Evolving (새 버전 evo)
     Doubao-Seed-2.1-pro（コーディング言語モデル）|Doubao-Seed-2.1-pro (코딩 언어 모델)
     Doubao-Seed-2.1-turbo（言語モデル）|Doubao-Seed-2.1-turbo (언어 모델)
     Coze-2.2-turbo（言語モデル）|Coze-2.2-turbo (언어 모델)

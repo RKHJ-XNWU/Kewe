@@ -84,12 +84,18 @@ const Map<String, TokenPrice> _PRICE = {
   '[kiro]claude-haiku-5-5': TokenPrice(hit: 0.021, miss: 0.21, out: 1.05, flat: true),
   '[asp]gemini-3.8-flash': TokenPrice(hit: 0.03, miss: 0.3, out: 1.5, flat: true),
   '[抗截断]gemini-3.8-flash': TokenPrice(hit: 0.03, miss: 0.3, out: 1.5, flat: true),
-  // 豆包 2.1-pro / 2.1-turbo / evolving：用户提供的单价（元 / 100 万 tokens）；缓存命中单价未提供，取输入单价
+  // 豆包 2.1-pro / 2.1-turbo：用户提供的单价（元 / 100 万 tokens）
   // 260915 为当前版本号；260628 保留为历史键，旧会话账单仍可复算
   'doubao-seed-2-1-pro-260915': TokenPrice(hit: 1.2, miss: 6, out: 30, flat: true),
   'doubao-seed-2-1-pro-260628': TokenPrice(hit: 1.2, miss: 6, out: 30, flat: true),
   'doubao-seed-2-1-turbo-260628': TokenPrice(hit: 0.6, miss: 3, out: 15, flat: true),
-  'doubao-seed-evolving-latest-version': TokenPrice(hit: 1.2, miss: 6, out: 30, flat: true),
+  // Doubao-Seed-Evolving 新版evo：终日均价（元 / 百万 tokens）
+  //   非音频输入（缓存未命中）3 / 非音频缓存命中 0.15 / 输出 15；
+  //   音频输入 45 / 音频缓存命中 2.25。
+  'doubao-seed-evolving-latest-version': TokenPrice(
+    hit: 0.15, miss: 3, out: 15,
+    audio: 45, audioHit: 2.25, flat: true,
+  ),
   // Doubao-Seed-2.2-turbo（doubao-seed-2-2-turbo-261215）：终日均价（元 / 百万 tokens）
   //   非音频输入（缓存未命中）3 / 非音频缓存命中 0.15 / 输出 15；
   //   音频输入 45 / 音频缓存命中 2.25；

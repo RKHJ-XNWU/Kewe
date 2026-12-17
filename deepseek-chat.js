@@ -1771,12 +1771,17 @@
             hit: 0.16, miss: 0.8, out: 2.7,
             audio: 12, audioHit: 2.4, flat: true
         },
-        // ★ 豆包 2.1-pro / 2.1-turbo / evolving：用户提供的单价（元 / 百万 tokens）。
-        //   仅给出输入与输出单价，缓存命中单价未提供，故 hit 与 miss 取同一输入单价（不低估费用）。
+        // ★ 豆包 2.1-pro / 2.1-turbo：用户提供的单价（元 / 百万 tokens）。
         'doubao-seed-2-1-pro-260915': { hit: 1.2, miss: 6, out: 30, flat: true },
         'doubao-seed-2-1-pro-260628': { hit: 1.2, miss: 6, out: 30, flat: true },
         'doubao-seed-2-1-turbo-260628': { hit: 0.6, miss: 3, out: 15, flat: true },
-        'doubao-seed-evolving-latest-version': { hit: 1.2, miss: 6, out: 30, flat: true },
+        // ★ Doubao-Seed-Evolving 新版evo：终日均价（元 / 百万 tokens）
+        //   非音频输入（缓存未命中）3 / 非音频缓存命中 0.15 / 输出 15；
+        //   音频输入 45 / 音频缓存命中 2.25。
+        'doubao-seed-evolving-latest-version': {
+            hit: 0.15, miss: 3, out: 15,
+            audio: 45, audioHit: 2.25, flat: true
+        },
         // ★ Doubao-Seed-2.2-turbo（doubao-seed-2-2-turbo-261215）：终日均价（元 / 百万 tokens）
         //   非音频输入（缓存未命中）3 / 非音频缓存命中 0.15 / 输出 15；
         //   音频输入 45 / 音频缓存命中 2.25；

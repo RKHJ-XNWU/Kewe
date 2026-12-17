@@ -1377,6 +1377,7 @@ I18N.add('en',`
     GLM-5.2（コーディングモデル）|GLM-5.2 (coding model)
     Doubao-Seed-2.0-mini（言語モデル）|Doubao-Seed-2.0-mini (language model)
     Doubao-Seed-Evolving（エージェント言語モデル）|Doubao-Seed-Evolving (agent language model)
+    Doubao-Seed-Evolving（新版evo）|Doubao-Seed-Evolving (New evo)
     Doubao-Seed-2.1-pro（コーディング言語モデル）|Doubao-Seed-2.1-pro (coding language model)
     Doubao-Seed-2.1-turbo（言語モデル）|Doubao-Seed-2.1-turbo (language model)
     Coze-2.2-turbo（言語モデル）|Coze-2.2-turbo (language model)
