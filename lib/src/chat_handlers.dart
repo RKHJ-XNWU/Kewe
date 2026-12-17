@@ -1328,7 +1328,7 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
   }
   // ★ 翻译按钮走火山引擎（方舟）上的 DeepSeek Flash 模型：deepseek-v4-1-flash-261017
   //   通过 doubao.dart 的 dbChatText 调用方舟 /chat/completions，不再使用 DeepSeek 官方通道。
-  const String translateModel = 'deepseek-v4-1-flash-261017';
+  const String translateModel = 'deepseek-v4-1-flash-1214-261214';
   final dbCfg = getDbConfig();
   if (dbCfg.apiKey.trim().isEmpty) {
     await dsJSONErr(res, 400, '请先设置火山方舟 API Key');
