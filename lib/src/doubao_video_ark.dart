@@ -165,6 +165,8 @@ class DbVideoArkConfig {
   bool autoCompact;
 
   /// Files API 通道：preprocess_configs[video][model]
+  /// 兜底用：视频预处理模型默认跟随本次所选推理模型（见
+  /// dbArkVideoPreprocessModel），仅在所选模型不可用时才用这里的值。
   /// 默认留空（实测未绑定 project 的 Key 传了会 400）
   String preprocessModel;
 
@@ -1882,10 +1884,13 @@ const String dbArkAudioPreprocessModel = 'doubao-seed-2-0-lite-260428';
 /// 方舟模型 id 形如 `doubao-seed-2-1-lite-260915`（结尾是 6 位日期），
 /// 接入点形如 `ep-2025...`；中转站别名（如 `doubao-2.1-lite`）不在此列，
 /// 写进预处理字段会被服务端判「模型不存在」，所以一律不认。
+/// 例外：`doubao-seed-evolving-latest-version` 是官方模型目录里的豆包模型
+/// id（没有 6 位日期后缀），同样视为方舟原生模型 id。
 bool dbArkLooksLikeArkModel(String model) {
   final m = dbCanonicalModelValue(model).trim().toLowerCase();
   if (m.startsWith('ep-')) return true;
-  return RegExp(r'^doubao-[a-z0-9.-]+-\d{6}$').hasMatch(m);
+  if (RegExp(r'^doubao-[a-z0-9.-]+-\d{6}$').hasMatch(m)) return true;
+  return m.startsWith('doubao-') && dbVideoUnderstandModels.contains(m);
 }
 
 /// 解析视频上传时真正要写进 `preprocess_configs.video.model` 的模型。
@@ -1894,25 +1899,28 @@ bool dbArkLooksLikeArkModel(String model) {
 /// 音频不会被处理**，服务端只剩一条约 8ms 的占位音频 → chat 阶段必 400。
 /// 所以只要文件带音轨，就必须显式指定一个**支持音频理解**的模型。
 ///
-/// 优先级（尽量保持用户原有模型选择不变）：
-///   1) 用户显式配置的 preprocessModel（先做别名归一）；
-///   2) 接入点 ep-xxx：能力由用户自建接入点决定，原样复用；
-///   3) 本次推理模型，且它本身具备音频理解（2.1-lite / 2.0-lite / 2.0-mini
-///      原生全模态，音画口径与推理侧一致）；
-///   4) 官方音频理解推荐模型 [dbArkAudioPreprocessModel]。
-/// 无音轨时保持原样（可以为空），行为与修复前完全一致。
+/// 用户要求：视频理解模型跟随用户所选模型变化 —— 预处理抽帧也用所选模型。
+/// 优先级：
+///   1) 本次推理模型（用户所选模型）：方舟原生模型 id / 接入点 ep-xxx，
+///      带音轨需支持音频理解，无音轨需支持视频理解；
+///   2) 用户显式配置的 preprocessModel（先做别名归一）—— 仅作兜底；
+///   3) 官方音频理解推荐模型 [dbArkAudioPreprocessModel]（仅带音轨）。
+/// 无音轨且无可用模型时返回空串（走服务端默认策略）。
 /// ★ 该字段只影响抽帧 / 音频预处理策略，**推理模型不会被改动**。
 String dbArkVideoPreprocessModel({
   required String configured,
   required bool hasAudio,
   String inference = '',
 }) {
-  final c = dbCanonicalModelValue(configured.trim());
-  if (!hasAudio) return c;
-  if (c.isNotEmpty) return c;
   final i = dbCanonicalModelValue(inference.trim());
   if (i.toLowerCase().startsWith('ep-')) return i;
-  if (dbArkLooksLikeArkModel(i) && dbSupportsAudioInput(i)) return i;
+  if (dbArkLooksLikeArkModel(i) &&
+      (hasAudio ? dbSupportsAudioInput(i) : dbSupportsVideoInput(i))) {
+    return i;
+  }
+  final c = dbCanonicalModelValue(configured.trim());
+  if (c.isNotEmpty) return c;
+  if (!hasAudio) return '';
   return dbArkAudioPreprocessModel;
 }
 

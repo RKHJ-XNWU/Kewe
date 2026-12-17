@@ -299,7 +299,9 @@ String dbLocalized(String lang, String key, [List<String> args = const <String>[
 //   判定与视频侧对齐：白名单 + 家族前缀兜底 + 别名归一，
 //   避免新版本日期（如 261015）或 doubao-seed-2.1-lite / doubao-2.1-lite
 //   这类写法被硬白名单误拦。
-//   仍然表外的模型（如 2.1-turbo / pro 的纯音频输入）如实报错，绝不静默丢弃。
+//   另按用户规则补充「家族前缀白名单」（与视频理解的白名单前缀同一口径）：
+//   doubao-seed-evolving ／ doubao-evo ／ doubao-seed-evo ／ doubao-evolving，
+//   以及 doubao-seed 后接 (a-z) 或 (0-9) 的模型 id（doubao-seed-2-x 等）。
 // ------------------------------------------------------------
 
 /// 支持「音频理解」的模型：可直接把音频字节作为 input_audio 送入对话。
@@ -329,12 +331,34 @@ const List<String> dbAudioUnderstandPrefixes = <String>[
   'doubao-2.0-mini',
 ];
 
+/// 音频理解家族前缀白名单（与视频理解的白名单前缀同一口径）：
+///   doubao-seed-evolving ／ doubao-evo ／ doubao-seed-evo ／ doubao-evolving
+///   以及 doubao-seed 后接 (a-z) 或 (0-9) 的模型 id。
+/// 命中即认为该模型支持音频理解，覆盖同家族的所有版本。
+const List<String> dbAudioUnderstandFamilyPrefixes = <String>[
+  'doubao-seed-evolving',
+  'doubao-evo',
+  'doubao-seed-evo',
+  'doubao-evolving',
+];
+
+/// 该模型 id 是否命中音频理解家族前缀白名单
+/// （doubao-seed-evolving / doubao-evo / doubao-seed-evo / doubao-evolving
+///  以及 doubao-seed 后接 a-z 或 0-9 的模型 id）。
+bool dbAudioUnderstandPrefixMatch(String model) {
+  final m = dbCanonicalModelValue(model).trim().toLowerCase();
+  if (m.isEmpty) return false;
+  for (final p in dbAudioUnderstandFamilyPrefixes) {
+    if (m.startsWith(p)) return true;
+  }
+  return RegExp(r'^doubao-seed-[a-z0-9]').hasMatch(m);
+}
+
 /// 这是豆包维度下的音频理解兜底模型，如果用户没有明确修改，请勿修改这里的常量值
 const String dbAudioFallbackModel = 'doubao-seed-2-1-lite-260915';
 
 /// 支持「视频理解」的模型：可直接把视频字节作为 video_url 送入对话。
-/// 注意：2.1-lite 与 Doubao-Seed-2.2-turbo 同时具备音频理解，带音轨的视频可音画联合理解；
-/// turbo / pro / evolving 走视频理解通道，音频能力以官方模型页为准。
+/// 同时具备音频理解（dbSupportsAudioInput）的模型，带音轨的视频可音画联合理解。
 const Set<String> dbVideoUnderstandModels = <String>{
   'doubao-seed-2-0-mini-260428',
   'doubao-seed-2-0-lite-260428',
@@ -350,10 +374,13 @@ const Set<String> dbVideoUnderstandModels = <String>{
 
 /// 该模型能否直接理解原始音频
 ///
-/// 判定分三层（与视频侧一致，避免硬白名单误拦真实可用的模型）：
+/// 判定分四层（与视频侧一致，避免硬白名单误拦真实可用的模型）：
 ///   1) 别名归一（doubao-seed-2-1-lite → doubao-seed-2-1-lite-260915）；
 ///   2) 白名单 dbAudioUnderstandModels；
-///   3) 家族前缀兜底 dbAudioUnderstandPrefixes（含 2.1-lite 全家族）。
+///   3) 家族前缀兜底 dbAudioUnderstandPrefixes（含 2.1-lite 全家族）；
+///   4) 家族前缀白名单 dbAudioUnderstandPrefixMatch
+///      （doubao-seed-evolving / doubao-evo / doubao-seed-evo / doubao-evolving
+///       以及 doubao-seed 后接 a-z 或 0-9 的模型 id）。
 bool dbSupportsAudioInput(String model) {
   final m = dbCanonicalModelValue(model).trim().toLowerCase();
   if (m.isEmpty) return false;
@@ -361,13 +388,14 @@ bool dbSupportsAudioInput(String model) {
   for (final p in dbAudioUnderstandPrefixes) {
     if (m.startsWith(p)) return true;
   }
+  if (dbAudioUnderstandPrefixMatch(m)) return true;
   return false;
 }
 
 /// 该模型能否理解「带音轨的视频」（音画联合理解）。
 ///
-/// 2.1-lite / 2.0-lite / 2.0-mini 为真：视频里的说话声、环境音与画面
-/// 一起被理解，不需要先转写，也不允许剥离音轨。
+/// 视频理解白名单内的模型只要同时命中音频理解（白名单 + 家族前缀白名单）即为真：
+/// 视频里的说话声、环境音与画面一起被理解，不需要先转写，也不允许剥离音轨。
 bool dbSupportsAudioInVideo(String model) =>
     dbSupportsVideoInput(model) && dbSupportsAudioInput(model);
 
