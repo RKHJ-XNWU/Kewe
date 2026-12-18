@@ -2964,9 +2964,8 @@ label[for],
 #dscSettingsOverlay #dscDbCard .dsc-field > input[type="text"],
 #dscSettingsOverlay #dscDbCard .dsc-field > input[type="password"] { height: 32px; }
 #dscSettingsOverlay #dscDbCard .dsc-toggle-desc {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-size: 10.5px;
     margin-top: 1px;
 }
