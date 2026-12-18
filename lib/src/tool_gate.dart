@@ -94,7 +94,7 @@ class DsToolGate {
   /// 本请求所属维度（db / ds / st）。web_search 据此选择豆包搜索或 DeepSeek。
   static String _activeDim = '';
   static int _activeSeq = 0;
-  static const int _defaultLeaseMs = 30 * 60 * 1000;
+  static const int _defaultLeaseMs = 30 * 24 * 60 * 60 * 1000;
   /// web_search 受「联网搜索」开关约束；fetch 属于工具模式自带抓取能力，
   /// 只要工具模式开启即可调用（豆包模式同样复用 DeepSeek 官方 fetch）。
   static const Set<String> _searchTools = <String>{'web_search'};
