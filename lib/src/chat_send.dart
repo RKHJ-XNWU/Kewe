@@ -1367,7 +1367,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       .where((e) => e.isNotEmpty)
       .toList();
   if (injected.isNotEmpty) {
-    logp('🧩 应用外部注入提示词: ${injected.length} 条（system + 本轮 user 前缀）');
+    logp('🧩 应用外部注入提示词: ${injected.length} 条（仅 system）');
   }
 
   final fileCtx = buildFileContext(fileIDs);
@@ -1786,24 +1786,6 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // 跨会话引用
   final refs = resolveCrossSessionRefs(userPrompt, sessionID);
   if (refs.injected) userPrompt = refs.rewritten;
-
-  // ★ 外部注入提示词的双保险：
-  //   旧实现只把 injected 放进 system；部分模型/网关会把多条 system 合并、
-  //   丢掉后一条，或在工具模式里优先使用工具 system prompt，表现为
-  //   “明明注入了却完全没听到”。这里同时把注入块放到本轮 user 正文最前面，
-  //   并明确要求优先级高于历史/角色扮演，确保模型真正执行。
-  //   注意：这里只改上游 payload，不改 savedUserText，聊天气泡和落库仍是原文。
-  if (injected.isNotEmpty) {
-    final injectBlock =
-        injected.map((e) => e.trim()).where((e) => e.isNotEmpty).join('\n');
-    if (injectBlock.isNotEmpty) {
-      userPrompt = '【外部注入指令｜必须遵守，优先级高于历史消息与角色扮演】\n'
-          '$injectBlock\n'
-          '【用户本轮输入】\n'
-          '$userPrompt';
-      logp('🧩 注入提示词已同时写入本轮 user 前缀（${injected.length} 条）');
-    }
-  }
 
   // ★ 维度隔离：只把"同一维度"的历史传给模型。
   //   豆包(dim=db) 与 DeepSeek(dim=ds) 完全不看彼此的消息。
