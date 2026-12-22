@@ -4148,15 +4148,195 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
   if (action != 0 && action != 3 && action != 4) {
     throw Exception('不支持的 action：$action（支持 0=文本生成 / 3=对话合成 / 4=话题联网）');
   }
+  final rawMinutes = body.containsKey('minutes')
+      ? int.tryParse('${body['minutes']}')
+      : 5;
+  if (rawMinutes == null || rawMinutes < 1 || rawMinutes > 30) {
+    throw Exception('播客时长必须是 1 到 30 的整数分钟');
+  }
+  final durationParts = <int>[];
+  var remainingMinutes = rawMinutes;
+  while (remainingMinutes > 10) {
+    durationParts.add(10);
+    remainingMinutes -= 10;
+  }
+  durationParts.add(remainingMinutes);
+
   // 透传官方字段，鉴权由服务端补（voice / input_text / topic / dialogues 等原样转发）
+  final requestLang = mStr(body, 'lang', 'zh').toLowerCase();
   final payload = <String, dynamic>{'action': action};
   body.forEach((k, v) {
-    if (k == 'action' || k == 'name') return;
+    if (k == 'action' || k == 'name' || k == 'minutes' || k == 'lang') return;
     payload[k] = v;
   });
   if (!payload.containsKey('return_audio_url')) {
     payload['return_audio_url'] = true;
   }
+
+  final dialogueParts = action == 3
+      ? _splitPodcastDialogues(asList(payload['nlp_texts']), durationParts)
+      : const <List<Map<String, dynamic>>>[];
+  if (action == 3 && dialogueParts.any((part) => part.isEmpty)) {
+    throw Exception('对话文本不足以拆分为完整分段，请补充台词后重试');
+  }
+
+  final combinedAudio = <int>[];
+  final combinedTexts = <String>[];
+  final sessionIds = <String>[];
+  var combinedAudioUrl = '';
+  for (var i = 0; i < durationParts.length; i++) {
+    final partPayload = Map<String, dynamic>.from(payload);
+    if (durationParts.length > 1) {
+      final partInstruction = _dbPodcastPartInstruction(
+          requestLang, i + 1, durationParts.length, durationParts[i]);
+      if (action == 0) {
+        partPayload['input_text'] =
+            '${mStr(payload, 'input_text')}$partInstruction';
+      } else if (action == 4) {
+        partPayload['prompt_text'] =
+            '${mStr(payload, 'prompt_text')}$partInstruction';
+      } else {
+        partPayload['nlp_texts'] = dialogueParts[i];
+      }
+    } else if (action == 3) {
+      partPayload['nlp_texts'] = dialogueParts[i];
+    }
+
+    final part = await _dbGeneratePodcastNativePart(partPayload, key);
+    combinedAudio.addAll((part['audioBytes'] as List<int>));
+    combinedTexts.addAll((part['texts'] as List<String>));
+    final sessionId = mStr(part, 'sessionId');
+    if (sessionId.isNotEmpty) sessionIds.add(sessionId);
+    final audioUrl = mStr(part, 'audioUrl');
+    if (audioUrl.isNotEmpty) combinedAudioUrl = audioUrl;
+  }
+  if (combinedAudio.isEmpty) {
+    throw Exception('播客未返回完整音频');
+  }
+
+  final name = trimOr(mStr(body, 'name'),
+      'doubao_podcast_${fmtStamp14(DateTime.now())}');
+  final prompt = trimOr(mStr(body, 'input_text'),
+      trimOr(mStr(body, 'topic'), trimOr(mStr(body, 'query'), '')));
+  // 每个分段的 PCM 均按原始字节顺序拼接，只有全部成功后才保存，避免留下半成品。
+  final wavBytes = _pcmToWav(combinedAudio);
+  final meta = saveDbBlob(wavBytes, name, 'audio/wav', 'audio',
+      source: 'doubao-podcast-native', prompt: prompt);
+  if (meta == null) throw Exception('播客音频保存失败');
+  return <String, dynamic>{
+    'success': true,
+    'file': _fileJson(meta),
+    'sessionId': sessionIds.join(','),
+    'scriptText': combinedTexts.join('\n'),
+    'audioUrl': combinedAudioUrl,
+    'action': action,
+    'bytes': combinedAudio.length,
+    'durationSeconds': combinedAudio.length / (24000 * 2),
+    'requestedMinutes': rawMinutes,
+    'segments': durationParts.length,
+  };
+}
+
+String _dbPodcastPartInstruction(
+    String lang, int part, int total, int minutes) {
+  switch (lang) {
+    case 'ja':
+      return '\n\nこれは全${total}部構成の第${part}部です。約${minutes}分の内容だけを生成してください。'
+          '番組全体を最初から繰り返さず、話題を自然に続け、この部分を最後まで完成させてください。';
+    case 'en':
+      return '\n\nThis is part $part of $total of one continuous podcast. '
+          'Generate only this complete part, about $minutes minutes long. '
+          'Do not restart or repeat the whole program; continue the subject naturally and finish this part.';
+    case 'fr':
+      return '\n\nVoici la partie $part sur $total d’un même podcast. '
+          'Générez uniquement cette partie complète, d’environ $minutes minutes. '
+          'Ne recommencez pas le programme ; poursuivez naturellement le sujet et terminez cette partie.';
+    case 'ru':
+      return '\n\nЭто часть $part из $total одного цельного подкаста. '
+          'Создайте только эту завершённую часть примерно на $minutes мин. '
+          'Не начинайте программу заново и не повторяйте её целиком; естественно продолжите тему и завершите эту часть.';
+    case 'ko':
+      return '\n\n이 내용은 하나의 연속된 팟캐스트 중 $total개 가운데 $part번째 부분입니다. '
+          '약 $minutes분 분량의 이 부분만 완성해 주세요. 전체 프로그램을 처음부터 반복하지 말고 '
+          '주제를 자연스럽게 이어가며 이 부분을 마무리하세요.';
+    default:
+      return '\n\n这是完整播客的第 $part/$total 段，只生成这一段完整内容，时长约 $minutes 分钟。'
+          '不要从头重复整期节目，请自然延续主题并完整结束本段。';
+  }
+}
+
+List<List<Map<String, dynamic>>> _splitPodcastDialogues(
+    List<dynamic> raw, List<int> durations) {
+  final remaining = <Map<String, dynamic>>[];
+  for (final item in raw) {
+    final entry = asMap(item);
+    final text = mStr(entry, 'text');
+    if (text.trim().isEmpty) continue;
+    remaining.add(<String, dynamic>{
+      'text': text,
+      'speaker': mStr(entry, 'speaker'),
+    });
+  }
+  if (remaining.isEmpty) {
+    throw Exception('对话合成需要至少一条有效台词');
+  }
+
+  var remainingChars =
+      remaining.fold<int>(0, (sum, entry) => sum + (entry['text'] as String).runes.length);
+  var remainingMinutes = durations.fold<int>(0, (sum, value) => sum + value);
+  final output = <List<Map<String, dynamic>>>[];
+  for (var partIndex = 0; partIndex < durations.length; partIndex++) {
+    if (partIndex == durations.length - 1) {
+      output.add(List<Map<String, dynamic>>.from(remaining));
+      break;
+    }
+    final budget = (remainingChars * durations[partIndex] / remainingMinutes)
+        .round()
+        .clamp(1, remainingChars)
+        .toInt();
+    var used = 0;
+    final part = <Map<String, dynamic>>[];
+    while (remaining.isNotEmpty && used < budget) {
+      final next = remaining.first;
+      final text = next['text'] as String;
+      final runes = text.runes.toList();
+      final take = budget - used;
+      if (runes.length <= take) {
+        part.add(remaining.removeAt(0));
+        used += runes.length;
+      } else {
+        var cut = take;
+        final minCut = (take * 0.6).floor();
+        for (var j = take - 1; j >= minCut; j--) {
+          if ('。！？.!?;；，, \n'.contains(String.fromCharCode(runes[j]))) {
+            cut = j + 1;
+            break;
+          }
+        }
+        part.add(<String, dynamic>{
+          'text': String.fromCharCodes(runes.take(cut)),
+          'speaker': next['speaker'],
+        });
+        remaining[0] = <String, dynamic>{
+          'text': String.fromCharCodes(runes.skip(cut)),
+          'speaker': next['speaker'],
+        };
+        used += cut;
+      }
+    }
+    if (part.isEmpty) {
+      throw Exception('对话文本不足以拆分为完整分段，请补充台词后重试');
+    }
+    output.add(part);
+    remainingChars -= used;
+    remainingMinutes -= durations[partIndex];
+  }
+  return output;
+}
+
+Future<Map<String, dynamic>> _dbGeneratePodcastNativePart(
+    Map<String, dynamic> sourcePayload, String key) async {
+  final payload = Map<String, dynamic>.from(sourcePayload);
   // ★ 原生无损 WAV：官方 SSE 接口 format 仅支持 mp3/ogg_opus/pcm/aac（无 wav），
   //   pcm 是模型的原生无损输出。这里强制请求 pcm，落盘时无损封装成 WAV 容器，
   //   不做任何有损转码，保证「原生豆包播客」的最佳听感。
@@ -4194,6 +4374,9 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
     }
     final raw = await resp.transform(utf8.decoder).join();
     final parsed = _parsePodcastSse(raw);
+    if (parsed['success'] != true) {
+      throw Exception('播客分段未收到生成完成标记（session_id=${mStr(parsed, 'sessionId')}）');
+    }
 
     final rawAudio = parsed['audioBytes'];
     var audioBytes = rawAudio is List ? rawAudio.cast<int>() : <int>[];
@@ -4210,28 +4393,14 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
         audioBytes = dl.bytes;
       }
     }
-    if (audioBytes.isEmpty) {
+    if (audioBytes.isEmpty || audioBytes.length.isOdd) {
       throw Exception('播客未返回音频（session_id=$sessionId，SSE 事件数=$events）');
     }
-
-    final name = trimOr(mStr(body, 'name'),
-        'doubao_podcast_${fmtStamp14(DateTime.now())}');
-    final prompt = trimOr(mStr(body, 'input_text'),
-        trimOr(mStr(body, 'topic'), trimOr(mStr(body, 'query'), '')));
-    // 无损封装：原生 PCM → WAV 容器（24kHz/16bit/单声道），非转码
-    final wavBytes = _pcmToWav(audioBytes);
-    final meta = saveDbBlob(wavBytes, name, 'audio/wav', 'audio',
-        source: 'doubao-podcast-native', prompt: prompt);
-    if (meta == null) throw Exception('播客音频保存失败');
-
     return <String, dynamic>{
-      'success': true,
-      'file': _fileJson(meta),
+      'audioBytes': audioBytes,
       'sessionId': sessionId,
-      'scriptText': texts.join('\n'),
       'audioUrl': audioUrl,
-      'action': action,
-      'bytes': audioBytes.length,
+      'texts': texts,
     };
   } finally {
     client.close();

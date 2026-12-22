@@ -2668,7 +2668,7 @@ var EDGE_VOICE_POOL = {
         } else if (action === '4') {
             area.appendChild(field(T('話題（ウェブ検索生成）'), textarea('dscDbPodInputText', T('例：2025年の人工知能分野の最新動向'))));
         }
-        area.appendChild(field(T('目標時間（1〜10分）'), select('dscDbPodMinutes', [
+        var minutesSel = select('dscDbPodMinutes', [
             { value: '1', label: T('1分') },
             { value: '2', label: T('2分') },
             { value: '3', label: T('3分') },
@@ -2678,8 +2678,23 @@ var EDGE_VOICE_POOL = {
             { value: '7', label: T('7分') },
             { value: '8', label: T('8分') },
             { value: '9', label: T('9分') },
-            { value: '10', label: T('10分') }
-        ], '5')));
+            { value: '10', label: T('10分') },
+            { value: '15', label: T('15分') },
+            { value: '20', label: T('20分') },
+            { value: '25', label: T('25分') },
+            { value: '30', label: T('30分') },
+            { value: '__custom__', label: T('カスタム（1〜30分）') }
+        ], '5');
+        area.appendChild(field(T('目標時間（1〜30分）'), minutesSel));
+        var customMinutes = input('dscDbPodCustomMinutes', 'number', '', 15);
+        customMinutes.min = '1';
+        customMinutes.max = '30';
+        customMinutes.step = '1';
+        customMinutes.style.display = 'none';
+        area.appendChild(field(T('カスタム分数（1〜30）'), customMinutes));
+        minutesSel.addEventListener('change', function () {
+            customMinutes.style.display = minutesSel.value === '__custom__' ? '' : 'none';
+        });
         area.appendChild(field(T('ファイル名（任意）'), input('dscDbPodName2', 'text', T('例：マイポッドキャスト'))));
     }
 
@@ -2735,16 +2750,25 @@ var EDGE_VOICE_POOL = {
         if (pair && pair.speakers && pair.speakers.length) {
             body.speaker_info = { speakers: pair.speakers };
         }
-        var minutes = parseInt(($('dscDbPodMinutes') || {}).value || '5', 10);
-        if (isNaN(minutes) || minutes < 1) minutes = 1;
-        if (minutes > 10) minutes = 10;
+        var minutesSel = ($('dscDbPodMinutes') || {}).value || '5';
+        var minutes = parseInt(minutesSel === '__custom__'
+            ? (($('dscDbPodCustomMinutes') || {}).value || '')
+            : minutesSel, 10);
+        if (isNaN(minutes) || minutes < 1 || minutes > 30) {
+            setStatus(st, '⚠️ ' + T('指定した分数は1〜30の整数にしてください'), 'err');
+            return;
+        }
+        body.minutes = minutes;
+        body.lang = window.I18N && typeof window.I18N.getLang === 'function'
+            ? window.I18N.getLang()
+            : 'zh';
         if (action === '0') body.input_text = T('約 {0} 分のポッドキャストを生成し、以下の素材をめぐって議論してください：', minutes) + '\n' + inputText.trim();
         else if (action === '3') body.nlp_texts = parsePodNlpTexts(inputText, pair);
         else if (action === '4') body.prompt_text = T('約 {0} 分のポッドキャストを生成してください。話題：', minutes) + inputText.trim();
 
         S.podBusy = true;
         if (btn) btn.disabled = true;
-        setStatus(st, T('豆包ネイティブポッドキャストを生成中…（音声が長いため約1〜3分かかります。閉じないでください）'), 'busy');
+        setStatus(st, T('長時間ポッドキャストを生成中（{0}分、完了まで時間がかかります。閉じないでください）', minutes), 'busy');
         try {
             var d = await api('/podcast/sse', { method: 'POST', body: body });
             var f = d.file || {};
@@ -2771,7 +2795,13 @@ var EDGE_VOICE_POOL = {
             row.appendChild(again);
             box.appendChild(row);
             var kb = d.bytes ? Math.round(d.bytes / 1024) : 0;
-            setStatus(st, T('✅ 生成成功') + (kb ? (' · ' + kb + ' KB') : '') + (d.sessionId ? (' · session ' + d.sessionId) : ''), 'ok');
+            var actualMinutes = d.durationSeconds
+                ? (Math.round(d.durationSeconds / 6) / 10).toFixed(1)
+                : '';
+            setStatus(st, T('✅ 生成成功') +
+                (actualMinutes ? (' · ' + T('実際の音声時間：{0}分', actualMinutes)) : '') +
+                (kb ? (' · ' + kb + ' KB') : '') +
+                (d.sessionId ? (' · session ' + d.sessionId) : ''), 'ok');
             toast(T('✅ 豆包ポッドキャストを生成しました'), 'success');
             refreshFiles();
         } catch (e) {
