@@ -4545,7 +4545,7 @@ class _PodcastSseParser {
   }
 
   Map<String, dynamic> get result {
-    var audioBytes = audioBytesBuilder.toBytes();
+    List<int> audioBytes = audioBytesBuilder.toBytes();
     if (audioBytes.isEmpty) {
       final fallback = fallbackB64.toString().trim();
       if (fallback.isNotEmpty) {
