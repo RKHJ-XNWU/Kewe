@@ -61,6 +61,8 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
       '豆包 SeedEdit 3.0（图像编辑・修图模型）', 'imageedit'),
   DbModelSpec('doubao-seedance-2-5-260628',
       'Doubao-Seedance-2.5（新一代视频生成・4-30秒・支持 4K）', 'video'),
+  DbModelSpec('doubao-seedance-2-5-flash-261115',
+      'Doubao-Seedance-2.5-flash（高速视频生成）', 'video'),
   DbModelSpec('doubao-seedance-2-6-261215',
       'Doubao-Seedance-2.6（多模态视频生成）', 'video'),
   DbModelSpec('doubao-seedance-2-0-mini-260615', 'Doubao-Seedance-2.0-mini（動画生成）',
@@ -1597,6 +1599,7 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   required String name,
   String mediaMode = 'text',
   String mediaDataUrl = '',
+  List<Map<String, dynamic>> references = const <Map<String, dynamic>>[],
   String ratio = '16:9',
   String resolution = '720p',
   int duration = 5,
@@ -1607,43 +1610,95 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   _requireKey(cfg);
   final p = prompt.trim();
   if (p.isEmpty) throw Exception('视频描述（提示词）为空');
-  final mode = mediaMode.trim().toLowerCase();
   const mediaTypes = <String, String>{
     'image': 'image_url',
     'audio': 'audio_url',
     'video': 'video_url',
   };
-  if (mode != 'text' && !mediaTypes.containsKey(mode)) {
-    throw Exception('不支持的视频参考类型');
-  }
-  final media = mediaDataUrl.trim();
-  if (mode != 'text' && media.isEmpty) {
-    throw Exception('请选择参考媒体文件或填写可公开访问的 HTTPS URL');
-  }
-  if (media.startsWith('data:')) {
-    final dataHeader = RegExp(
-      r'^data:(image|audio|video)/[a-zA-Z0-9.+-]+;base64,',
-    ).firstMatch(media);
-    if (media.length > 34 * 1024 * 1024 ||
-        dataHeader == null ||
-        dataHeader.group(1) != mode) {
-      throw Exception('参考媒体格式无效或文件超过 25MB');
-    }
-    try {
-      base64.decode(media.substring(media.indexOf(',') + 1));
-    } on FormatException {
-      throw Exception('参考媒体不是有效的 base64 数据');
-    }
-  } else {
-    final uri = Uri.tryParse(media);
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      throw Exception('参考媒体 URL 必须是有效的 HTTPS 公网地址');
-    }
-  }
   final useModel = trimOr(model, cfg.videoModel);
+  final lowerModel = useModel.toLowerCase().replaceAll('.', '-');
+  final refs = <Map<String, String>>[];
+  for (final reference in references) {
+    final type = (reference['type'] ?? '').toString().trim().toLowerCase();
+    final url = (reference['url'] ?? '').toString().trim();
+    if (!mediaTypes.containsKey(type) || url.isEmpty) {
+      throw Exception('参考素材类型或地址无效');
+    }
+    refs.add(<String, String>{'type': type, 'url': url});
+  }
+  // Keep the original single-reference request shape working for existing clients.
+  if (refs.isEmpty && mediaDataUrl.trim().isNotEmpty) {
+    final type = mediaMode.trim().toLowerCase();
+    if (!mediaTypes.containsKey(type)) {
+      throw Exception('不支持的视频参考类型');
+    }
+    refs.add(<String, String>{'type': type, 'url': mediaDataUrl.trim()});
+  }
+  final counts = <String, int>{'image': 0, 'video': 0, 'audio': 0};
+  for (final reference in refs) {
+    final type = reference['type']!;
+    final media = reference['url']!;
+    counts[type] = counts[type]! + 1;
+    if (media.startsWith('data:')) {
+      final dataHeader = RegExp(
+        r'^data:(image|audio|video)/[a-zA-Z0-9.+-]+;base64,',
+      ).firstMatch(media);
+      if (media.length > 34 * 1024 * 1024 ||
+          dataHeader == null ||
+          dataHeader.group(1) != type) {
+        throw Exception('参考媒体格式无效或单个文件超过 25MB');
+      }
+      try {
+        base64.decode(media.substring(media.indexOf(',') + 1));
+      } on FormatException {
+        throw Exception('参考媒体不是有效的 base64 数据');
+      }
+    } else {
+      final uri = Uri.tryParse(media);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        throw Exception('参考媒体 URL 必须是有效的 HTTPS 公网地址');
+      }
+    }
+  }
+  final isSeedance26 = lowerModel.contains('seedance-2-6');
+  final isSeedance25 = lowerModel.contains('seedance-2-5');
+  final isSeedance25Flash = isSeedance25 && lowerModel.contains('flash');
+  final isSeedance20 = lowerModel.contains('seedance-2-0');
+  late final int maxImages;
+  late final int maxVideos;
+  late final int maxAudios;
+  if (isSeedance26 || (isSeedance25 && !isSeedance25Flash)) {
+    maxImages = 30;
+    maxVideos = 10;
+    maxAudios = 10;
+  } else if (isSeedance25Flash) {
+    maxImages = 10;
+    maxVideos = 5;
+    maxAudios = 5;
+  } else if (isSeedance20) {
+    maxImages = 9;
+    maxVideos = 3;
+    maxAudios = 3;
+  } else {
+    maxImages = 1;
+    maxVideos = 1;
+    maxAudios = 1;
+  }
+  if (counts['image']! > maxImages ||
+      counts['video']! > maxVideos ||
+      counts['audio']! > maxAudios) {
+    throw Exception(
+      '参考素材数量超出模型上限（图片 $maxImages、视频 $maxVideos、音频 $maxAudios）',
+    );
+  }
+  if (isSeedance20 &&
+      counts['audio']! > 0 &&
+      counts['image']! + counts['video']! == 0) {
+    throw Exception('Seedance 2.0 的音频参考必须同时包含至少一张图片或一个视频');
+  }
   var res = resolution.trim().toLowerCase();
   if (res == '480p' || res == '720p' || res == '1080p' || res == '4k') {
     // ok
@@ -1651,23 +1706,18 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
     res = '720p';
   }
   var dur = duration;
-  if (dur < 4) dur = 4;
-  // Seedance 2.5/2.6 官方支持 4-30 秒；
-  // 其余 2.0 / 1.x 系列网关上限仍为 15 秒，按模型分别钳制。
-  final lowerModel = useModel.toLowerCase();
-  final maxDur = lowerModel.contains('seedance-2-5') ||
-          lowerModel.contains('seedance-2-6')
-      ? 30
-      : 15;
+  if (dur < 2) dur = 2;
+  final maxDur = isSeedance26 || isSeedance25 ? 30 : 15;
+  if (dur > maxDur) dur = maxDur;
   final content = <Map<String, dynamic>>[
     {'type': 'text', 'text': p},
-    if (mode != 'text')
+    for (final reference in refs)
       {
-        'type': mediaTypes[mode],
-        mediaTypes[mode]!: {'url': media},
+        'type': mediaTypes[reference['type']]!,
+        mediaTypes[reference['type']]!: {'url': reference['url']},
+        'role': 'reference_${reference['type']}',
       },
   ];
-  if (dur > maxDur) dur = maxDur;
   final body = <String, dynamic>{
     'model': useModel,
     'content': content,
@@ -1698,7 +1748,8 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
     'name': nameOut,
     'prompt': p,
     'model': useModel,
-    'mediaMode': mode,
+    'mediaMode': refs.length == 1 ? refs.single['type'] : 'multiple',
+    'referenceCount': refs.length,
     'ratio': body['ratio'],
     'resolution': res,
     'duration': dur,
@@ -2911,11 +2962,24 @@ Future<void> handleDbVideoCreate(HttpRequest req) async {
     return;
   }
   try {
+    final references = <Map<String, dynamic>>[];
+    final rawReferences = body['references'];
+    if (rawReferences is List) {
+      for (final reference in rawReferences) {
+        if (reference is Map) {
+          references.add(<String, dynamic>{
+            'type': reference['type'],
+            'url': reference['url'],
+          });
+        }
+      }
+    }
     final out = await dbCreateVideoTask(
       prompt: mStr(body, 'prompt'),
       name: mStr(body, 'name'),
       mediaMode: trimOr(mStr(body, 'mediaMode'), 'text'),
       mediaDataUrl: mStr(body, 'mediaDataUrl'),
+      references: references,
       ratio: trimOr(mStr(body, 'ratio'), '16:9'),
       resolution: trimOr(mStr(body, 'resolution'), '720p'),
       duration: intArgDefault(body, 'duration', 5),

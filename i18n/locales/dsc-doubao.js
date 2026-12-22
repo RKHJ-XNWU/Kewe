@@ -160,6 +160,85 @@ I18N.add('fr', `
     Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6 (génération vidéo multimodale)
 `);
 
+I18N.add('ja', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。
+    参考素材（複数選択可）|参考素材（複数選択可）
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考ファイルの合計は28MB以下にしてください。大きな素材はHTTPS URLを使用してください
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考ファイルは1件25MB以下です。大きな素材はHTTPS URLを使用してください
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 画像・音声・MP4/MOV動画のみ対応しています
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URLは image:、video:、audio: のいずれかを付けて1行ずつ入力してください
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材には有効な公開HTTPS URLを指定してください
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0の音声参考には、少なくとも1つの画像または動画が必要です
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 選択モデルの生成時間上限は{0}秒です
+`);
+I18N.add('zh', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 支持文本与多张参考图片、音频和视频组合输入；生成通常需数十秒至数分钟，文件保存在 ds_files/blob。
+    参考素材（複数選択可）|参考素材（可多选）
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公开 HTTPS URL（每行一个，请添加 image: / video: / audio: 类型前缀）
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 仅支持图片、音频及 MP4/MOV 视频参考素材
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ 每行 URL 都需要以 image:、video: 或 audio: 开头
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材 URL 必须是有效的公开 HTTPS 地址
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 参考素材数量超出所选模型上限（图片 {0}、视频 {1}、音频 {2}）
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 的音频参考不能单独使用，至少还需要一张图片或一个视频
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 所选模型的生成时长上限为 {0} 秒
+`);
+I18N.add('en', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 supports text combined with multiple reference images, audio clips, and videos. Generation may take seconds to minutes; outputs are saved in ds_files/blob.
+    参考素材（複数選択可）|Reference media (select multiple)
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Public HTTPS URLs (one per line, prefixed with image:, video:, or audio:)
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Local reference files must total no more than 28 MB; use HTTPS URLs for larger media
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference file must be 25 MB or smaller; use HTTPS URLs for larger media
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Only image, audio, and MP4/MOV video references are supported
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Enter one URL per line, prefixed with image:, video:, or audio:
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Reference URLs must be valid public HTTPS URLs
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Reference limits for this model exceeded (images {0}, videos {1}, audio clips {2})
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 requires at least one reference image or video when using audio references
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ The selected model's maximum generation duration is {0} seconds
+`);
+I18N.add('ko', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6은 텍스트와 여러 참조 이미지, 오디오, 동영상을 함께 사용할 수 있습니다. 생성에는 수초에서 수분이 걸릴 수 있으며 결과는 ds_files/blob에 저장됩니다.
+    参考素材（複数選択可）|참조 미디어(여러 개 선택 가능)
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|공개 HTTPS URL(한 줄에 하나씩, image:/video:/audio: 접두사 지정)
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 파일은 총 28MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 파일 하나는 25MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 이미지, 오디오, MP4/MOV 동영상 참조만 지원됩니다
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URL을 한 줄에 하나씩 입력하고 image:, video:, audio: 중 하나를 접두사로 지정하세요
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 참조 URL은 유효한 공개 HTTPS URL이어야 합니다
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 선택한 모델의 참조 미디어 한도를 초과했습니다(이미지 {0}, 동영상 {1}, 오디오 {2})
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0에서 오디오 참조를 사용하려면 이미지 또는 동영상 참조가 하나 이상 필요합니다
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 선택한 모델의 최대 생성 시간은 {0}초입니다
+`);
+I18N.add('ru', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 поддерживает текст и несколько эталонных изображений, аудиозаписей и видео. Генерация занимает от секунд до нескольких минут; файлы сохраняются в ds_files/blob.
+    参考素材（複数選択可）|Эталонные материалы (можно выбрать несколько)
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Общедоступные HTTPS URL (по одному в строке с префиксом image:, video: или audio:)
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Общий размер локальных файлов не должен превышать 28 МБ; для больших файлов используйте HTTPS URL
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Размер одного локального файла не должен превышать 25 МБ; для больших файлов используйте HTTPS URL
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Поддерживаются только изображения, аудио и видео MP4/MOV
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Указывайте по одному URL в строке с префиксом image:, video: или audio:
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Укажите действительный общедоступный HTTPS URL
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Превышены лимиты эталонных материалов модели (изображения {0}, видео {1}, аудио {2})
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Для аудио в Seedance 2.0 требуется хотя бы одно эталонное изображение или видео
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ Максимальная длительность генерации модели — {0} с
+`);
+I18N.add('fr', `
+    Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 permet de combiner du texte avec plusieurs images, fichiers audio et vidéos de référence. La génération prend quelques secondes à quelques minutes ; les fichiers sont enregistrés dans ds_files/blob.
+    参考素材（複数選択可）|Médias de référence (sélection multiple)
+    公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|URL HTTPS publiques (une par ligne, préfixée par image:, video: ou audio:)
+    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Les fichiers locaux ne doivent pas dépasser 28 Mo au total ; utilisez des URL HTTPS pour les fichiers plus volumineux
+    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Chaque fichier local doit faire 25 Mo maximum ; utilisez des URL HTTPS pour les fichiers plus volumineux
+    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Seuls les images, fichiers audio et vidéos MP4/MOV sont pris en charge
+    ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Saisissez une URL par ligne, précédée de image:, video: ou audio:
+    ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Les URL de référence doivent être des URL HTTPS publiques valides
+    ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Limites de références dépassées (images {0}, vidéos {1}, fichiers audio {2})
+    ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 nécessite au moins une image ou vidéo de référence avec les références audio
+    ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ La durée maximale de génération du modèle sélectionné est de {0} secondes
+`);
+
 // ---- 音色名称与播客默认组合（动态下拉框） ----
 I18N.add('ja', `
     咪仔 + 大衣先生（デフォルト）|咪仔 + 大衣先生（デフォルト）

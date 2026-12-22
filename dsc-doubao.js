@@ -2310,32 +2310,24 @@ var EDGE_VOICE_POOL = {
 
     function buildVideoModal() {
         var md = buildModal('dscDbVideoOverlay', '🎬', '豆包で動画を生成',
-            'Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。');
+            'Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。');
         md.appendChild(field('動画のファイル名', input('dscDbVidName', 'text', '例：海辺の夕日')));
-        md.appendChild(field('生成方法', select('dscDbVidMode', [
-            { value: 'text', label: 'テキストから生成' },
-            { value: 'image', label: '参考画像から生成' },
-            { value: 'audio', label: '参考音声から生成' },
-            { value: 'video', label: '参考動画から生成' }
-        ], 'text')));
         var mediaFile = document.createElement('input');
         mediaFile.id = 'dscDbVidMediaFile';
         mediaFile.type = 'file';
-        mediaFile.accept = 'image/*';
+        mediaFile.accept = 'image/*,audio/*,video/mp4,video/quicktime,.mp4,.mov';
+        mediaFile.multiple = true;
         mediaFile.autocomplete = 'off';
-        var mediaFileField = field('参考ファイル（25MB以下）', mediaFile);
-        mediaFileField.id = 'dscDbVidMediaFileField';
-        md.appendChild(mediaFileField);
-        var mediaUrlField = field('または HTTPS 公開 URL', input(
-            'dscDbVidMediaUrl', 'url', 'https://example.com/media'));
-        mediaUrlField.id = 'dscDbVidMediaUrlField';
-        md.appendChild(mediaUrlField);
+        md.appendChild(field('参考素材（複数選択可）', mediaFile));
+        md.appendChild(field('公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）',
+            textarea('dscDbVidMediaUrls',
+                'video: https://example.com/reference.mp4\nimage: https://example.com/reference.jpg')));
         md.appendChild(field('動画の説明（プロンプト）', textarea('dscDbVidPrompt', '例：夕暮れの海辺をゆっくり歩く少女、カメラは背後から追従')));
 
         var grid = el('div', 'dsc-db-grid');
         grid.appendChild(field('アスペクト比', select('dscDbVidRatio', RATIOS, '16:9')));
         grid.appendChild(field('解像度', select('dscDbVidRes', ['480p', '720p', '1080p', '4K'], '720p')));
-        grid.appendChild(field('長さ（秒）', select('dscDbVidDur', ['4', '5', '6', '8', '10', '12', '15', '20', '25', '30'], '5')));
+        grid.appendChild(field('長さ（秒）', select('dscDbVidDur', ['2', '3', '4', '5', '6', '8', '10', '12', '15', '20', '25', '30'], '5')));
         grid.appendChild(field('モデル', select('dscDbVidModel', [])));
         md.appendChild(grid);
         md.appendChild(switchRow('dscDbVidAudio', '音声も生成する', 'セリフ・効果音つきの動画を生成（対応モデルのみ）', true));
@@ -2364,30 +2356,11 @@ var EDGE_VOICE_POOL = {
         md.appendChild(foot);
 
         close.addEventListener('click', function () { closeModal('dscDbVideoOverlay'); });
-        $('dscDbVidMode').addEventListener('change', updateVideoMediaFields);
-        updateVideoMediaFields();
         cancel.addEventListener('click', function () {
             if (S.pollTimer) { clearTimeout(S.pollTimer); S.pollTimer = null; }
             setStatus($('dscDbVidStatus'), T('ポーリングを停止しました（タスクはサーバー側で継続）'), 'busy');
         });
         go.addEventListener('click', createVideo);
-    }
-
-    function updateVideoMediaFields() {
-        var mode = ($('dscDbVidMode') || {}).value || 'text';
-        var fileField = $('dscDbVidMediaFileField');
-        var urlField = $('dscDbVidMediaUrlField');
-        var file = $('dscDbVidMediaFile');
-        var accepts = { image: 'image/*', audio: 'audio/*', video: 'video/*' };
-        var visible = mode !== 'text';
-        if (fileField) fileField.style.display = visible ? '' : 'none';
-        if (urlField) urlField.style.display = visible ? '' : 'none';
-        if (file) {
-            file.accept = accepts[mode] || 'image/*';
-            file.value = '';
-        }
-        var url = $('dscDbVidMediaUrl');
-        if (url) url.value = '';
     }
 
     function fillVideoModels() {
@@ -2408,36 +2381,86 @@ var EDGE_VOICE_POOL = {
         var btn = $('dscDbVidGo');
         var prompt = ($('dscDbVidPrompt') || {}).value || '';
         if (!prompt.trim()) { setStatus(st, T('⚠️ 動画の説明を入力してください'), 'err'); return; }
-        var mediaMode = ($('dscDbVidMode') || {}).value || 'text';
-        var mediaDataUrl = '';
-        if (mediaMode !== 'text') {
-            var mediaUrl = (($('dscDbVidMediaUrl') || {}).value || '').trim();
-            var mediaFile = (($('dscDbVidMediaFile') || {}).files || [])[0];
-            if (mediaUrl) {
-                mediaDataUrl = mediaUrl;
-            } else if (mediaFile) {
-                if (mediaFile.size > 25 * 1024 * 1024) {
-                    setStatus(st, T('⚠️ 参考ファイルは25MB以下にしてください'), 'err');
-                    return;
-                }
-                if (mediaFile.type && mediaFile.type.indexOf(mediaMode + '/') !== 0) {
-                    setStatus(st, T('❌ 選択したファイル形式が生成方法と一致しません'), 'err');
-                    return;
-                }
-                S.vidBusy = true;
-                if (btn) btn.disabled = true;
-                if (mediaMode === 'image') {
-                    try {
-                        mediaDataUrl = await readImageDataUrl(mediaFile, 2048, 0.92);
-                    } catch (e) {
-                        setStatus(st, T('❌ 参考ファイルを読み込めません：{0}', e.message), 'err');
-                        S.vidBusy = false;
-                        if (btn) btn.disabled = false;
-                        return;
-                    }
-                } else {
-                    try {
-                        mediaDataUrl = await new Promise(function (resolve, reject) {
+        var model = ($('dscDbVidModel') || {}).value ||
+            (S.cfg && S.cfg.videoModel) || 'doubao-seedance-2-6-261215';
+        var modelId = model.toLowerCase().replace(/\./g, '-');
+        var limits = modelId.indexOf('seedance-2-6') !== -1 ||
+            (modelId.indexOf('seedance-2-5') !== -1 && modelId.indexOf('flash') === -1)
+            ? { image: 30, video: 10, audio: 10, maxDuration: 30 }
+            : modelId.indexOf('seedance-2-5') !== -1
+                ? { image: 10, video: 5, audio: 5, maxDuration: 30 }
+                : modelId.indexOf('seedance-2-0') !== -1
+                    ? { image: 9, video: 3, audio: 3, maxDuration: 15 }
+                    : { image: 1, video: 1, audio: 1, maxDuration: 15 };
+        var files = Array.prototype.slice.call(($('dscDbVidMediaFile') || {}).files || []);
+        var references = [];
+        var counts = { image: 0, video: 0, audio: 0 };
+        var totalFileBytes = files.reduce(function (sum, file) { return sum + file.size; }, 0);
+        if (totalFileBytes > 28 * 1024 * 1024) {
+            setStatus(st, T('⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL'), 'err');
+            return;
+        }
+        function referenceType(file) {
+            var mime = (file.type || '').toLowerCase();
+            var name = (file.name || '').toLowerCase();
+            if (mime.indexOf('image/') === 0) return 'image';
+            if (mime.indexOf('audio/') === 0) return 'audio';
+            if (mime === 'video/mp4' || mime === 'video/quicktime' ||
+                /\.(mp4|mov)$/.test(name)) return 'video';
+            return '';
+        }
+        for (var i = 0; i < files.length; i++) {
+            var type = referenceType(files[i]);
+            if (!type) {
+                setStatus(st, T('❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材'), 'err');
+                return;
+            }
+            if (files[i].size > 25 * 1024 * 1024) {
+                setStatus(st, T('⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL'), 'err');
+                return;
+            }
+            counts[type]++;
+            references.push({ type: type, file: files[i] });
+        }
+        var urlLines = (($('dscDbVidMediaUrls') || {}).value || '').split(/\r?\n/);
+        for (var u = 0; u < urlLines.length; u++) {
+            var line = urlLines[u].trim();
+            if (!line) continue;
+            var match = /^(image|video|audio)\s*:\s*(https:\/\/\S+)$/i.exec(line);
+            if (!match) {
+                setStatus(st, T('⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください'), 'err');
+                return;
+            }
+            try {
+                var parsed = new URL(match[2]);
+                if (!parsed.hostname || parsed.username || parsed.password) throw new Error('invalid URL');
+            } catch (e) {
+                setStatus(st, T('⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください'), 'err');
+                return;
+            }
+            var urlType = match[1].toLowerCase();
+            counts[urlType]++;
+            references.push({ type: urlType, url: match[2] });
+        }
+        if (counts.image > limits.image || counts.video > limits.video || counts.audio > limits.audio) {
+            setStatus(st, T('⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）',
+                limits.image, limits.video, limits.audio), 'err');
+            return;
+        }
+        if (modelId.indexOf('seedance-2-0') !== -1 && counts.image + counts.video === 0 && counts.audio > 0) {
+            setStatus(st, T('⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です'), 'err');
+            return;
+        }
+        S.vidBusy = true;
+        if (btn) btn.disabled = true;
+        try {
+            for (var r = 0; r < references.length; r++) {
+                if (references[r].file) {
+                    var file = references[r].file;
+                    if (references[r].type === 'image') {
+                        references[r].url = await readImageDataUrl(file, 2048, 0.92);
+                    } else {
+                        references[r].url = await new Promise(function (resolve, reject) {
                             var reader = new FileReader();
                             reader.onerror = function () { reject(new Error(T('参考ファイルを読み込めません'))); };
                             reader.onload = function () {
@@ -2445,32 +2468,36 @@ var EDGE_VOICE_POOL = {
                                 if (result) resolve(result);
                                 else reject(new Error(T('参考ファイルを読み込めません')));
                             };
-                            reader.readAsDataURL(mediaFile);
+                            reader.readAsDataURL(file);
                         });
-                    } catch (e) {
-                        setStatus(st, T('❌ 参考ファイルを読み込めません：{0}', e.message), 'err');
-                        S.vidBusy = false;
-                        if (btn) btn.disabled = false;
-                        return;
                     }
+                    delete references[r].file;
                 }
-            } else {
-                setStatus(st, T('⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください'), 'err');
-                return;
             }
+        } catch (e) {
+            setStatus(st, T('❌ 参考ファイルを読み込めません：{0}', e.message), 'err');
+            S.vidBusy = false;
+            if (btn) btn.disabled = false;
+            return;
+        }
+        var duration = parseInt((($('dscDbVidDur') || {}).value || '5'), 10);
+        if (duration > limits.maxDuration) {
+            setStatus(st, T('⚠️ 選択モデルの生成時間上限は {0} 秒です', limits.maxDuration), 'err');
+            S.vidBusy = false;
+            if (btn) btn.disabled = false;
+            return;
         }
         S.vidBusy = true;
         if (btn) btn.disabled = true;
         var body = {
             prompt: prompt.trim(),
             name: (($('dscDbVidName') || {}).value || '').trim(),
-            mediaMode: mediaMode,
-            mediaDataUrl: mediaDataUrl,
+            references: references,
             ratio: ($('dscDbVidRatio') || {}).value || '16:9',
             resolution: ($('dscDbVidRes') || {}).value || '720p',
-            duration: parseInt((($('dscDbVidDur') || {}).value || '5'), 10),
+            duration: duration,
             generateAudio: !!(($('dscDbVidAudio') || {}).checked),
-            model: ($('dscDbVidModel') || {}).value || ''
+            model: model
         };
         setStatus(st, T('タスクを作成中…'), 'busy');
         setProgress(6);
