@@ -1643,13 +1643,23 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
       final dataHeader = RegExp(
         r'^data:(image|audio|video)/[a-zA-Z0-9.+-]+;base64,',
       ).firstMatch(media);
-      if (media.length > 34 * 1024 * 1024 ||
+      final maxBytes = type == 'video'
+          ? 200 * 1024 * 1024
+          : 25 * 1024 * 1024;
+      if (media.length > (maxBytes * 4 ~/ 3) + 256 ||
           dataHeader == null ||
           dataHeader.group(1) != type) {
-        throw Exception('参考媒体格式无效或单个文件超过 25MB');
+        throw Exception(type == 'video'
+            ? '参考视频格式无效或单个文件超过 200MB'
+            : '参考媒体格式无效或图片、音频文件超过 25MB');
       }
       try {
-        base64.decode(media.substring(media.indexOf(',') + 1));
+        final decoded = base64.decode(media.substring(media.indexOf(',') + 1));
+        if (decoded.length > maxBytes) {
+          throw Exception(type == 'video'
+              ? '单个参考视频不能超过 200MB'
+              : '单个图片或音频参考不能超过 25MB');
+        }
       } on FormatException {
         throw Exception('参考媒体不是有效的 base64 数据');
       }
@@ -1705,10 +1715,11 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   } else {
     res = '720p';
   }
-  var dur = duration;
-  if (dur < 2) dur = 2;
   final maxDur = isSeedance26 || isSeedance25 ? 30 : 15;
-  if (dur > maxDur) dur = maxDur;
+  if (duration < 2 || duration > maxDur) {
+    throw Exception('视频生成时长必须为 2 至 $maxDur 秒');
+  }
+  final dur = duration;
   final content = <Map<String, dynamic>>[
     {'type': 'text', 'text': p},
     for (final reference in refs)
@@ -2956,7 +2967,8 @@ Future<void> handleDbVideoCreate(HttpRequest req) async {
   }
   Map<String, dynamic> body;
   try {
-    body = await readJsonBody(req, limit: 40 * 1024 * 1024);
+    // A single 200 MiB reference video expands to about 267 MiB as a data URL.
+    body = await readJsonBody(req, limit: 300 * 1024 * 1024);
   } catch (_) {
     await dsJSONErr(res, 400, '无效的请求体');
     return;

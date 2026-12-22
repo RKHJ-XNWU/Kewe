@@ -70,9 +70,7 @@ I18N.add('ja', `
     参考画像から生成|参考画像から生成
     参考音声から生成|参考音声から生成
     参考動画から生成|参考動画から生成
-    参考ファイル（25MB以下）|参考ファイル（25MB以下）
     または HTTPS 公開 URL|または HTTPS 公開 URL
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 参考ファイルは25MB以下にしてください
     ❌ 選択したファイル形式が生成方法と一致しません|❌ 選択したファイル形式が生成方法と一致しません
     ❌ 参考ファイルを読み込めません：{0}|❌ 参考ファイルを読み込めません：{0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください
@@ -86,9 +84,7 @@ I18N.add('zh', `
     参考画像から生成|参考图片生成
     参考音声から生成|参考音频生成
     参考動画から生成|参考视频生成
-    参考ファイル（25MB以下）|参考文件（不超过 25MB）
     または HTTPS 公開 URL|或 HTTPS 公开链接
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 参考文件不能超过 25MB
     ❌ 選択したファイル形式が生成方法と一致しません|❌ 所选文件类型与生成方式不匹配
     ❌ 参考ファイルを読み込めません：{0}|❌ 无法读取参考文件：{0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 请选择参考文件或输入 HTTPS 公开链接
@@ -102,9 +98,7 @@ I18N.add('en', `
     参考画像から生成|Reference image to video
     参考音声から生成|Reference audio to video
     参考動画から生成|Reference video to video
-    参考ファイル（25MB以下）|Reference file (up to 25 MB)
     または HTTPS 公開 URL|Or public HTTPS URL
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Reference files must be 25 MB or smaller
     ❌ 選択したファイル形式が生成方法と一致しません|❌ The selected file type does not match the generation mode
     ❌ 参考ファイルを読み込めません：{0}|❌ Could not read reference file: {0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Select a reference file or enter a public HTTPS URL
@@ -118,9 +112,7 @@ I18N.add('ko', `
     参考画像から生成|참조 이미지로 생성
     参考音声から生成|참조 오디오로 생성
     参考動画から生成|참조 동영상으로 생성
-    参考ファイル（25MB以下）|참조 파일(25MB 이하)
     または HTTPS 公開 URL|또는 공개 HTTPS URL
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 참조 파일은 25MB 이하여야 합니다
     ❌ 選択したファイル形式が生成方法と一致しません|❌ 선택한 파일 형식이 생성 방식과 일치하지 않습니다
     ❌ 参考ファイルを読み込めません：{0}|❌ 참조 파일을 읽을 수 없습니다: {0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 참조 파일을 선택하거나 공개 HTTPS URL을 입력하세요
@@ -134,9 +126,7 @@ I18N.add('ru', `
     参考画像から生成|Эталонное изображение в видео
     参考音声から生成|Эталонное аудио в видео
     参考動画から生成|Эталонное видео в видео
-    参考ファイル（25MB以下）|Эталонный файл (до 25 МБ)
     または HTTPS 公開 URL|Или общедоступный HTTPS URL
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Размер эталонного файла не должен превышать 25 МБ
     ❌ 選択したファイル形式が生成方法と一致しません|❌ Тип выбранного файла не соответствует режиму генерации
     ❌ 参考ファイルを読み込めません：{0}|❌ Не удалось прочитать эталонный файл: {0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Выберите эталонный файл или укажите общедоступный HTTPS URL
@@ -150,9 +140,7 @@ I18N.add('fr', `
     参考画像から生成|Image de référence vers vidéo
     参考音声から生成|Audio de référence vers vidéo
     参考動画から生成|Vidéo de référence vers vidéo
-    参考ファイル（25MB以下）|Fichier de référence (25 Mo max.)
     または HTTPS 公開 URL|Ou URL HTTPS publique
-    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Le fichier de référence doit faire 25 Mo maximum
     ❌ 選択したファイル形式が生成方法と一致しません|❌ Le type du fichier sélectionné ne correspond pas au mode de génération
     ❌ 参考ファイルを読み込めません：{0}|❌ Impossible de lire le fichier de référence : {0}
     ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Sélectionnez un fichier de référence ou saisissez une URL HTTPS publique
@@ -164,8 +152,10 @@ I18N.add('ja', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。
     参考素材（複数選択可）|参考素材（複数選択可）
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考ファイルの合計は28MB以下にしてください。大きな素材はHTTPS URLを使用してください
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考ファイルは1件25MB以下です。大きな素材はHTTPS URLを使用してください
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考動画は1件200MB以下です。大きな素材はHTTPS URLを使用してください
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 画像・音声の参考ファイルは各25MB以下です
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ ローカル参考動画は1本2～{0}秒、合計{0}秒以下にしてください
+    ❌ 无法读取本地参考视频时长：{0}|❌ ローカル参考動画の長さを読み取れません：{0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 画像・音声・MP4/MOV動画のみ対応しています
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URLは image:、video:、audio: のいずれかを付けて1行ずつ入力してください
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材には有効な公開HTTPS URLを指定してください
@@ -174,23 +164,29 @@ I18N.add('ja', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 選択モデルの生成時間上限は{0}秒です
     添加参考素材|参考素材を追加
     清空|すべて削除
-    已选 {0} 个文件 · {1} / 28 MB|{0} 件選択中 · {1} / 28 MB
+    已选 {0} 个文件 · {1}|{0} 件選択中 · {1}
     尚未选择参考素材|参考素材はまだ選択されていません
     图片|画像
     音频|音声
     视频|動画
     不支持的格式|未対応の形式
-    文件过大（单个上限 25 MB）|ファイルサイズ超過（1件25 MBまで）
+    视频过大（单个上限 200 MB）|動画サイズ超過（1件200 MBまで）
+    图片或音频过大（单个上限 25 MB）|画像または音声のサイズ超過（1件25 MBまで）
     移除|削除
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|クリックして追加するか、ここにファイルをドラッグしてください。複数回に分けて追加でき、個別に削除できます。
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|画像・音声・MP4/MOVに対応。1件25MB以下、合計28MB以下です。
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|画像・音声・MP4/MOVに対応。動画は各200MB以下、画像と音声は各25MB以下です。
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|ローカル参考動画は1本2～30秒（Seedance 2.0は2～15秒）、合計は各モデルの上限以下にしてください。
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|ローカル動画の長さはページで確認し、HTTPS URLの長さは方舟サービスが確認します。
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|参考上限：画像{0}枚、動画{1}本、音声{2}件；生成時間は最大{3}秒です。
 `);
 I18N.add('zh', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 支持文本与多张参考图片、音频和视频组合输入；生成通常需数十秒至数分钟，文件保存在 ds_files/blob。
     参考素材（複数選択可）|参考素材（可多选）
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公开 HTTPS URL（每行一个，请添加 image: / video: / audio: 类型前缀）
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 图片和音频参考文件各不能超过 25MB
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒
+    ❌ 无法读取本地参考视频时长：{0}|❌ 无法读取本地参考视频时长：{0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 仅支持图片、音频及 MP4/MOV 视频参考素材
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ 每行 URL 都需要以 image:、video: 或 audio: 开头
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材 URL 必须是有效的公开 HTTPS 地址
@@ -199,23 +195,29 @@ I18N.add('zh', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 所选模型的生成时长上限为 {0} 秒
     添加参考素材|添加参考素材
     清空|清空
-    已选 {0} 个文件 · {1} / 28 MB|已选 {0} 个文件 · {1} / 28 MB
+    已选 {0} 个文件 · {1}|已选 {0} 个文件 · {1}
     尚未选择参考素材|尚未选择参考素材
     图片|图片
     音频|音频
     视频|视频
     不支持的格式|不支持的格式
-    文件过大（单个上限 25 MB）|文件过大（单个上限 25 MB）
+    视频过大（单个上限 200 MB）|视频过大（单个上限 200 MB）
+    图片或音频过大（单个上限 25 MB）|图片或音频过大（单个上限 25 MB）
     移除|移除
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。
 `);
 I18N.add('en', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 supports text combined with multiple reference images, audio clips, and videos. Generation may take seconds to minutes; outputs are saved in ds_files/blob.
     参考素材（複数選択可）|Reference media (select multiple)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Public HTTPS URLs (one per line, prefixed with image:, video:, or audio:)
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Local reference files must total no more than 28 MB; use HTTPS URLs for larger media
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference file must be 25 MB or smaller; use HTTPS URLs for larger media
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference video must be 200 MB or smaller; use HTTPS URLs for larger media
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Image and audio reference files must each be 25 MB or smaller
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Each local reference video must be 2–{0} seconds, and their combined duration must not exceed {0} seconds
+    ❌ 无法读取本地参考视频时长：{0}|❌ Could not read local reference video duration: {0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Only image, audio, and MP4/MOV video references are supported
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Enter one URL per line, prefixed with image:, video:, or audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Reference URLs must be valid public HTTPS URLs
@@ -224,23 +226,29 @@ I18N.add('en', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ The selected model's maximum generation duration is {0} seconds
     添加参考素材|Add reference media
     清空|Clear all
-    已选 {0} 个文件 · {1} / 28 MB|{0} files selected · {1} / 28 MB
+    已选 {0} 个文件 · {1}|{0} files selected · {1}
     尚未选择参考素材|No reference media selected
     图片|Image
     音频|Audio
     视频|Video
     不支持的格式|Unsupported format
-    文件过大（单个上限 25 MB）|File too large (25 MB max per file)
+    视频过大（单个上限 200 MB）|Video too large (200 MB max per file)
+    图片或音频过大（单个上限 25 MB）|Image or audio too large (25 MB max per file)
     移除|Remove
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Click to add or drop files here. Add in batches and remove files individually.
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Images, audio, and MP4/MOV supported; max 25 MB each and 28 MB total.
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Images, audio, and MP4/MOV supported; videos up to 200 MB each, images and audio up to 25 MB each.
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Each local reference video must be 2–30 seconds (2–15 seconds for Seedance 2.0); combined video duration cannot exceed the model limit.
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|Local video durations are checked in the page; Ark validates durations for HTTPS URLs.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Reference limits: {0} images, {1} videos, {2} audio clips; generated video up to {3} seconds.
 `);
 I18N.add('ko', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6은 텍스트와 여러 참조 이미지, 오디오, 동영상을 함께 사용할 수 있습니다. 생성에는 수초에서 수분이 걸릴 수 있으며 결과는 ds_files/blob에 저장됩니다.
     参考素材（複数選択可）|참조 미디어(여러 개 선택 가능)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|공개 HTTPS URL(한 줄에 하나씩, image:/video:/audio: 접두사 지정)
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 파일은 총 28MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 파일 하나는 25MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 동영상 하나는 200MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 이미지 및 오디오 참조 파일은 각각 25MB 이하여야 합니다
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ 로컬 참조 동영상은 각각 2–{0}초여야 하며 총 길이는 {0}초를 넘을 수 없습니다
+    ❌ 无法读取本地参考视频时长：{0}|❌ 로컬 참조 동영상 길이를 읽을 수 없습니다: {0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 이미지, 오디오, MP4/MOV 동영상 참조만 지원됩니다
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URL을 한 줄에 하나씩 입력하고 image:, video:, audio: 중 하나를 접두사로 지정하세요
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 참조 URL은 유효한 공개 HTTPS URL이어야 합니다
@@ -249,23 +257,29 @@ I18N.add('ko', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 선택한 모델의 최대 생성 시간은 {0}초입니다
     添加参考素材|참조 미디어 추가
     清空|모두 지우기
-    已选 {0} 个文件 · {1} / 28 MB|파일 {0}개 선택 · {1} / 28MB
+    已选 {0} 个文件 · {1}|파일 {0}개 선택 · {1}
     尚未选择参考素材|선택한 참조 미디어 없음
     图片|이미지
     音频|오디오
     视频|동영상
     不支持的格式|지원되지 않는 형식
-    文件过大（单个上限 25 MB）|파일이 너무 큼(파일당 최대 25MB)
+    视频过大（单个上限 200 MB）|동영상이 너무 큼(파일당 최대 200MB)
+    图片或音频过大（单个上限 25 MB）|이미지 또는 오디오가 너무 큼(파일당 최대 25MB)
     移除|제거
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|클릭하거나 파일을 이곳에 끌어오세요. 여러 번 추가하고 파일별로 제거할 수 있습니다.
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|이미지, 오디오, MP4/MOV 지원; 파일당 25MB, 총 28MB 이하
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|이미지, 오디오, MP4/MOV 지원; 동영상은 파일당 200MB, 이미지와 오디오는 각각 25MB 이하
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|로컬 참조 동영상은 각각 2–30초(Seedance 2.0은 2–15초)이며 총 길이는 모델 한도를 초과할 수 없습니다.
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|로컬 동영상 길이는 페이지에서 확인하고 HTTPS URL 길이는 Ark 서비스에서 확인합니다.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|참조 한도: 이미지 {0}개, 동영상 {1}개, 오디오 {2}개; 생성 길이 최대 {3}초.
 `);
 I18N.add('ru', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 поддерживает текст и несколько эталонных изображений, аудиозаписей и видео. Генерация занимает от секунд до нескольких минут; файлы сохраняются в ds_files/blob.
     参考素材（複数選択可）|Эталонные материалы (можно выбрать несколько)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Общедоступные HTTPS URL (по одному в строке с префиксом image:, video: или audio:)
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Общий размер локальных файлов не должен превышать 28 МБ; для больших файлов используйте HTTPS URL
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Размер одного локального файла не должен превышать 25 МБ; для больших файлов используйте HTTPS URL
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Один локальный видеофайл не должен превышать 200 МБ; для больших файлов используйте HTTPS URL
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Размер каждого эталонного изображения и аудио не должен превышать 25 МБ
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Каждое локальное эталонное видео должно длиться 2–{0} с, а общая длительность не должна превышать {0} с
+    ❌ 无法读取本地参考视频时长：{0}|❌ Не удалось прочитать длительность локального эталонного видео: {0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Поддерживаются только изображения, аудио и видео MP4/MOV
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Указывайте по одному URL в строке с префиксом image:, video: или audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Укажите действительный общедоступный HTTPS URL
@@ -274,23 +288,29 @@ I18N.add('ru', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ Максимальная длительность генерации модели — {0} с
     添加参考素材|Добавить материалы
     清空|Очистить
-    已选 {0} 个文件 · {1} / 28 MB|Выбрано файлов: {0} · {1} / 28 МБ
+    已选 {0} 个文件 · {1}|Выбрано файлов: {0} · {1}
     尚未选择参考素材|Материалы не выбраны
     图片|Изображение
     音频|Аудио
     视频|Видео
     不支持的格式|Неподдерживаемый формат
-    文件过大（单个上限 25 MB）|Файл слишком большой (не более 25 МБ)
+    视频过大（单个上限 200 MB）|Видео слишком большое (не более 200 МБ на файл)
+    图片或音频过大（单个上限 25 MB）|Изображение или аудио слишком большое (не более 25 МБ на файл)
     移除|Удалить
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Нажмите или перетащите файлы сюда. Их можно добавлять партиями и удалять по одному.
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Поддерживаются изображения, аудио и MP4/MOV; до 25 МБ на файл и 28 МБ всего.
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Поддерживаются изображения, аудио и MP4/MOV; видео — до 200 МБ на файл, изображения и аудио — до 25 МБ на файл.
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Каждое локальное эталонное видео должно длиться 2–30 с (2–15 с для Seedance 2.0); общая длительность не должна превышать лимит модели.
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|Длительность локальных видео проверяется на странице; для HTTPS URL её проверяет сервис Ark.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Лимиты: {0} изображений, {1} видео, {2} аудио; длительность генерации — до {3} с.
 `);
 I18N.add('fr', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 permet de combiner du texte avec plusieurs images, fichiers audio et vidéos de référence. La génération prend quelques secondes à quelques minutes ; les fichiers sont enregistrés dans ds_files/blob.
     参考素材（複数選択可）|Médias de référence (sélection multiple)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|URL HTTPS publiques (une par ligne, préfixée par image:, video: ou audio:)
-    ⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL|⚠️ Les fichiers locaux ne doivent pas dépasser 28 Mo au total ; utilisez des URL HTTPS pour les fichiers plus volumineux
-    ⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL|⚠️ Chaque fichier local doit faire 25 Mo maximum ; utilisez des URL HTTPS pour les fichiers plus volumineux
+    ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Chaque vidéo locale de référence doit faire 200 Mo maximum ; utilisez des URL HTTPS pour les fichiers plus volumineux
+    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Chaque image ou fichier audio de référence doit faire 25 Mo maximum
+    ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Chaque vidéo locale de référence doit durer de 2 à {0} s, pour une durée totale maximale de {0} s
+    ❌ 无法读取本地参考视频时长：{0}|❌ Impossible de lire la durée de la vidéo locale de référence : {0}
     ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Seuls les images, fichiers audio et vidéos MP4/MOV sont pris en charge
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Saisissez une URL par ligne, précédée de image:, video: ou audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Les URL de référence doivent être des URL HTTPS publiques valides
@@ -299,16 +319,20 @@ I18N.add('fr', `
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ La durée maximale de génération du modèle sélectionné est de {0} secondes
     添加参考素材|Ajouter des médias
     清空|Tout effacer
-    已选 {0} 个文件 · {1} / 28 MB|{0} fichiers sélectionnés · {1} / 28 Mo
+    已选 {0} 个文件 · {1}|{0} fichiers sélectionnés · {1}
     尚未选择参考素材|Aucun média de référence sélectionné
     图片|Image
     音频|Audio
     视频|Vidéo
     不支持的格式|Format non pris en charge
-    文件过大（单个上限 25 MB）|Fichier trop volumineux (25 Mo max.)
+    视频过大（单个上限 200 MB）|Vidéo trop volumineuse (200 Mo max. par fichier)
+    图片或音频过大（单个上限 25 MB）|Image ou audio trop volumineux (25 Mo max. par fichier)
     移除|Supprimer
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Cliquez ou déposez des fichiers ici. Ajoutez-les par lots et supprimez-les individuellement.
-    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Images, audio et MP4/MOV acceptés ; 25 Mo par fichier et 28 Mo au total.
+    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Images, audio et MP4/MOV acceptés ; vidéos jusqu’à 200 Mo par fichier, images et audio jusqu’à 25 Mo par fichier.
+    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Chaque vidéo locale de référence doit durer de 2 à 30 s (2 à 15 s pour Seedance 2.0), sans dépasser la durée totale maximale du modèle.
+    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|La page vérifie la durée des vidéos locales ; le service Ark vérifie celle des URL HTTPS.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Limites : {0} images, {1} vidéos, {2} fichiers audio ; génération jusqu’à {3} secondes.
 `);
 
 // ---- 音色名称与播客默认组合（动态下拉框） ----

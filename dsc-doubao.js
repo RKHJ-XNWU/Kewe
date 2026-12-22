@@ -2343,7 +2343,9 @@ var EDGE_VOICE_POOL = {
         mediaPicker.appendChild(mediaList);
         md.appendChild(field('参考素材（複数選択可）', mediaPicker, [
             '点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。',
-            '支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。'
+            '支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。',
+            '本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。',
+            '本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。'
         ]));
         chooseMedia.addEventListener('click', function () { mediaFile.click(); });
         mediaFile.addEventListener('change', function () {
@@ -2378,6 +2380,10 @@ var EDGE_VOICE_POOL = {
         grid.appendChild(field('長さ（秒）', select('dscDbVidDur', ['2', '3', '4', '5', '6', '8', '10', '12', '15', '20', '25', '30'], '5')));
         grid.appendChild(field('モデル', select('dscDbVidModel', [])));
         md.appendChild(grid);
+        var limitsHint = el('div', 'dsc-db-hint');
+        limitsHint.id = 'dscDbVidLimitsHint';
+        md.appendChild(limitsHint);
+        $('dscDbVidModel').addEventListener('change', updateVideoLimitsHint);
         md.appendChild(switchRow('dscDbVidAudio', '音声も生成する', 'セリフ・効果音つきの動画を生成（対応モデルのみ）', true));
 
         var st = el('div', 'dsc-db-status');
@@ -2416,6 +2422,29 @@ var EDGE_VOICE_POOL = {
         if (!sel) return;
         fillSelect(sel, modelsByCat('video'),
             S.cfg ? S.cfg.videoModel : '');
+        updateVideoLimitsHint();
+    }
+
+    function videoReferenceLimits(model) {
+        var modelId = (model || '').toLowerCase().replace(/\./g, '-');
+        return modelId.indexOf('seedance-2-6') !== -1 ||
+            (modelId.indexOf('seedance-2-5') !== -1 && modelId.indexOf('flash') === -1)
+            ? { image: 30, video: 10, audio: 10, maxDuration: 30 }
+            : modelId.indexOf('seedance-2-5') !== -1
+                ? { image: 10, video: 5, audio: 5, maxDuration: 30 }
+                : modelId.indexOf('seedance-2-0') !== -1
+                    ? { image: 9, video: 3, audio: 3, maxDuration: 15 }
+                    : { image: 1, video: 1, audio: 1, maxDuration: 15 };
+    }
+
+    function updateVideoLimitsHint() {
+        var hint = $('dscDbVidLimitsHint');
+        if (!hint) return;
+        var model = ($('dscDbVidModel') || {}).value ||
+            (S.cfg && S.cfg.videoModel) || 'doubao-seedance-2-6-261215';
+        var limits = videoReferenceLimits(model);
+        hint.textContent = T('参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。',
+            limits.image, limits.video, limits.audio, limits.maxDuration);
     }
 
     function setProgress(pct) {
@@ -2433,6 +2462,29 @@ var EDGE_VOICE_POOL = {
         return '';
     }
 
+    function videoReferenceMaxBytes(type) {
+        return (type === 'video' ? 200 : 25) * 1024 * 1024;
+    }
+
+    function readVideoDuration(file) {
+        return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(file);
+            var video = document.createElement('video');
+            video.preload = 'metadata';
+            video.onloadedmetadata = function () {
+                var duration = video.duration;
+                URL.revokeObjectURL(url);
+                if (isFinite(duration) && duration > 0) resolve(duration);
+                else reject(new Error(file.name));
+            };
+            video.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error(file.name));
+            };
+            video.src = url;
+        });
+    }
+
     function renderVideoReferenceFiles() {
         var list = $('dscDbVidMediaList');
         var summary = $('dscDbVidMediaSummary');
@@ -2441,9 +2493,12 @@ var EDGE_VOICE_POOL = {
 
         var files = S.videoReferenceFiles || [];
         var totalSize = files.reduce(function (sum, file) { return sum + file.size; }, 0);
-        var overFileLimit = files.some(function (file) { return file.size > 25 * 1024 * 1024; });
-        summary.textContent = T('已选 {0} 个文件 · {1} / 28 MB', files.length, fmtSize(totalSize));
-        summary.classList.toggle('is-over-limit', totalSize > 28 * 1024 * 1024 || overFileLimit);
+        var overFileLimit = files.some(function (file) {
+            var type = videoReferenceType(file);
+            return !type || file.size > videoReferenceMaxBytes(type);
+        });
+        summary.textContent = T('已选 {0} 个文件 · {1}', files.length, fmtSize(totalSize));
+        summary.classList.toggle('is-over-limit', overFileLimit);
         if (clear) clear.disabled = files.length === 0;
         list.innerHTML = '';
         if (!files.length) {
@@ -2453,9 +2508,10 @@ var EDGE_VOICE_POOL = {
 
         files.forEach(function (file, index) {
             var type = videoReferenceType(file);
-            var fileTooLarge = file.size > 25 * 1024 * 1024;
+            var fileTooLarge = type && file.size > videoReferenceMaxBytes(type);
             var icon = type === 'image' ? '🖼️' : type === 'audio' ? '🎵' : type === 'video' ? '🎬' : '📄';
-            var typeLabel = fileTooLarge ? T('文件过大（单个上限 25 MB）') :
+            var typeLabel = fileTooLarge
+                ? T(type === 'video' ? '视频过大（单个上限 200 MB）' : '图片或音频过大（单个上限 25 MB）') :
                 type === 'image' ? T('图片') : type === 'audio' ? T('音频') :
                 type === 'video' ? T('视频') : T('不支持的格式');
             var row = el('div', 'dsc-db-media-item' + (type && !fileTooLarge ? '' : ' is-unsupported'));
@@ -2503,30 +2559,20 @@ var EDGE_VOICE_POOL = {
         var model = ($('dscDbVidModel') || {}).value ||
             (S.cfg && S.cfg.videoModel) || 'doubao-seedance-2-6-261215';
         var modelId = model.toLowerCase().replace(/\./g, '-');
-        var limits = modelId.indexOf('seedance-2-6') !== -1 ||
-            (modelId.indexOf('seedance-2-5') !== -1 && modelId.indexOf('flash') === -1)
-            ? { image: 30, video: 10, audio: 10, maxDuration: 30 }
-            : modelId.indexOf('seedance-2-5') !== -1
-                ? { image: 10, video: 5, audio: 5, maxDuration: 30 }
-                : modelId.indexOf('seedance-2-0') !== -1
-                    ? { image: 9, video: 3, audio: 3, maxDuration: 15 }
-                    : { image: 1, video: 1, audio: 1, maxDuration: 15 };
+        var limits = videoReferenceLimits(model);
         var files = (S.videoReferenceFiles || []).slice();
         var references = [];
         var counts = { image: 0, video: 0, audio: 0 };
-        var totalFileBytes = files.reduce(function (sum, file) { return sum + file.size; }, 0);
-        if (totalFileBytes > 28 * 1024 * 1024) {
-            setStatus(st, T('⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL'), 'err');
-            return;
-        }
         for (var i = 0; i < files.length; i++) {
             var type = videoReferenceType(files[i]);
             if (!type) {
                 setStatus(st, T('❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材'), 'err');
                 return;
             }
-            if (files[i].size > 25 * 1024 * 1024) {
-                setStatus(st, T('⚠️ 单个本地参考文件不能超过 25MB；较大的素材请使用 HTTPS URL'), 'err');
+            if (files[i].size > videoReferenceMaxBytes(type)) {
+                setStatus(st, T(type === 'video'
+                    ? '⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL'
+                    : '⚠️ 图片和音频参考文件各不能超过 25MB'), 'err');
                 return;
             }
             counts[type]++;
@@ -2555,6 +2601,28 @@ var EDGE_VOICE_POOL = {
         if (counts.image > limits.image || counts.video > limits.video || counts.audio > limits.audio) {
             setStatus(st, T('⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）',
                 limits.image, limits.video, limits.audio), 'err');
+            return;
+        }
+        try {
+            var totalVideoSeconds = 0;
+            for (var durationIndex = 0; durationIndex < references.length; durationIndex++) {
+                var reference = references[durationIndex];
+                if (reference.type !== 'video' || !reference.file) continue;
+                var clipSeconds = await readVideoDuration(reference.file);
+                if (clipSeconds < 2 || clipSeconds > limits.maxDuration) {
+                    setStatus(st, T('⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒',
+                        limits.maxDuration), 'err');
+                    return;
+                }
+                totalVideoSeconds += clipSeconds;
+            }
+            if (totalVideoSeconds > limits.maxDuration) {
+                setStatus(st, T('⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒',
+                    limits.maxDuration), 'err');
+                return;
+            }
+        } catch (e) {
+            setStatus(st, T('❌ 无法读取本地参考视频时长：{0}', e.message), 'err');
             return;
         }
         if (modelId.indexOf('seedance-2-0') !== -1 && counts.image + counts.video === 0 && counts.audio > 0) {
