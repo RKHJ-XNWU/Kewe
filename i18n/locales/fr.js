@@ -1540,7 +1540,16 @@ I18N.add('fr',`
     入力テキスト / 素材|Texte d'entrée / matériel
     対話テキスト（1行1発話、形式 A:xxx / B:xxx。A/B は音色ペアの2人の話者に対応）|Texte de dialogue (une réplique par ligne, format A:xxx / B:xxx)
     話題（ウェブ検索生成）|Sujet (génération par recherche web)
-    目標時間（1〜10分）|Durée cible (1 à 10 min)
+    目標時間（1〜30分）|Durée cible (1 à 30 min)
+    15分|15 min
+    20分|20 min
+    25分|25 min
+    30分|30 min
+    カスタム（1〜30分）|Personnalisé (1 à 30 min)
+    カスタム分数（1〜30）|Durée personnalisée (1 à 30)
+    指定した分数は1〜30の整数にしてください|Saisissez un nombre entier de minutes entre 1 et 30
+    長時間ポッドキャストを生成中（{0}分、完了まで時間がかかります。閉じないでください）|Génération d'un podcast de {0} min ; cela peut prendre du temps. Ne fermez pas cette fenêtre.
+    実際の音声時間：{0}分|Durée audio réelle : {0} min
     ファイル名（任意）|Nom de fichier (facultatif)
     ⚠️ 内容を入力してください|⚠️ Veuillez saisir du contenu
     約 {0} 分のポッドキャストを生成し、以下の素材をめぐって議論してください：|Générez un podcast d'environ {0} minutes en discutant du matériel suivant :
