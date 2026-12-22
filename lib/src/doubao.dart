@@ -4089,10 +4089,9 @@ Future<void> handleDbPodcastSse(HttpRequest req) async {
     return;
   }
   final cfg = getDbConfig();
-  // 播客走语音侧 OpenSpeech 通道（f 开头 Key），回退 duplex / 方舟 Key
+  // 播客走语音侧 OpenSpeech 通道；不能回退到方舟 Key。
   var key = cfg.audioGenApiKey.trim();
   if (key.isEmpty) key = cfg.duplexApiKey.trim();
-  if (key.isEmpty) key = cfg.apiKey.trim();
   if (key.isEmpty) {
     await errJson(res, 400, '播客需要语音侧 API Key（OpenSpeech）。请在设置中填写「音频生成 Key」。');
     return;
@@ -4375,7 +4374,15 @@ Future<Map<String, dynamic>> _dbGeneratePodcastNativePart(
     final raw = await resp.transform(utf8.decoder).join();
     final parsed = _parsePodcastSse(raw);
     if (parsed['success'] != true) {
-      throw Exception('播客分段未收到生成完成标记（session_id=${mStr(parsed, 'sessionId')}）');
+      final detail = mStr(parsed, 'error');
+      final events = parsed['eventTypes'] is List
+          ? (parsed['eventTypes'] as List).join(',')
+          : '';
+      throw Exception(
+          '播客上游未返回生成完成标记（session_id=${mStr(parsed, 'sessionId')}，'
+          'SSE 事件数=${parsed['events']}'
+          '${events.isEmpty ? '' : '，事件类型=$events'}'
+          '${detail.isEmpty ? '' : '，上游信息=$detail'}）');
     }
 
     final rawAudio = parsed['audioBytes'];
@@ -4415,22 +4422,26 @@ Map<String, dynamic> _parsePodcastSse(String text) {
   final audioB64 = StringBuffer();
   final audioParts = <List<int>>[];
   final texts = <String>[];
+  final eventTypes = <String>{};
+  var error = '';
   var events = 0;
 
-  final blocks = text.split(RegExp(r'\r?\n\r?\n'));
+  final blocks = text.split(RegExp(r'(?:\r\n|\r|\n){2}'));
   for (final block in blocks) {
     var evt = '';
-    var dataRaw = '';
-    for (final line in block.split(RegExp(r'\r?\n'))) {
+    final dataLines = <String>[];
+    for (final line in block.split(RegExp(r'\r\n|\r|\n'))) {
       final t = line.trim();
       if (t.startsWith('event:')) {
         evt = t.substring(6).trim();
       } else if (t.startsWith('data:')) {
-        dataRaw += t.substring(5).trim();
+        dataLines.add(t.substring(5).trim());
       }
     }
+    final dataRaw = dataLines.join('\n');
     if (evt.isEmpty && dataRaw.isEmpty) continue;
     events++;
+    if (evt.isNotEmpty) eventTypes.add(evt);
     Map<String, dynamic> j = <String, dynamic>{};
     if (dataRaw.isNotEmpty) {
       try {
@@ -4441,6 +4452,17 @@ Map<String, dynamic> _parsePodcastSse(String text) {
     }
     final code = mStr(j, 'code');
     final ec = evt.isNotEmpty ? evt : code;
+    final errorMap = asMap(j['error']);
+    final message = trimOr(
+      mStr(errorMap, 'message'),
+      trimOr(
+        mStr(j, 'message'),
+        trimOr(mStr(j, 'msg'), mStr(j, 'error')),
+      ),
+    );
+    if (!success && error.isEmpty && message.isNotEmpty) {
+      error = '${code.isEmpty ? ec : code} $message'.trim();
+    }
 
     if (sessionId.isEmpty) {
       final sid = mStr(j, 'session_id');
@@ -4483,6 +4505,10 @@ Map<String, dynamic> _parsePodcastSse(String text) {
     }
   }
 
+  if (events == 0 && text.trim().isNotEmpty) {
+    error = _errFromBytes(utf8.encode(text));
+  }
+
   var audioBytes = <int>[];
   // 优先使用逐片解码的结果
   for (final p in audioParts) {
@@ -4506,6 +4532,8 @@ Map<String, dynamic> _parsePodcastSse(String text) {
     'audioUrl': audioUrl,
     'audioBytes': audioBytes,
     'texts': texts,
+    'error': error,
+    'eventTypes': eventTypes.toList(),
     'events': events,
   };
 }
