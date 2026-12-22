@@ -59,7 +59,8 @@
         pollTimer: null,
         call: null,
         asrBusy: false,
-        editBusy: false
+        editBusy: false,
+        videoReferenceFiles: []
     };
 
     // 豆包联网内容插件信源（仅 douyin 由 UI 控制，其余保留后端值）
@@ -2318,7 +2319,54 @@ var EDGE_VOICE_POOL = {
         mediaFile.accept = 'image/*,audio/*,video/mp4,video/quicktime,.mp4,.mov';
         mediaFile.multiple = true;
         mediaFile.autocomplete = 'off';
-        md.appendChild(field('参考素材（複数選択可）', mediaFile));
+        mediaFile.className = 'dsc-db-file';
+        mediaFile.setAttribute('aria-label', T('参考素材（複数選択可）'));
+        var mediaPicker = el('div', 'dsc-db-media-picker');
+        var mediaToolbar = el('div', 'dsc-db-media-toolbar');
+        var chooseMedia = el('button', 'dsc-db-btn primary dsc-db-media-add', '＋ ' + T('添加参考素材'));
+        chooseMedia.type = 'button';
+        var clearMedia = el('button', 'dsc-db-btn ghost dsc-db-media-clear', T('清空'));
+        clearMedia.id = 'dscDbVidMediaClear';
+        clearMedia.type = 'button';
+        mediaToolbar.appendChild(chooseMedia);
+        mediaToolbar.appendChild(el('div', 'dsc-db-media-toolbar-spacer'));
+        mediaToolbar.appendChild(clearMedia);
+        var mediaSummary = el('div', 'dsc-db-media-summary');
+        mediaSummary.id = 'dscDbVidMediaSummary';
+        var mediaList = el('div', 'dsc-db-media-list');
+        mediaList.id = 'dscDbVidMediaList';
+        mediaList.setAttribute('role', 'list');
+        mediaList.setAttribute('aria-live', 'polite');
+        mediaPicker.appendChild(mediaFile);
+        mediaPicker.appendChild(mediaToolbar);
+        mediaPicker.appendChild(mediaSummary);
+        mediaPicker.appendChild(mediaList);
+        md.appendChild(field('参考素材（複数選択可）', mediaPicker, [
+            '点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。',
+            '支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。'
+        ]));
+        chooseMedia.addEventListener('click', function () { mediaFile.click(); });
+        mediaFile.addEventListener('change', function () {
+            addVideoReferenceFiles(mediaFile.files);
+            mediaFile.value = '';
+        });
+        clearMedia.addEventListener('click', function () {
+            S.videoReferenceFiles = [];
+            renderVideoReferenceFiles();
+        });
+        mediaPicker.addEventListener('dragover', function (event) {
+            event.preventDefault();
+            mediaPicker.classList.add('is-dragover');
+        });
+        mediaPicker.addEventListener('dragleave', function (event) {
+            if (!mediaPicker.contains(event.relatedTarget)) mediaPicker.classList.remove('is-dragover');
+        });
+        mediaPicker.addEventListener('drop', function (event) {
+            event.preventDefault();
+            mediaPicker.classList.remove('is-dragover');
+            addVideoReferenceFiles(event.dataTransfer && event.dataTransfer.files);
+        });
+        renderVideoReferenceFiles();
         md.appendChild(field('公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）',
             textarea('dscDbVidMediaUrls',
                 'video: https://example.com/reference.mp4\nimage: https://example.com/reference.jpg')));
@@ -2375,6 +2423,77 @@ var EDGE_VOICE_POOL = {
         if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
     }
 
+    function videoReferenceType(file) {
+        var mime = (file.type || '').toLowerCase();
+        var name = (file.name || '').toLowerCase();
+        if (mime.indexOf('image/') === 0) return 'image';
+        if (mime.indexOf('audio/') === 0) return 'audio';
+        if (mime === 'video/mp4' || mime === 'video/quicktime' ||
+            /\.(mp4|mov)$/.test(name)) return 'video';
+        return '';
+    }
+
+    function renderVideoReferenceFiles() {
+        var list = $('dscDbVidMediaList');
+        var summary = $('dscDbVidMediaSummary');
+        var clear = $('dscDbVidMediaClear');
+        if (!list || !summary) return;
+
+        var files = S.videoReferenceFiles || [];
+        var totalSize = files.reduce(function (sum, file) { return sum + file.size; }, 0);
+        var overFileLimit = files.some(function (file) { return file.size > 25 * 1024 * 1024; });
+        summary.textContent = T('已选 {0} 个文件 · {1} / 28 MB', files.length, fmtSize(totalSize));
+        summary.classList.toggle('is-over-limit', totalSize > 28 * 1024 * 1024 || overFileLimit);
+        if (clear) clear.disabled = files.length === 0;
+        list.innerHTML = '';
+        if (!files.length) {
+            list.appendChild(el('div', 'dsc-db-media-empty', T('尚未选择参考素材')));
+            return;
+        }
+
+        files.forEach(function (file, index) {
+            var type = videoReferenceType(file);
+            var fileTooLarge = file.size > 25 * 1024 * 1024;
+            var icon = type === 'image' ? '🖼️' : type === 'audio' ? '🎵' : type === 'video' ? '🎬' : '📄';
+            var typeLabel = fileTooLarge ? T('文件过大（单个上限 25 MB）') :
+                type === 'image' ? T('图片') : type === 'audio' ? T('音频') :
+                type === 'video' ? T('视频') : T('不支持的格式');
+            var row = el('div', 'dsc-db-media-item' + (type && !fileTooLarge ? '' : ' is-unsupported'));
+            row.setAttribute('role', 'listitem');
+            var badge = el('span', 'dsc-db-media-icon', icon);
+            badge.setAttribute('aria-hidden', 'true');
+            var details = el('div', 'dsc-db-media-details');
+            var name = el('div', 'dsc-db-media-name', file.name);
+            name.title = file.name;
+            details.appendChild(name);
+            details.appendChild(el('div', 'dsc-db-media-meta', typeLabel + ' · ' + fmtSize(file.size)));
+            var remove = el('button', 'dsc-db-media-remove', '×');
+            remove.type = 'button';
+            remove.setAttribute('aria-label', T('移除') + ' ' + file.name);
+            remove.title = T('移除');
+            remove.addEventListener('click', function () {
+                S.videoReferenceFiles.splice(index, 1);
+                renderVideoReferenceFiles();
+            });
+            row.appendChild(badge);
+            row.appendChild(details);
+            row.appendChild(remove);
+            list.appendChild(row);
+        });
+    }
+
+    function addVideoReferenceFiles(files) {
+        var current = S.videoReferenceFiles || (S.videoReferenceFiles = []);
+        Array.prototype.forEach.call(files || [], function (file) {
+            var exists = current.some(function (item) {
+                return item.name === file.name && item.size === file.size &&
+                    item.lastModified === file.lastModified && item.type === file.type;
+            });
+            if (!exists) current.push(file);
+        });
+        renderVideoReferenceFiles();
+    }
+
     async function createVideo() {
         if (S.vidBusy) return;
         var st = $('dscDbVidStatus');
@@ -2392,7 +2511,7 @@ var EDGE_VOICE_POOL = {
                 : modelId.indexOf('seedance-2-0') !== -1
                     ? { image: 9, video: 3, audio: 3, maxDuration: 15 }
                     : { image: 1, video: 1, audio: 1, maxDuration: 15 };
-        var files = Array.prototype.slice.call(($('dscDbVidMediaFile') || {}).files || []);
+        var files = (S.videoReferenceFiles || []).slice();
         var references = [];
         var counts = { image: 0, video: 0, audio: 0 };
         var totalFileBytes = files.reduce(function (sum, file) { return sum + file.size; }, 0);
@@ -2400,17 +2519,8 @@ var EDGE_VOICE_POOL = {
             setStatus(st, T('⚠️ 本地参考文件合计不能超过 28MB；较大的素材请使用 HTTPS URL'), 'err');
             return;
         }
-        function referenceType(file) {
-            var mime = (file.type || '').toLowerCase();
-            var name = (file.name || '').toLowerCase();
-            if (mime.indexOf('image/') === 0) return 'image';
-            if (mime.indexOf('audio/') === 0) return 'audio';
-            if (mime === 'video/mp4' || mime === 'video/quicktime' ||
-                /\.(mp4|mov)$/.test(name)) return 'video';
-            return '';
-        }
         for (var i = 0; i < files.length; i++) {
-            var type = referenceType(files[i]);
+            var type = videoReferenceType(files[i]);
             if (!type) {
                 setStatus(st, T('❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材'), 'err');
                 return;

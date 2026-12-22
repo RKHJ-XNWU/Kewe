@@ -172,6 +172,18 @@ I18N.add('ja', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0の音声参考には、少なくとも1つの画像または動画が必要です
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 選択モデルの生成時間上限は{0}秒です
+    添加参考素材|参考素材を追加
+    清空|すべて削除
+    已选 {0} 个文件 · {1} / 28 MB|{0} 件選択中 · {1} / 28 MB
+    尚未选择参考素材|参考素材はまだ選択されていません
+    图片|画像
+    音频|音声
+    视频|動画
+    不支持的格式|未対応の形式
+    文件过大（单个上限 25 MB）|ファイルサイズ超過（1件25 MBまで）
+    移除|削除
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|クリックして追加するか、ここにファイルをドラッグしてください。複数回に分けて追加でき、個別に削除できます。
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|画像・音声・MP4/MOVに対応。1件25MB以下、合計28MB以下です。
 `);
 I18N.add('zh', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 支持文本与多张参考图片、音频和视频组合输入；生成通常需数十秒至数分钟，文件保存在 ds_files/blob。
@@ -185,6 +197,18 @@ I18N.add('zh', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 参考素材数量超出所选模型上限（图片 {0}、视频 {1}、音频 {2}）
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 的音频参考不能单独使用，至少还需要一张图片或一个视频
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 所选模型的生成时长上限为 {0} 秒
+    添加参考素材|添加参考素材
+    清空|清空
+    已选 {0} 个文件 · {1} / 28 MB|已选 {0} 个文件 · {1} / 28 MB
+    尚未选择参考素材|尚未选择参考素材
+    图片|图片
+    音频|音频
+    视频|视频
+    不支持的格式|不支持的格式
+    文件过大（单个上限 25 MB）|文件过大（单个上限 25 MB）
+    移除|移除
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。
 `);
 I18N.add('en', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 supports text combined with multiple reference images, audio clips, and videos. Generation may take seconds to minutes; outputs are saved in ds_files/blob.
@@ -198,6 +222,18 @@ I18N.add('en', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Reference limits for this model exceeded (images {0}, videos {1}, audio clips {2})
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 requires at least one reference image or video when using audio references
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ The selected model's maximum generation duration is {0} seconds
+    添加参考素材|Add reference media
+    清空|Clear all
+    已选 {0} 个文件 · {1} / 28 MB|{0} files selected · {1} / 28 MB
+    尚未选择参考素材|No reference media selected
+    图片|Image
+    音频|Audio
+    视频|Video
+    不支持的格式|Unsupported format
+    文件过大（单个上限 25 MB）|File too large (25 MB max per file)
+    移除|Remove
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Click to add or drop files here. Add in batches and remove files individually.
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Images, audio, and MP4/MOV supported; max 25 MB each and 28 MB total.
 `);
 I18N.add('ko', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6은 텍스트와 여러 참조 이미지, 오디오, 동영상을 함께 사용할 수 있습니다. 생성에는 수초에서 수분이 걸릴 수 있으며 결과는 ds_files/blob에 저장됩니다.
@@ -211,6 +247,18 @@ I18N.add('ko', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 선택한 모델의 참조 미디어 한도를 초과했습니다(이미지 {0}, 동영상 {1}, 오디오 {2})
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0에서 오디오 참조를 사용하려면 이미지 또는 동영상 참조가 하나 이상 필요합니다
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ 선택한 모델의 최대 생성 시간은 {0}초입니다
+    添加参考素材|참조 미디어 추가
+    清空|모두 지우기
+    已选 {0} 个文件 · {1} / 28 MB|파일 {0}개 선택 · {1} / 28MB
+    尚未选择参考素材|선택한 참조 미디어 없음
+    图片|이미지
+    音频|오디오
+    视频|동영상
+    不支持的格式|지원되지 않는 형식
+    文件过大（单个上限 25 MB）|파일이 너무 큼(파일당 최대 25MB)
+    移除|제거
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|클릭하거나 파일을 이곳에 끌어오세요. 여러 번 추가하고 파일별로 제거할 수 있습니다.
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|이미지, 오디오, MP4/MOV 지원; 파일당 25MB, 총 28MB 이하
 `);
 I18N.add('ru', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 поддерживает текст и несколько эталонных изображений, аудиозаписей и видео. Генерация занимает от секунд до нескольких минут; файлы сохраняются в ds_files/blob.
@@ -224,6 +272,18 @@ I18N.add('ru', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Превышены лимиты эталонных материалов модели (изображения {0}, видео {1}, аудио {2})
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Для аудио в Seedance 2.0 требуется хотя бы одно эталонное изображение или видео
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ Максимальная длительность генерации модели — {0} с
+    添加参考素材|Добавить материалы
+    清空|Очистить
+    已选 {0} 个文件 · {1} / 28 MB|Выбрано файлов: {0} · {1} / 28 МБ
+    尚未选择参考素材|Материалы не выбраны
+    图片|Изображение
+    音频|Аудио
+    视频|Видео
+    不支持的格式|Неподдерживаемый формат
+    文件过大（单个上限 25 MB）|Файл слишком большой (не более 25 МБ)
+    移除|Удалить
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Нажмите или перетащите файлы сюда. Их можно добавлять партиями и удалять по одному.
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Поддерживаются изображения, аудио и MP4/MOV; до 25 МБ на файл и 28 МБ всего.
 `);
 I18N.add('fr', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 permet de combiner du texte avec plusieurs images, fichiers audio et vidéos de référence. La génération prend quelques secondes à quelques minutes ; les fichiers sont enregistrés dans ds_files/blob.
@@ -237,6 +297,18 @@ I18N.add('fr', `
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Limites de références dépassées (images {0}, vidéos {1}, fichiers audio {2})
     ⚠️ Seedance 2.0 の音声参考には、少なくとも1つの画像または動画が必要です|⚠️ Seedance 2.0 nécessite au moins une image ou vidéo de référence avec les références audio
     ⚠️ 選択モデルの生成時間上限は {0} 秒です|⚠️ La durée maximale de génération du modèle sélectionné est de {0} secondes
+    添加参考素材|Ajouter des médias
+    清空|Tout effacer
+    已选 {0} 个文件 · {1} / 28 MB|{0} fichiers sélectionnés · {1} / 28 Mo
+    尚未选择参考素材|Aucun média de référence sélectionné
+    图片|Image
+    音频|Audio
+    视频|Vidéo
+    不支持的格式|Format non pris en charge
+    文件过大（单个上限 25 MB）|Fichier trop volumineux (25 Mo max.)
+    移除|Supprimer
+    点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Cliquez ou déposez des fichiers ici. Ajoutez-les par lots et supprimez-les individuellement.
+    支持图片、音频、MP4/MOV；单个不超过 25MB，合计不超过 28MB。|Images, audio et MP4/MOV acceptés ; 25 Mo par fichier et 28 Mo au total.
 `);
 
 // ---- 音色名称与播客默认组合（动态下拉框） ----

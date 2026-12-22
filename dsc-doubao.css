@@ -542,6 +542,109 @@
     color: #6b7280;
     word-break: break-all;
 }
+.dsc-db-media-picker {
+    padding: 10px;
+    border: 1px solid #e0e7ff;
+    border-radius: 12px;
+    background: linear-gradient(145deg, #f8faff, #fff);
+    transition: border-color .16s ease, background .16s ease;
+}
+.dsc-db-media-picker.is-dragover {
+    border-color: #6366f1;
+    background: #eef2ff;
+}
+.dsc-db-media-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.dsc-db-media-toolbar-spacer { flex: 1; }
+.dsc-db-media-add,
+.dsc-db-media-clear {
+    min-height: 36px;
+    padding: 7px 12px;
+}
+.dsc-db-media-clear:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+.dsc-db-media-summary {
+    margin: 9px 2px 6px;
+    color: #4f46e5;
+    font-size: .73rem;
+    font-weight: 700;
+}
+.dsc-db-media-summary.is-over-limit { color: #b91c1c; }
+.dsc-db-media-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.dsc-db-media-empty {
+    padding: 12px 8px;
+    border: 1px dashed #d1d5db;
+    border-radius: 9px;
+    color: #9ca3af;
+    font-size: .75rem;
+    text-align: center;
+}
+.dsc-db-media-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    padding: 7px 8px;
+    border: 1px solid #eef0f4;
+    border-radius: 9px;
+    background: #fff;
+}
+.dsc-db-media-item.is-unsupported {
+    border-color: #fecaca;
+    background: #fffafa;
+}
+.dsc-db-media-icon {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    border-radius: 8px;
+    background: #f3f4f6;
+    font-size: 17px;
+}
+.dsc-db-media-details { min-width: 0; flex: 1; }
+.dsc-db-media-name {
+    color: #1f2937;
+    font-size: .76rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.dsc-db-media-meta {
+    margin-top: 2px;
+    color: #9ca3af;
+    font-size: .67rem;
+}
+.dsc-db-media-item.is-unsupported .dsc-db-media-meta { color: #b91c1c; }
+.dsc-db-media-remove {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #9ca3af;
+    font-size: 20px;
+    cursor: pointer;
+}
+.dsc-db-media-remove:hover,
+.dsc-db-media-remove:focus-visible {
+    background: #fef2f2;
+    color: #dc2626;
+    outline: none;
+}
 
 /* 豆包P图：アップロードした元画像のプレビュー */
 .dsc-db-preview {
