@@ -62,6 +62,104 @@ I18N.add('fr', `
     ブラウザが再生をブロックしました。ページを一度タップしてから再試行してください|Le navigateur a bloqué la lecture. Touchez la page puis réessayez
 `);
 
+// ---- Seedance 2.6 视频生成（所有操作文案六语同步） ----
+I18N.add('ja', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。
+    生成方法|生成方法
+    テキストから生成|テキストから生成
+    参考画像から生成|参考画像から生成
+    参考音声から生成|参考音声から生成
+    参考動画から生成|参考動画から生成
+    参考ファイル（25MB以下）|参考ファイル（25MB以下）
+    または HTTPS 公開 URL|または HTTPS 公開 URL
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 参考ファイルは25MB以下にしてください
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ 選択したファイル形式が生成方法と一致しません
+    ❌ 参考ファイルを読み込めません：{0}|❌ 参考ファイルを読み込めません：{0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください
+    参考ファイルを読み込めません|参考ファイルを読み込めません
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6（多模态動画生成）
+`);
+I18N.add('zh', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 可根据文本、参考图片、参考音频或参考视频生成；通常需数十秒至数分钟，生成文件保存在 ds_files/blob。
+    生成方法|生成方式
+    テキストから生成|文本生成
+    参考画像から生成|参考图片生成
+    参考音声から生成|参考音频生成
+    参考動画から生成|参考视频生成
+    参考ファイル（25MB以下）|参考文件（不超过 25MB）
+    または HTTPS 公開 URL|或 HTTPS 公开链接
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 参考文件不能超过 25MB
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ 所选文件类型与生成方式不匹配
+    ❌ 参考ファイルを読み込めません：{0}|❌ 无法读取参考文件：{0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 请选择参考文件或输入 HTTPS 公开链接
+    参考ファイルを読み込めません|无法读取参考文件
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6（多模态视频生成）
+`);
+I18N.add('en', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 can generate videos from text, a reference image, audio, or video. Generation may take seconds to minutes; outputs are saved in ds_files/blob.
+    生成方法|Generation mode
+    テキストから生成|Text to video
+    参考画像から生成|Reference image to video
+    参考音声から生成|Reference audio to video
+    参考動画から生成|Reference video to video
+    参考ファイル（25MB以下）|Reference file (up to 25 MB)
+    または HTTPS 公開 URL|Or public HTTPS URL
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Reference files must be 25 MB or smaller
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ The selected file type does not match the generation mode
+    ❌ 参考ファイルを読み込めません：{0}|❌ Could not read reference file: {0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Select a reference file or enter a public HTTPS URL
+    参考ファイルを読み込めません|Could not read the reference file
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6 (multimodal video generation)
+`);
+I18N.add('ko', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6은 텍스트, 참조 이미지, 오디오 또는 동영상으로 동영상을 생성합니다. 수십 초에서 몇 분이 걸릴 수 있으며 결과는 ds_files/blob에 저장됩니다.
+    生成方法|생성 방식
+    テキストから生成|텍스트로 생성
+    参考画像から生成|참조 이미지로 생성
+    参考音声から生成|참조 오디오로 생성
+    参考動画から生成|참조 동영상으로 생성
+    参考ファイル（25MB以下）|참조 파일(25MB 이하)
+    または HTTPS 公開 URL|또는 공개 HTTPS URL
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ 참조 파일은 25MB 이하여야 합니다
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ 선택한 파일 형식이 생성 방식과 일치하지 않습니다
+    ❌ 参考ファイルを読み込めません：{0}|❌ 참조 파일을 읽을 수 없습니다: {0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ 참조 파일을 선택하거나 공개 HTTPS URL을 입력하세요
+    参考ファイルを読み込めません|참조 파일을 읽을 수 없습니다
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6(멀티모달 동영상 생성)
+`);
+I18N.add('ru', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 создает видео по тексту, эталонному изображению, аудио или видео. Генерация может занять от секунд до нескольких минут; результаты сохраняются в ds_files/blob.
+    生成方法|Режим генерации
+    テキストから生成|Текст в видео
+    参考画像から生成|Эталонное изображение в видео
+    参考音声から生成|Эталонное аудио в видео
+    参考動画から生成|Эталонное видео в видео
+    参考ファイル（25MB以下）|Эталонный файл (до 25 МБ)
+    または HTTPS 公開 URL|Или общедоступный HTTPS URL
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Размер эталонного файла не должен превышать 25 МБ
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ Тип выбранного файла не соответствует режиму генерации
+    ❌ 参考ファイルを読み込めません：{0}|❌ Не удалось прочитать эталонный файл: {0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Выберите эталонный файл или укажите общедоступный HTTPS URL
+    参考ファイルを読み込めません|Не удалось прочитать эталонный файл
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6 (мультимодальная генерация видео)
+`);
+I18N.add('fr', `
+    Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 génère des vidéos à partir d’un texte, d’une image, d’un audio ou d’une vidéo de référence. La génération prend de quelques secondes à quelques minutes ; les fichiers sont enregistrés dans ds_files/blob.
+    生成方法|Mode de génération
+    テキストから生成|Texte vers vidéo
+    参考画像から生成|Image de référence vers vidéo
+    参考音声から生成|Audio de référence vers vidéo
+    参考動画から生成|Vidéo de référence vers vidéo
+    参考ファイル（25MB以下）|Fichier de référence (25 Mo max.)
+    または HTTPS 公開 URL|Ou URL HTTPS publique
+    ⚠️ 参考ファイルは25MB以下にしてください|⚠️ Le fichier de référence doit faire 25 Mo maximum
+    ❌ 選択したファイル形式が生成方法と一致しません|❌ Le type du fichier sélectionné ne correspond pas au mode de génération
+    ❌ 参考ファイルを読み込めません：{0}|❌ Impossible de lire le fichier de référence : {0}
+    ⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください|⚠️ Sélectionnez un fichier de référence ou saisissez une URL HTTPS publique
+    参考ファイルを読み込めません|Impossible de lire le fichier de référence
+    Doubao-Seedance-2.6（多模态视频生成）|Doubao-Seedance-2.6 (génération vidéo multimodale)
+`);
+
 // ---- 音色名称与播客默认组合（动态下拉框） ----
 I18N.add('ja', `
     咪仔 + 大衣先生（デフォルト）|咪仔 + 大衣先生（デフォルト）

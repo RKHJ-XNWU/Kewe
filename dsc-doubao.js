@@ -2310,8 +2310,26 @@ var EDGE_VOICE_POOL = {
 
     function buildVideoModal() {
         var md = buildModal('dscDbVideoOverlay', '🎬', '豆包で動画を生成',
-            'Seedance によるテキスト→動画。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。');
+            'Seedance 2.6 はテキスト・参考画像・参考音声・参考動画から生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。');
         md.appendChild(field('動画のファイル名', input('dscDbVidName', 'text', '例：海辺の夕日')));
+        md.appendChild(field('生成方法', select('dscDbVidMode', [
+            { value: 'text', label: 'テキストから生成' },
+            { value: 'image', label: '参考画像から生成' },
+            { value: 'audio', label: '参考音声から生成' },
+            { value: 'video', label: '参考動画から生成' }
+        ], 'text')));
+        var mediaFile = document.createElement('input');
+        mediaFile.id = 'dscDbVidMediaFile';
+        mediaFile.type = 'file';
+        mediaFile.accept = 'image/*';
+        mediaFile.autocomplete = 'off';
+        var mediaFileField = field('参考ファイル（25MB以下）', mediaFile);
+        mediaFileField.id = 'dscDbVidMediaFileField';
+        md.appendChild(mediaFileField);
+        var mediaUrlField = field('または HTTPS 公開 URL', input(
+            'dscDbVidMediaUrl', 'url', 'https://example.com/media'));
+        mediaUrlField.id = 'dscDbVidMediaUrlField';
+        md.appendChild(mediaUrlField);
         md.appendChild(field('動画の説明（プロンプト）', textarea('dscDbVidPrompt', '例：夕暮れの海辺をゆっくり歩く少女、カメラは背後から追従')));
 
         var grid = el('div', 'dsc-db-grid');
@@ -2346,11 +2364,30 @@ var EDGE_VOICE_POOL = {
         md.appendChild(foot);
 
         close.addEventListener('click', function () { closeModal('dscDbVideoOverlay'); });
+        $('dscDbVidMode').addEventListener('change', updateVideoMediaFields);
+        updateVideoMediaFields();
         cancel.addEventListener('click', function () {
             if (S.pollTimer) { clearTimeout(S.pollTimer); S.pollTimer = null; }
             setStatus($('dscDbVidStatus'), T('ポーリングを停止しました（タスクはサーバー側で継続）'), 'busy');
         });
         go.addEventListener('click', createVideo);
+    }
+
+    function updateVideoMediaFields() {
+        var mode = ($('dscDbVidMode') || {}).value || 'text';
+        var fileField = $('dscDbVidMediaFileField');
+        var urlField = $('dscDbVidMediaUrlField');
+        var file = $('dscDbVidMediaFile');
+        var accepts = { image: 'image/*', audio: 'audio/*', video: 'video/*' };
+        var visible = mode !== 'text';
+        if (fileField) fileField.style.display = visible ? '' : 'none';
+        if (urlField) urlField.style.display = visible ? '' : 'none';
+        if (file) {
+            file.accept = accepts[mode] || 'image/*';
+            file.value = '';
+        }
+        var url = $('dscDbVidMediaUrl');
+        if (url) url.value = '';
     }
 
     function fillVideoModels() {
@@ -2371,17 +2408,70 @@ var EDGE_VOICE_POOL = {
         var btn = $('dscDbVidGo');
         var prompt = ($('dscDbVidPrompt') || {}).value || '';
         if (!prompt.trim()) { setStatus(st, T('⚠️ 動画の説明を入力してください'), 'err'); return; }
+        var mediaMode = ($('dscDbVidMode') || {}).value || 'text';
+        var mediaDataUrl = '';
+        if (mediaMode !== 'text') {
+            var mediaUrl = (($('dscDbVidMediaUrl') || {}).value || '').trim();
+            var mediaFile = (($('dscDbVidMediaFile') || {}).files || [])[0];
+            if (mediaUrl) {
+                mediaDataUrl = mediaUrl;
+            } else if (mediaFile) {
+                if (mediaFile.size > 25 * 1024 * 1024) {
+                    setStatus(st, T('⚠️ 参考ファイルは25MB以下にしてください'), 'err');
+                    return;
+                }
+                if (mediaFile.type && mediaFile.type.indexOf(mediaMode + '/') !== 0) {
+                    setStatus(st, T('❌ 選択したファイル形式が生成方法と一致しません'), 'err');
+                    return;
+                }
+                S.vidBusy = true;
+                if (btn) btn.disabled = true;
+                if (mediaMode === 'image') {
+                    try {
+                        mediaDataUrl = await readImageDataUrl(mediaFile, 2048, 0.92);
+                    } catch (e) {
+                        setStatus(st, T('❌ 参考ファイルを読み込めません：{0}', e.message), 'err');
+                        S.vidBusy = false;
+                        if (btn) btn.disabled = false;
+                        return;
+                    }
+                } else {
+                    try {
+                        mediaDataUrl = await new Promise(function (resolve, reject) {
+                            var reader = new FileReader();
+                            reader.onerror = function () { reject(new Error(T('参考ファイルを読み込めません'))); };
+                            reader.onload = function () {
+                                var result = String(reader.result || '');
+                                if (result) resolve(result);
+                                else reject(new Error(T('参考ファイルを読み込めません')));
+                            };
+                            reader.readAsDataURL(mediaFile);
+                        });
+                    } catch (e) {
+                        setStatus(st, T('❌ 参考ファイルを読み込めません：{0}', e.message), 'err');
+                        S.vidBusy = false;
+                        if (btn) btn.disabled = false;
+                        return;
+                    }
+                }
+            } else {
+                setStatus(st, T('⚠️ 参考ファイルを選択するか HTTPS 公開 URL を入力してください'), 'err');
+                return;
+            }
+        }
+        S.vidBusy = true;
+        if (btn) btn.disabled = true;
         var body = {
             prompt: prompt.trim(),
             name: (($('dscDbVidName') || {}).value || '').trim(),
+            mediaMode: mediaMode,
+            mediaDataUrl: mediaDataUrl,
             ratio: ($('dscDbVidRatio') || {}).value || '16:9',
             resolution: ($('dscDbVidRes') || {}).value || '720p',
             duration: parseInt((($('dscDbVidDur') || {}).value || '5'), 10),
             generateAudio: !!(($('dscDbVidAudio') || {}).checked),
             model: ($('dscDbVidModel') || {}).value || ''
         };
-        S.vidBusy = true;
-        if (btn) btn.disabled = true;
         setStatus(st, T('タスクを作成中…'), 'busy');
         setProgress(6);
         try {

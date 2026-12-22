@@ -33,7 +33,7 @@ import 'tts_edge.dart';
 import 'tts_lang.dart';
 
 // ------------------------------------------------------------
-// 模型目录（17 个预置模型，前端显示名与模型值严格对应）
+// 模型目录（前端显示名与模型值严格对应）
 // cat: chat / image / video / tts / podcast / asr / realtime
 // ------------------------------------------------------------
 class DbModelSpec {
@@ -61,6 +61,8 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
       '豆包 SeedEdit 3.0（图像编辑・修图模型）', 'imageedit'),
   DbModelSpec('doubao-seedance-2-5-260628',
       'Doubao-Seedance-2.5（新一代视频生成・4-30秒・支持 4K）', 'video'),
+  DbModelSpec('doubao-seedance-2-6-261215',
+      'Doubao-Seedance-2.6（多模态视频生成）', 'video'),
   DbModelSpec('doubao-seedance-2-0-mini-260615', 'Doubao-Seedance-2.0-mini（動画生成）',
       'video'),
   DbModelSpec('doubao-seedance-2-0-fast-260128',
@@ -99,7 +101,7 @@ const String DB_DEFAULT_BASE = 'https://ark.cn-beijing.volces.com/api/v3';
 const String DB_DEFAULT_CHAT_MODEL = 'doubao-seed-2-1-pro-260915';
 const String DB_DEFAULT_IMAGE_MODEL = 'doubao-seedream-4-5-251128';
 const String DB_DEFAULT_IMAGEEDIT_MODEL = 'doubao-seedream-5-0-pro-260628';
-const String DB_DEFAULT_VIDEO_MODEL = 'doubao-seedance-2-0-260128';
+const String DB_DEFAULT_VIDEO_MODEL = 'doubao-seedance-2-6-261215';
 const String DB_DEFAULT_TTS_MODEL = 'SeedAudio1.0';
 const String DB_DEFAULT_PODCAST_MODEL = 'Doubao_scene_SLM_Doubao_Podcast_model';
 const String DB_DEFAULT_ASR_MODEL = 'Doubao_Seed_ASR_AUC_2.0';
@@ -1593,6 +1595,8 @@ Map<String, dynamic> _upsertVideoTask(String id, Map<String, dynamic> patch) {
 Future<Map<String, dynamic>> dbCreateVideoTask({
   required String prompt,
   required String name,
+  String mediaMode = 'text',
+  String mediaDataUrl = '',
   String ratio = '16:9',
   String resolution = '720p',
   int duration = 5,
@@ -1603,6 +1607,42 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   _requireKey(cfg);
   final p = prompt.trim();
   if (p.isEmpty) throw Exception('视频描述（提示词）为空');
+  final mode = mediaMode.trim().toLowerCase();
+  const mediaTypes = <String, String>{
+    'image': 'image_url',
+    'audio': 'audio_url',
+    'video': 'video_url',
+  };
+  if (mode != 'text' && !mediaTypes.containsKey(mode)) {
+    throw Exception('不支持的视频参考类型');
+  }
+  final media = mediaDataUrl.trim();
+  if (mode != 'text' && media.isEmpty) {
+    throw Exception('请选择参考媒体文件或填写可公开访问的 HTTPS URL');
+  }
+  if (media.startsWith('data:')) {
+    final dataHeader = RegExp(
+      r'^data:(image|audio|video)/[a-zA-Z0-9.+-]+;base64,',
+    ).firstMatch(media);
+    if (media.length > 34 * 1024 * 1024 ||
+        dataHeader == null ||
+        dataHeader.group(1) != mode) {
+      throw Exception('参考媒体格式无效或文件超过 25MB');
+    }
+    try {
+      base64.decode(media.substring(media.indexOf(',') + 1));
+    } on FormatException {
+      throw Exception('参考媒体不是有效的 base64 数据');
+    }
+  } else {
+    final uri = Uri.tryParse(media);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      throw Exception('参考媒体 URL 必须是有效的 HTTPS 公网地址');
+    }
+  }
   final useModel = trimOr(model, cfg.videoModel);
   var res = resolution.trim().toLowerCase();
   if (res == '480p' || res == '720p' || res == '1080p' || res == '4k') {
@@ -1612,15 +1652,25 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   }
   var dur = duration;
   if (dur < 4) dur = 4;
-  // Seedance 2.5（doubao-seedance-2-5-*）官方支持 4-30 秒；
+  // Seedance 2.5/2.6 官方支持 4-30 秒；
   // 其余 2.0 / 1.x 系列网关上限仍为 15 秒，按模型分别钳制。
-  final maxDur = useModel.toLowerCase().contains('seedance-2-5') ? 30 : 15;
+  final lowerModel = useModel.toLowerCase();
+  final maxDur = lowerModel.contains('seedance-2-5') ||
+          lowerModel.contains('seedance-2-6')
+      ? 30
+      : 15;
+  final content = <Map<String, dynamic>>[
+    {'type': 'text', 'text': p},
+    if (mode != 'text')
+      {
+        'type': mediaTypes[mode],
+        mediaTypes[mode]!: {'url': media},
+      },
+  ];
   if (dur > maxDur) dur = maxDur;
   final body = <String, dynamic>{
     'model': useModel,
-    'content': [
-      {'type': 'text', 'text': p}
-    ],
+    'content': content,
     'ratio': _ratioLabel(ratio),
     'resolution': res,
     'duration': dur,
@@ -1648,6 +1698,7 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
     'name': nameOut,
     'prompt': p,
     'model': useModel,
+    'mediaMode': mode,
     'ratio': body['ratio'],
     'resolution': res,
     'duration': dur,
@@ -2854,7 +2905,7 @@ Future<void> handleDbVideoCreate(HttpRequest req) async {
   }
   Map<String, dynamic> body;
   try {
-    body = await readJsonBody(req);
+    body = await readJsonBody(req, limit: 40 * 1024 * 1024);
   } catch (_) {
     await dsJSONErr(res, 400, '无效的请求体');
     return;
@@ -2863,6 +2914,8 @@ Future<void> handleDbVideoCreate(HttpRequest req) async {
     final out = await dbCreateVideoTask(
       prompt: mStr(body, 'prompt'),
       name: mStr(body, 'name'),
+      mediaMode: trimOr(mStr(body, 'mediaMode'), 'text'),
+      mediaDataUrl: mStr(body, 'mediaDataUrl'),
       ratio: trimOr(mStr(body, 'ratio'), '16:9'),
       resolution: trimOr(mStr(body, 'resolution'), '720p'),
       duration: intArgDefault(body, 'duration', 5),
