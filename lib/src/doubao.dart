@@ -4183,6 +4183,7 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
   final combinedTexts = <String>[];
   final sessionIds = <String>[];
   var combinedAudioUrl = '';
+  var previousContext = '';
   for (var i = 0; i < durationParts.length; i++) {
     final partPayload = Map<String, dynamic>.from(payload);
     if (durationParts.length > 1) {
@@ -4190,20 +4191,42 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
           requestLang, i + 1, durationParts.length, durationParts[i]);
       if (action == 0) {
         partPayload['input_text'] =
-            '${mStr(payload, 'input_text')}$partInstruction';
+            '${mStr(payload, 'input_text')}$partInstruction'
+            '${_dbPodcastContextPrompt(requestLang, previousContext)}';
       } else if (action == 4) {
         partPayload['prompt_text'] =
-            '${mStr(payload, 'prompt_text')}$partInstruction';
+            '${mStr(payload, 'prompt_text')}$partInstruction'
+            '${_dbPodcastContextPrompt(requestLang, previousContext)}';
       } else {
         partPayload['nlp_texts'] = dialogueParts[i];
+        if (previousContext.isNotEmpty) {
+          final contextDialogue = _dbPodcastContextDialogue(
+              requestLang, previousContext);
+          partPayload['nlp_texts'] = <Map<String, dynamic>>[
+            contextDialogue,
+            ...dialogueParts[i],
+          ];
+        }
       }
     } else if (action == 3) {
       partPayload['nlp_texts'] = dialogueParts[i];
     }
 
     final part = await _dbGeneratePodcastNativePart(partPayload, key);
-    combinedAudio.addAll((part['audioBytes'] as List<int>));
+    final partAudio = (part['audioBytes'] as List<int>);
+    if (combinedAudio.isEmpty) {
+      combinedAudio.addAll(partAudio);
+    } else {
+      // 多段 PCM 拼接处只重叠约 150ms；相邻波形淡入淡出，避免相位突变产生爆音。
+      final crossfaded =
+          _dbCrossfadePcm(combinedAudio, partAudio);
+      combinedAudio
+        ..clear()
+        ..addAll(crossfaded);
+    }
     combinedTexts.addAll((part['texts'] as List<String>));
+    previousContext = _dbPodcastScriptTail(
+        (part['texts'] as List<String>), 600);
     final sessionId = mStr(part, 'sessionId');
     if (sessionId.isNotEmpty) sessionIds.add(sessionId);
     final audioUrl = mStr(part, 'audioUrl');
@@ -4234,6 +4257,79 @@ Future<Map<String, dynamic>> dbGeneratePodcastNative(
     'requestedMinutes': rawMinutes,
     'segments': durationParts.length,
   };
+}
+
+/// 保留上一段播客脚本末尾最多 600 个 Unicode 字符，供下一段作为短上下文。
+/// 使用 runes 截断可避免中文、日文等字符被截成不完整的字符序列。
+String _dbPodcastScriptTail(List<String> texts, int maxChars) {
+  final combined = texts
+      .map((text) => text.trim())
+      .where((text) => text.isNotEmpty)
+      .join('\n');
+  if (combined.isEmpty) return '';
+  final runes = combined.runes.toList();
+  if (runes.length <= maxChars) return combined;
+  return String.fromCharCodes(runes.sublist(runes.length - maxChars));
+}
+
+String _dbPodcastContextPrompt(String lang, String context) {
+  if (context.isEmpty) return '';
+  switch (lang) {
+    case 'ja':
+      return '\n\n【前のパート末尾の台本（参考のみ。繰り返さない）】\n$context';
+    case 'en':
+      return '\n\n[Script from the end of the previous part for reference only; do not repeat it]\n$context';
+    case 'fr':
+      return '\n\n[Script de la fin de la partie précédente, à utiliser comme référence uniquement sans le répéter]\n$context';
+    case 'ru':
+      return '\n\n[Конец сценария предыдущей части только для справки; не повторять его]\n$context';
+    case 'ko':
+      return '\n\n[이전 파트의 대본 끝부분은 참고용이며 반복하지 마세요]\n$context';
+    default:
+      return '\n\n【上一段播客脚本结尾（仅作上下文参考，不要重复朗读）】\n$context';
+  }
+}
+
+Map<String, dynamic> _dbPodcastContextDialogue(String lang, String context) {
+  final prompt = _dbPodcastContextPrompt(lang, context).trim();
+  return <String, dynamic>{'text': prompt, 'speaker': ''};
+}
+
+/// 对两个 24kHz、16bit、单声道、小端 PCM 片段执行 150ms 交叉淡入淡出。
+/// 仅重叠拼接边界：上一段末尾线性降至静音，下一段开头线性从静音升起。
+List<int> _dbCrossfadePcm(List<int> previous, List<int> next,
+    {int sampleRate = 24000, int crossfadeMillis = 150}) {
+  var a = previous;
+  var b = next;
+  if (a.length.isOdd) a = a.sublist(0, a.length - 1);
+  if (b.length.isOdd) b = b.sublist(0, b.length - 1);
+  if (a.isEmpty || b.isEmpty) return <int>[...a, ...b];
+
+  final fadeSamples = sampleRate * crossfadeMillis ~/ 1000;
+  var overlapSamples =
+      fadeSamples.clamp(1, math.min(a.length ~/ 2, b.length ~/ 2)).toInt();
+  if (overlapSamples <= 0) return <int>[...a, ...b];
+  final overlapBytes = overlapSamples * 2;
+
+  final prefix = a.sublist(0, a.length - overlapBytes);
+  final mixed = <int>[];
+  for (var i = 0; i < overlapSamples; i++) {
+    final aOffset = a.length - overlapBytes + i * 2;
+    final bOffset = i * 2;
+    final aSample = a[aOffset] | (a[aOffset + 1] << 8);
+    final bSample = b[bOffset] | (b[bOffset + 1] << 8);
+    final signedA = aSample >= 0x8000 ? aSample - 0x10000 : aSample;
+    final signedB = bSample >= 0x8000 ? bSample - 0x10000 : bSample;
+    final fadeOut = (overlapSamples - i) / overlapSamples;
+    final fadeIn = i / overlapSamples;
+    final value =
+        (signedA * fadeOut + signedB * fadeIn).round().clamp(-32768, 32767).toInt();
+    final u = value & 0xffff;
+    mixed.add(u & 0xff);
+    mixed.add((u >> 8) & 0xff);
+  }
+  final suffix = b.sublist(overlapBytes);
+  return <int>[...prefix, ...mixed, ...suffix];
 }
 
 String _dbPodcastPartInstruction(
@@ -4333,6 +4429,146 @@ List<List<Map<String, dynamic>>> _splitPodcastDialogues(
   return output;
 }
 
+/// 逐行累积标准 SSE event block，并在收到空行时立即解析一个事件。
+/// 音频分片会在此处立刻解码并追加，文本流本身不会再整段 join 到内存。
+class _PodcastSseParser {
+  var sessionId = '';
+  var audioUrl = '';
+  var success = false;
+  var error = '';
+  var events = 0;
+  var eventName = '';
+  final dataLines = <String>[];
+  final audioBytesBuilder = BytesBuilder(copy: false);
+  final fallbackB64 = StringBuffer();
+  final texts = <String>[];
+  final eventTypes = <String>{};
+
+  void addLine(String line) {
+    if (line.isEmpty) {
+      _finishEvent();
+      return;
+    }
+    if (line.startsWith('event:')) {
+      eventName = line.substring(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.add(line.substring(5).trim());
+    } else if (line.startsWith(':')) {
+      // SSE 注释行，忽略。
+    }
+  }
+
+  void finish() {
+    if (eventName.isNotEmpty || dataLines.isNotEmpty) {
+      _finishEvent();
+    }
+  }
+
+  void _finishEvent() {
+    if (eventName.isEmpty && dataLines.isEmpty) return;
+    events++;
+    final evtName = eventName;
+    if (evtName.isNotEmpty) eventTypes.add(evtName);
+
+    final dataRaw = dataLines.join('\n');
+    eventName = '';
+    dataLines.clear();
+    if (dataRaw.isEmpty) return;
+
+    Map<String, dynamic> j = <String, dynamic>{};
+    try {
+      j = asMap(jsonDecode(dataRaw));
+    } catch (_) {
+      if (error.isEmpty) error = dataRaw;
+      return;
+    }
+
+    final code = mStr(j, 'code');
+    final ec = evtName.isNotEmpty ? evtName : code;
+    final errorMap = asMap(j['error']);
+    final message = trimOr(
+      mStr(errorMap, 'message'),
+      trimOr(
+        mStr(j, 'message'),
+        trimOr(mStr(j, 'msg'), mStr(j, 'error')),
+      ),
+    );
+    if (!success && error.isEmpty && message.isNotEmpty) {
+      error = '${code.isEmpty ? ec : code} $message'.trim();
+    }
+
+    if (sessionId.isEmpty) {
+      final sid = mStr(j, 'session_id');
+      if (sid.isNotEmpty) sessionId = sid;
+    }
+    final meta = asMap(j['meta_info']);
+    final au = mStr(meta, 'audio_url');
+    if (au.isNotEmpty) audioUrl = au;
+    final au2 = mStr(j, 'audio_url');
+    if (au2.isNotEmpty) audioUrl = au2;
+    final aur = mStr(j, 'url');
+    if (aur.isNotEmpty && aur.startsWith('http')) audioUrl = aur;
+
+    for (final k in <String>[
+      'data',
+      'audio',
+      'audio_base64',
+      'base64',
+      'audio_data',
+      'data_audio',
+      'audio_b64'
+    ]) {
+      final b64 = mStr(j, k);
+      if (b64.isEmpty || b64.length <= 20) continue;
+      try {
+        audioBytesBuilder.add(base64.decode(b64));
+      } catch (_) {
+        fallbackB64.write(b64);
+      }
+    }
+
+    for (final k in <String>[
+      'text',
+      'content',
+      'script',
+      'dialogue',
+      'transcript',
+      'narrator_text'
+    ]) {
+      final text = mStr(j, k);
+      if (text.isNotEmpty) texts.add(text);
+    }
+
+    if (code == '20000000' || evtName == '20000000') {
+      success = true;
+    }
+  }
+
+  Map<String, dynamic> get result {
+    var audioBytes = audioBytesBuilder.toBytes();
+    if (audioBytes.isEmpty) {
+      final fallback = fallbackB64.toString().trim();
+      if (fallback.isNotEmpty) {
+        try {
+          audioBytes = base64.decode(fallback);
+        } catch (_) {
+          audioBytes = <int>[];
+        }
+      }
+    }
+    return <String, dynamic>{
+      'sessionId': sessionId,
+      'success': success,
+      'audioUrl': audioUrl,
+      'audioBytes': audioBytes,
+      'texts': texts,
+      'error': error,
+      'eventTypes': eventTypes.toList(),
+      'events': events,
+    };
+  }
+}
+
 Future<Map<String, dynamic>> _dbGeneratePodcastNativePart(
     Map<String, dynamic> sourcePayload, String key) async {
   final payload = Map<String, dynamic>.from(sourcePayload);
@@ -4371,8 +4607,15 @@ Future<Map<String, dynamic>> _dbGeneratePodcastNativePart(
       final errBytes = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
       throw Exception('HTTP ${resp.statusCode}: ${_errFromBytes(errBytes)}');
     }
-    final raw = await resp.transform(utf8.decoder).join();
-    final parsed = _parsePodcastSse(raw);
+    // 标准 SSE 是按事件到达边界逐块处理：使用 LineSplitter 逐行读取，
+    // 避免把长播客的完整响应文本和所有分片一次性 join 到内存中。
+    final parsedSse = _PodcastSseParser();
+    await for (final line
+        in resp.transform(utf8.decoder).transform(const LineSplitter())) {
+      parsedSse.addLine(line);
+    }
+    parsedSse.finish();
+    final parsed = parsedSse.result;
     if (parsed['success'] != true) {
       final detail = mStr(parsed, 'error');
       final events = parsed['eventTypes'] is List
