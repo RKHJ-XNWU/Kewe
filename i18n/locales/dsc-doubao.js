@@ -153,10 +153,11 @@ I18N.add('ja', `
     参考素材（複数選択可）|参考素材（複数選択可）
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考動画は1件200MB以下です。大きな素材はHTTPS URLを使用してください
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 画像・音声の参考ファイルは各25MB以下です
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考画像は1枚30MB未満でなければなりません。大きな素材はHTTPS URLを使用してください
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ ローカル参考音声は1件15MB以下です。大きな素材はHTTPS URLを使用してください
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ ローカル参考動画は1本2～{0}秒、合計{0}秒以下にしてください
     ❌ 无法读取本地参考视频时长：{0}|❌ ローカル参考動画の長さを読み取れません：{0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 画像・音声・MP4/MOV動画のみ対応しています
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ 対応する参考素材は画像（jpeg/png/webp/bmp/tiff/gif、Seedance 2.0以上はheic/heifを含む）、音声（wav/mp3）、MP4/MOV動画のみです
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URLは image:、video:、audio: のいずれかを付けて1行ずつ入力してください
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材には有効な公開HTTPS URLを指定してください
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）
@@ -171,23 +172,33 @@ I18N.add('ja', `
     视频|動画
     不支持的格式|未対応の形式
     视频过大（单个上限 200 MB）|動画サイズ超過（1件200 MBまで）
-    图片或音频过大（单个上限 25 MB）|画像または音声のサイズ超過（1件25 MBまで）
+    图片过大（单张须小于 30 MB）|画像サイズ超過（1枚30 MB未満）
+    音频过大（单段上限 15 MB）|音声サイズ超過（1件15 MBまで）
     移除|削除
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|クリックして追加するか、ここにファイルをドラッグしてください。複数回に分けて追加でき、個別に削除できます。
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|画像・音声・MP4/MOVに対応。動画は各200MB以下、画像と音声は各25MB以下です。
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|ローカル参考動画は1本2～30秒（Seedance 2.0は2～15秒）、合計は各モデルの上限以下にしてください。
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|ローカル動画の長さはページで確認し、HTTPS URLの長さは方舟サービスが確認します。
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|参考上限：画像{0}枚、動画{1}本、音声{2}件；生成時間は最大{3}秒です。
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|画像：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 以上は heic/heif にも対応）、1枚30MB未満、幅・高さ300～6000px、アスペクト比0.4～2.5。
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|音声：wav/mp3、1本15MB以下・長さ2～30秒（Seedance 2.0は2～15秒）、合計時間は各モデルの上限以下にしてください。
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|動画：mp4/mov、1本200MB以下、長さ2～30秒（Seedance 2.0は2～15秒）、合計時間は各モデルの上限以下にしてください。
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|画像と音声を合わせたリクエストボディは64MB以下（Base64で約1/3増加）。素材が多い・大きい場合は公開HTTPS URLを使用してください。
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|ローカルファイルは上記の仕様を確認します。HTTPS URLの仕様は方舟サービスが確認します。
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|参考上限：画像{0}枚、動画{1}本、音声{2}件；生成時間は最大{3}秒、リクエストボディ合計は64MB以下です。
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 形式は Seedance 2.0 以上のモデルのみ対応しています
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 参考画像の幅・高さは300～6000pxでなければなりません（{0}：{1}×{2}）
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 参考画像のアスペクト比は0.4～2.5でなければなりません（{0}：{1}×{2}）
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ ローカル参考音声は1本2～{0}秒、合計{0}秒以下にしてください
+    ❌ 无法读取本地参考音频时长：{0}|❌ ローカル参考音声の長さを読み取れません：{0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ 参考素材のリクエストボディ合計は約{0}で、64MBの上限を超えています（Base64で約1/3増加）。素材を減らすか公開HTTPS URLを使用してください
 `);
 I18N.add('zh', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 支持文本与多张参考图片、音频和视频组合输入；生成通常需数十秒至数分钟，文件保存在 ds_files/blob。
     参考素材（複数選択可）|参考素材（可多选）
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|公开 HTTPS URL（每行一个，请添加 image: / video: / audio: 类型前缀）
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 图片和音频参考文件各不能超过 25MB
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒
     ❌ 无法读取本地参考视频时长：{0}|❌ 无法读取本地参考视频时长：{0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 仅支持图片、音频及 MP4/MOV 视频参考素材
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ 每行 URL 都需要以 image:、video: 或 audio: 开头
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 参考素材 URL 必须是有效的公开 HTTPS 地址
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 参考素材数量超出所选模型上限（图片 {0}、视频 {1}、音频 {2}）
@@ -202,23 +213,33 @@ I18N.add('zh', `
     视频|视频
     不支持的格式|不支持的格式
     视频过大（单个上限 200 MB）|视频过大（单个上限 200 MB）
-    图片或音频过大（单个上限 25 MB）|图片或音频过大（单个上限 25 MB）
+    图片过大（单张须小于 30 MB）|图片过大（单张须小于 30 MB）
+    音频过大（单段上限 15 MB）|音频过大（单段上限 15 MB）
     移除|移除
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒
+    ❌ 无法读取本地参考音频时长：{0}|❌ 无法读取本地参考音频时长：{0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL
 `);
 I18N.add('en', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 supports text combined with multiple reference images, audio clips, and videos. Generation may take seconds to minutes; outputs are saved in ds_files/blob.
     参考素材（複数選択可）|Reference media (select multiple)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Public HTTPS URLs (one per line, prefixed with image:, video:, or audio:)
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference video must be 200 MB or smaller; use HTTPS URLs for larger media
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Image and audio reference files must each be 25 MB or smaller
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference image must be under 30 MB; use HTTPS URLs for larger media
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ Each local reference audio clip must be 15 MB or smaller; use HTTPS URLs for larger media
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Each local reference video must be 2–{0} seconds, and their combined duration must not exceed {0} seconds
     ❌ 无法读取本地参考视频时长：{0}|❌ Could not read local reference video duration: {0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Only image, audio, and MP4/MOV video references are supported
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ Only image (jpeg/png/webp/bmp/tiff/gif, plus heic/heif on Seedance 2.0 and later), audio (wav/mp3), and MP4/MOV video references are supported
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Enter one URL per line, prefixed with image:, video:, or audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Reference URLs must be valid public HTTPS URLs
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Reference limits for this model exceeded (images {0}, videos {1}, audio clips {2})
@@ -233,23 +254,33 @@ I18N.add('en', `
     视频|Video
     不支持的格式|Unsupported format
     视频过大（单个上限 200 MB）|Video too large (200 MB max per file)
-    图片或音频过大（单个上限 25 MB）|Image or audio too large (25 MB max per file)
+    图片过大（单张须小于 30 MB）|Image too large (must be under 30 MB each)
+    音频过大（单段上限 15 MB）|Audio too large (15 MB max per clip)
     移除|Remove
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Click to add or drop files here. Add in batches and remove files individually.
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Images, audio, and MP4/MOV supported; videos up to 200 MB each, images and audio up to 25 MB each.
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Each local reference video must be 2–30 seconds (2–15 seconds for Seedance 2.0); combined video duration cannot exceed the model limit.
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|Local video durations are checked in the page; Ark validates durations for HTTPS URLs.
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Reference limits: {0} images, {1} videos, {2} audio clips; generated video up to {3} seconds.
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|Images: jpeg/png/webp/bmp/tiff/gif (Seedance 2.0 and later also support heic/heif); each image must be under 30 MB, 300–6000 px in width and height, aspect ratio 0.4–2.5.
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Audio: wav/mp3; each clip up to 15 MB and 2–30 seconds long (2–15 seconds for Seedance 2.0); total duration cannot exceed the model limit.
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Video: mp4/mov; each file up to 200 MB and 2–30 seconds long (2–15 seconds for Seedance 2.0); total duration cannot exceed the model limit.
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|The request body for all images and audio combined must not exceed 64 MB (Base64 inflates size by about one third); use public HTTPS URLs when you have many or large files.
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Local files are checked against the specifications above; Ark validates the specifications of HTTPS URLs.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Reference limits: {0} images, {1} videos, {2} audio clips; generated video up to {3} seconds; total request body up to 64 MB.
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} format is supported only by Seedance 2.0 and later models
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ Reference image width and height must be 300–6000 px ({0}: {1}×{2})
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Reference image aspect ratio must be 0.4–2.5 ({0}: {1}×{2})
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ Each local reference audio clip must be 2–{0} seconds, and their combined duration must not exceed {0} seconds
+    ❌ 无法读取本地参考音频时长：{0}|❌ Could not read local reference audio duration: {0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ The reference media request body is about {0}, exceeding the 64 MB limit (Base64 inflates size by about one third); reduce the media or use public HTTPS URLs
 `);
 I18N.add('ko', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6은 텍스트와 여러 참조 이미지, 오디오, 동영상을 함께 사용할 수 있습니다. 생성에는 수초에서 수분이 걸릴 수 있으며 결과는 ds_files/blob에 저장됩니다.
     参考素材（複数選択可）|참조 미디어(여러 개 선택 가능)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|공개 HTTPS URL(한 줄에 하나씩, image:/video:/audio: 접두사 지정)
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 동영상 하나는 200MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ 이미지 및 오디오 참조 파일은 각각 25MB 이하여야 합니다
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 이미지는 각각 30MB 미만이어야 합니다. 큰 파일은 HTTPS URL을 사용하세요
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ 로컬 참조 오디오는 각각 15MB 이하여야 합니다. 큰 파일은 HTTPS URL을 사용하세요
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ 로컬 참조 동영상은 각각 2–{0}초여야 하며 총 길이는 {0}초를 넘을 수 없습니다
     ❌ 无法读取本地参考视频时长：{0}|❌ 로컬 참조 동영상 길이를 읽을 수 없습니다: {0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ 이미지, 오디오, MP4/MOV 동영상 참조만 지원됩니다
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ 이미지(jpeg/png/webp/bmp/tiff/gif, Seedance 2.0 이상은 heic/heif 포함), 오디오(wav/mp3), MP4/MOV 동영상 참조만 지원됩니다
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ URL을 한 줄에 하나씩 입력하고 image:, video:, audio: 중 하나를 접두사로 지정하세요
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ 참조 URL은 유효한 공개 HTTPS URL이어야 합니다
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ 선택한 모델의 참조 미디어 한도를 초과했습니다(이미지 {0}, 동영상 {1}, 오디오 {2})
@@ -264,23 +295,33 @@ I18N.add('ko', `
     视频|동영상
     不支持的格式|지원되지 않는 형식
     视频过大（单个上限 200 MB）|동영상이 너무 큼(파일당 최대 200MB)
-    图片或音频过大（单个上限 25 MB）|이미지 또는 오디오가 너무 큼(파일당 최대 25MB)
+    图片过大（单张须小于 30 MB）|이미지가 너무 큼(파일당 30MB 미만)
+    音频过大（单段上限 15 MB）|오디오가 너무 큼(파일당 최대 15MB)
     移除|제거
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|클릭하거나 파일을 이곳에 끌어오세요. 여러 번 추가하고 파일별로 제거할 수 있습니다.
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|이미지, 오디오, MP4/MOV 지원; 동영상은 파일당 200MB, 이미지와 오디오는 각각 25MB 이하
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|로컬 참조 동영상은 각각 2–30초(Seedance 2.0은 2–15초)이며 총 길이는 모델 한도를 초과할 수 없습니다.
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|로컬 동영상 길이는 페이지에서 확인하고 HTTPS URL 길이는 Ark 서비스에서 확인합니다.
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|참조 한도: 이미지 {0}개, 동영상 {1}개, 오디오 {2}개; 생성 길이 최대 {3}초.
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|이미지: jpeg/png/webp/bmp/tiff/gif(Seedance 2.0 이상은 heic/heif 추가 지원), 파일당 30MB 미만, 가로·세로 300–6000px, 가로세로비 0.4–2.5.
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|오디오: wav/mp3, 파일당 15MB 이하·길이 2–30초(Seedance 2.0은 2–15초), 총 길이는 모델 한도를 초과할 수 없습니다.
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|동영상: mp4/mov, 파일당 200MB 이하·길이 2–30초(Seedance 2.0은 2–15초), 총 길이는 모델 한도를 초과할 수 없습니다.
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|이미지와 오디오를 합친 요청 본문은 64MB를 넘을 수 없습니다(Base64로 약 1/3 증가). 자료가 많거나 크면 공개 HTTPS URL을 사용하세요.
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|로컬 파일은 위 규격을 검사하고, HTTPS URL의 규격은 Ark 서비스에서 검사합니다.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|참조 한도: 이미지 {0}개, 동영상 {1}개, 오디오 {2}개; 생성 길이 최대 {3}초; 요청 본문 합계 64MB 이하.
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 형식은 Seedance 2.0 이상 모델에서만 지원됩니다
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 참조 이미지 가로·세로는 300–6000px여야 합니다({0}: {1}×{2})
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 참조 이미지 가로세로비는 0.4–2.5여야 합니다({0}: {1}×{2})
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ 로컬 참조 오디오는 각각 2–{0}초여야 하며 총 길이는 {0}초를 넘을 수 없습니다
+    ❌ 无法读取本地参考音频时长：{0}|❌ 로컬 참조 오디오 길이를 읽을 수 없습니다: {0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ 참조 미디어 요청 본문이 약 {0}로 64MB 한도를 초과합니다(Base64로 약 1/3 증가). 자료를 줄이거나 공개 HTTPS URL을 사용하세요
 `);
 I18N.add('ru', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 поддерживает текст и несколько эталонных изображений, аудиозаписей и видео. Генерация занимает от секунд до нескольких минут; файлы сохраняются в ds_files/blob.
     参考素材（複数選択可）|Эталонные материалы (можно выбрать несколько)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|Общедоступные HTTPS URL (по одному в строке с префиксом image:, video: или audio:)
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Один локальный видеофайл не должен превышать 200 МБ; для больших файлов используйте HTTPS URL
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Размер каждого эталонного изображения и аудио не должен превышать 25 МБ
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ Каждое локальное эталонное изображение должно быть менее 30 МБ; для больших файлов используйте HTTPS URL
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ Каждый локальный эталонный аудиофайл не должен превышать 15 МБ; для больших файлов используйте HTTPS URL
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Каждое локальное эталонное видео должно длиться 2–{0} с, а общая длительность не должна превышать {0} с
     ❌ 无法读取本地参考视频时长：{0}|❌ Не удалось прочитать длительность локального эталонного видео: {0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Поддерживаются только изображения, аудио и видео MP4/MOV
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ Поддерживаются только изображения (jpeg/png/webp/bmp/tiff/gif, в Seedance 2.0 и новее также heic/heif), аудио (wav/mp3) и видео MP4/MOV
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Указывайте по одному URL в строке с префиксом image:, video: или audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Укажите действительный общедоступный HTTPS URL
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Превышены лимиты эталонных материалов модели (изображения {0}, видео {1}, аудио {2})
@@ -295,23 +336,33 @@ I18N.add('ru', `
     视频|Видео
     不支持的格式|Неподдерживаемый формат
     视频过大（单个上限 200 MB）|Видео слишком большое (не более 200 МБ на файл)
-    图片或音频过大（单个上限 25 MB）|Изображение или аудио слишком большое (не более 25 МБ на файл)
+    图片过大（单张须小于 30 MB）|Изображение слишком большое (менее 30 МБ на файл)
+    音频过大（单段上限 15 MB）|Аудио слишком большое (не более 15 МБ на файл)
     移除|Удалить
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Нажмите или перетащите файлы сюда. Их можно добавлять партиями и удалять по одному.
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Поддерживаются изображения, аудио и MP4/MOV; видео — до 200 МБ на файл, изображения и аудио — до 25 МБ на файл.
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Каждое локальное эталонное видео должно длиться 2–30 с (2–15 с для Seedance 2.0); общая длительность не должна превышать лимит модели.
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|Длительность локальных видео проверяется на странице; для HTTPS URL её проверяет сервис Ark.
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Лимиты: {0} изображений, {1} видео, {2} аудио; длительность генерации — до {3} с.
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|Изображения: jpeg/png/webp/bmp/tiff/gif (Seedance 2.0 и новее также поддерживают heic/heif); размер каждого — менее 30 МБ, ширина и высота 300–6000 px, соотношение сторон 0.4–2.5.
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Аудио: wav/mp3, каждый файл — до 15 МБ и длительностью 2–30 с (для Seedance 2.0 — 2–15 с); общая длительность не должна превышать лимит модели.
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Видео: mp4/mov, каждый файл — до 200 МБ и длительностью 2–30 с (для Seedance 2.0 — 2–15 с); общая длительность не должна превышать лимит модели.
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|Тело запроса со всеми изображениями и аудио вместе не должно превышать 64 МБ (Base64 увеличивает объём примерно на треть); при большом количестве или размере файлов используйте общедоступные HTTPS URL.
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Локальные файлы проверяются на соответствие указанным спецификациям; спецификации HTTPS URL проверяет сервис Ark.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Лимиты: {0} изображений, {1} видео, {2} аудио; длительность генерации — до {3} с; суммарное тело запроса — до 64 МБ.
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ Формат {0} поддерживается только моделями Seedance 2.0 и новее
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ Ширина и высота эталонного изображения должны быть в пределах 300–6000 px ({0}: {1}×{2})
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Соотношение сторон эталонного изображения должно быть в пределах 0.4–2.5 ({0}: {1}×{2})
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ Каждое локальное эталонное аудио должно длиться 2–{0} с, а общая длительность не должна превышать {0} с
+    ❌ 无法读取本地参考音频时长：{0}|❌ Не удалось прочитать длительность локального эталонного аудио: {0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ Тело запроса с эталонными материалами — около {0}, что превышает лимит 64 МБ (Base64 увеличивает объём примерно на треть); уменьшите число материалов или используйте общедоступные HTTPS URL
 `);
 I18N.add('fr', `
     Seedance 2.6 はテキストと複数の参考画像・音声・動画を組み合わせて生成できます。完了まで数十秒〜数分かかり、生成物は ds_files/blob に保存されます。|Seedance 2.6 permet de combiner du texte avec plusieurs images, fichiers audio et vidéos de référence. La génération prend quelques secondes à quelques minutes ; les fichiers sont enregistrés dans ds_files/blob.
     参考素材（複数選択可）|Médias de référence (sélection multiple)
     公開 HTTPS URL（1行に1件。image: / video: / audio: を付けてください）|URL HTTPS publiques (une par ligne, préfixée par image:, video: ou audio:)
     ⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL|⚠️ Chaque vidéo locale de référence doit faire 200 Mo maximum ; utilisez des URL HTTPS pour les fichiers plus volumineux
-    ⚠️ 图片和音频参考文件各不能超过 25MB|⚠️ Chaque image ou fichier audio de référence doit faire 25 Mo maximum
+    ⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL|⚠️ Chaque image locale de référence doit faire moins de 30 Mo ; utilisez des URL HTTPS pour les fichiers plus volumineux
+    ⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL|⚠️ Chaque fichier audio local de référence doit faire 15 Mo maximum ; utilisez des URL HTTPS pour les fichiers plus volumineux
     ⚠️ 本地参考视频单段需为 2–{0} 秒，所选视频总时长不能超过 {0} 秒|⚠️ Chaque vidéo locale de référence doit durer de 2 à {0} s, pour une durée totale maximale de {0} s
     ❌ 无法读取本地参考视频时长：{0}|❌ Impossible de lire la durée de la vidéo locale de référence : {0}
-    ❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材|❌ Seuls les images, fichiers audio et vidéos MP4/MOV sont pris en charge
+    ❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材|❌ Seuls les images (jpeg/png/webp/bmp/tiff/gif, et heic/heif à partir de Seedance 2.0), fichiers audio (wav/mp3) et vidéos MP4/MOV sont pris en charge
     ⚠️ URL は image:、video:、audio: のいずれかを付けて1行ずつ入力してください|⚠️ Saisissez une URL par ligne, précédée de image:, video: ou audio:
     ⚠️ 参考素材 URL は有効な公開 HTTPS URL にしてください|⚠️ Les URL de référence doivent être des URL HTTPS publiques valides
     ⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）|⚠️ Limites de références dépassées (images {0}, vidéos {1}, fichiers audio {2})
@@ -326,13 +377,22 @@ I18N.add('fr', `
     视频|Vidéo
     不支持的格式|Format non pris en charge
     视频过大（单个上限 200 MB）|Vidéo trop volumineuse (200 Mo max. par fichier)
-    图片或音频过大（单个上限 25 MB）|Image ou audio trop volumineux (25 Mo max. par fichier)
+    图片过大（单张须小于 30 MB）|Image trop volumineuse (moins de 30 Mo par fichier)
+    音频过大（单段上限 15 MB）|Audio trop volumineux (15 Mo max. par fichier)
     移除|Supprimer
     点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。|Cliquez ou déposez des fichiers ici. Ajoutez-les par lots et supprimez-les individuellement.
-    支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。|Images, audio et MP4/MOV acceptés ; vidéos jusqu’à 200 Mo par fichier, images et audio jusqu’à 25 Mo par fichier.
-    本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。|Chaque vidéo locale de référence doit durer de 2 à 30 s (2 à 15 s pour Seedance 2.0), sans dépasser la durée totale maximale du modèle.
-    本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。|La page vérifie la durée des vidéos locales ; le service Ark vérifie celle des URL HTTPS.
-    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。|Limites : {0} images, {1} vidéos, {2} fichiers audio ; génération jusqu’à {3} secondes.
+    图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。|Images : jpeg/png/webp/bmp/tiff/gif (Seedance 2.0 et ultérieur prennent aussi en charge heic/heif) ; chaque image doit faire moins de 30 Mo, 300–6000 px de large et de haut, rapport largeur/hauteur de 0,4 à 2,5.
+    音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Audio : wav/mp3, chaque fichier jusqu’à 15 Mo et d’une durée de 2 à 30 s (2 à 15 s pour Seedance 2.0) ; la durée totale ne doit pas dépasser la limite du modèle.
+    视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。|Vidéo : mp4/mov, chaque fichier jusqu’à 200 Mo et d’une durée de 2 à 30 s (2 à 15 s pour Seedance 2.0) ; la durée totale ne doit pas dépasser la limite du modèle.
+    图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|Le corps de la requête, images et audio confondus, ne doit pas dépasser 64 Mo (l’encodage Base64 gonfle le volume d’environ un tiers) ; utilisez des URL HTTPS publiques pour les fichiers nombreux ou volumineux.
+    本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Les fichiers locaux sont vérifiés par rapport aux spécifications ci-dessus ; le service Ark vérifie celles des URL HTTPS.
+    参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Limites : {0} images, {1} vidéos, {2} fichiers audio ; génération jusqu’à {3} secondes ; corps de requête total jusqu’à 64 Mo.
+    ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ Le format {0} n’est pris en charge que par les modèles Seedance 2.0 et ultérieurs
+    ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ La largeur et la hauteur de l’image de référence doivent être comprises entre 300 et 6000 px ({0} : {1}×{2})
+    ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Le rapport largeur/hauteur de l’image de référence doit être compris entre 0,4 et 2,5 ({0} : {1}×{2})
+    ⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒|⚠️ Chaque fichier audio local de référence doit durer de 2 à {0} s, pour une durée totale maximale de {0} s
+    ❌ 无法读取本地参考音频时长：{0}|❌ Impossible de lire la durée de l’audio local de référence : {0}
+    ⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL|⚠️ Le corps de la requête des médias de référence fait environ {0}, au-delà de la limite de 64 Mo (l’encodage Base64 gonfle le volume d’environ un tiers) ; réduisez les médias ou utilisez des URL HTTPS publiques
 `);
 
 // ---- 音色名称与播客默认组合（动态下拉框） ----

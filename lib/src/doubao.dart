@@ -31,6 +31,7 @@ import 'httpsrv.dart';
 import 'net.dart';
 import 'tts_edge.dart';
 import 'tts_lang.dart';
+import 'video_ref_format.dart';
 
 // ------------------------------------------------------------
 // 模型目录（前端显示名与模型值严格对应）
@@ -1544,6 +1545,55 @@ Future<Map<String, dynamic>> dbEditImage({
 // ------------------------------------------------------------
 // 视频生成（异步任务）
 // ------------------------------------------------------------
+// 火山方舟 Seedance 参考素材上限（与官方文档 / README 保持一致）：
+//   · 图片：单张必须小于 30MB；宽高 300–6000px；宽高比 0.4–2.5；
+//     jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上另支持 heic/heif。
+//   · 音频：单段不超过 15MB；wav/mp3；单段 2–30 秒（2.0 为 2–15 秒）；
+//     总时长 2.6/2.5 不超过 30 秒、2.0 不超过 15 秒。
+//   · 视频：单个不超过 200MB；mp4/mov。
+//   · 整个请求体（图片 + 音频共用的 64MB 上限）不超过 64MB；
+//     Base64 会使体积膨胀约 1/3，素材较多或较大时应改用公网 HTTPS URL。
+const int dbVideoRefMaxBodyBytes = 64 * 1024 * 1024;
+const int dbVideoRefMaxImageBytes = 30 * 1024 * 1024;
+const int dbVideoRefMaxAudioBytes = 15 * 1024 * 1024;
+const int dbVideoRefMaxVideoBytes = 200 * 1024 * 1024;
+const int dbVideoRefMinSidePx = 300;
+const int dbVideoRefMaxSidePx = 6000;
+
+class _DbVideoRefLimits {
+  final int maxImages;
+  final int maxVideos;
+  final int maxAudios;
+  final int maxDuration;
+  final bool allowHeif;
+  const _DbVideoRefLimits(this.maxImages, this.maxVideos, this.maxAudios,
+      this.maxDuration, this.allowHeif);
+}
+
+_DbVideoRefLimits _dbVideoRefLimitsFor(String lowerModel) {
+  final isSeedance26 = lowerModel.contains('seedance-2-6');
+  final isSeedance25 = lowerModel.contains('seedance-2-5');
+  final isSeedance25Flash = isSeedance25 && lowerModel.contains('flash');
+  final isSeedance20 = lowerModel.contains('seedance-2-0');
+  // 「Seedance-2.0 系列及以上」额外支持 heic、heif。
+  final allowHeif = isSeedance26 || isSeedance25 || isSeedance20;
+  if (isSeedance26 || (isSeedance25 && !isSeedance25Flash)) {
+    return _DbVideoRefLimits(30, 10, 10, 30, allowHeif);
+  }
+  if (isSeedance25Flash) {
+    return _DbVideoRefLimits(10, 5, 5, 30, allowHeif);
+  }
+  if (isSeedance20) {
+    return _DbVideoRefLimits(9, 3, 3, 15, allowHeif);
+  }
+  return _DbVideoRefLimits(1, 1, 1, 15, false);
+}
+
+String _dbVideoRefMb(num bytes) =>
+    '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+
+String _dbVideoRefSec(num seconds) => '${seconds.toStringAsFixed(1)} 秒';
+
 List<Map<String, dynamic>> _loadVideoTasks() {
   try {
     final f = File(dbVideoTasksFile);
@@ -1617,6 +1667,7 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   };
   final useModel = trimOr(model, cfg.videoModel);
   final lowerModel = useModel.toLowerCase().replaceAll('.', '-');
+  final limits = _dbVideoRefLimitsFor(lowerModel);
   final refs = <Map<String, String>>[];
   for (final reference in references) {
     final type = (reference['type'] ?? '').toString().trim().toLowerCase();
@@ -1635,33 +1686,98 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
     refs.add(<String, String>{'type': type, 'url': mediaDataUrl.trim()});
   }
   final counts = <String, int>{'image': 0, 'video': 0, 'audio': 0};
+  var localAudioSeconds = 0.0;
+  var localAudioClips = 0;
   for (final reference in refs) {
     final type = reference['type']!;
     final media = reference['url']!;
     counts[type] = counts[type]! + 1;
     if (media.startsWith('data:')) {
       final dataHeader = RegExp(
-        r'^data:(image|audio|video)/[a-zA-Z0-9.+-]+;base64,',
+        r'^data:([a-zA-Z]+)/([a-zA-Z0-9.+-]+);base64,',
       ).firstMatch(media);
-      final maxBytes = type == 'video'
-          ? 200 * 1024 * 1024
-          : 25 * 1024 * 1024;
-      if (media.length > (maxBytes * 4 ~/ 3) + 256 ||
-          dataHeader == null ||
-          dataHeader.group(1) != type) {
-        throw Exception(type == 'video'
-            ? '参考视频格式无效或单个文件超过 200MB'
-            : '参考媒体格式无效或图片、音频文件超过 25MB');
+      if (dataHeader == null || dataHeader.group(1)!.toLowerCase() != type) {
+        throw Exception('参考素材格式无效：Base64 需为 data:$type/…;base64, 形式');
       }
+      final b64 = media.substring(dataHeader.end);
+      final approxBytes = b64.length * 3 ~/ 4;
+      final maxBytes = type == 'video'
+          ? dbVideoRefMaxVideoBytes
+          : type == 'image'
+              ? dbVideoRefMaxImageBytes
+              : dbVideoRefMaxAudioBytes;
+      if (approxBytes > maxBytes + 3) {
+        throw Exception(type == 'video'
+            ? '单个参考视频不能超过 200MB'
+            : type == 'image'
+                ? '单张参考图片必须小于 30MB'
+                : '单段参考音频不能超过 15MB');
+      }
+      final List<int> decoded;
       try {
-        final decoded = base64.decode(media.substring(media.indexOf(',') + 1));
-        if (decoded.length > maxBytes) {
-          throw Exception(type == 'video'
-              ? '单个参考视频不能超过 200MB'
-              : '单个图片或音频参考不能超过 25MB');
-        }
+        decoded = base64.decode(b64);
       } on FormatException {
         throw Exception('参考媒体不是有效的 base64 数据');
+      }
+      if (type == 'image') {
+        // 单张图片「小于 30MB」：恰好 30MB 也超限。
+        if (decoded.length >= dbVideoRefMaxImageBytes) {
+          throw Exception(
+              '单张参考图片必须小于 30MB（当前 ${_dbVideoRefMb(decoded.length)}）');
+        }
+        final fmt = sniffVideoRefImageFormat(decoded);
+        if (fmt.isEmpty ||
+            (!kVideoRefImageFormats.contains(fmt) &&
+                !kVideoRefHeifFormats.contains(fmt))) {
+          throw Exception(
+              '参考图片格式不支持：仅支持 jpeg、png、webp、bmp、tiff、gif（Seedance 2.0 及以上另支持 heic、heif）');
+        }
+        if (kVideoRefHeifFormats.contains(fmt) && !limits.allowHeif) {
+          throw Exception('当前模型不支持 HEIC/HEIF 参考图片：仅 Seedance 2.0 及以上支持');
+        }
+        final dim = readVideoRefImageSize(fmt, decoded);
+        if (dim == null) {
+          throw Exception('无法读取参考图片宽高，无法校验 300–6000px 与宽高比 0.4–2.5 的限制');
+        }
+        final w = dim.width;
+        final h = dim.height;
+        if (w < dbVideoRefMinSidePx ||
+            w > dbVideoRefMaxSidePx ||
+            h < dbVideoRefMinSidePx ||
+            h > dbVideoRefMaxSidePx) {
+          throw Exception('参考图片宽高需在 300–6000px 之间（当前 ${w}×${h}）');
+        }
+        // 宽高比（宽/高）需在 0.4–2.5 之间：用整数交叉相乘避免浮点误差。
+        if (w * 10 < h * 4 || w * 10 > h * 25) {
+          throw Exception('参考图片宽高比需在 0.4–2.5 之间（当前 ${w}×${h}）');
+        }
+      } else if (type == 'audio') {
+        if (decoded.length > dbVideoRefMaxAudioBytes) {
+          throw Exception(
+              '单段参考音频不能超过 15MB（当前 ${_dbVideoRefMb(decoded.length)}）');
+        }
+        final af = audioFormatFromBytes(decoded);
+        if (!kVideoRefAudioFormats.contains(af)) {
+          throw Exception('参考音频格式不支持：仅支持 wav、mp3');
+        }
+        final sec = readVideoRefAudioDurationSeconds(af, decoded);
+        if (sec == null) {
+          throw Exception('无法读取参考音频时长，无法校验 2–${limits.maxDuration} 秒的限制');
+        }
+        if (sec < 2 - 1e-6 || sec > limits.maxDuration + 1e-6) {
+          throw Exception(
+              '参考音频单段时长需为 2–${limits.maxDuration} 秒（当前 ${_dbVideoRefSec(sec)}）');
+        }
+        localAudioSeconds += sec;
+        localAudioClips++;
+      } else if (type == 'video') {
+        if (decoded.length > dbVideoRefMaxVideoBytes) {
+          throw Exception(
+              '单个参考视频不能超过 200MB（当前 ${_dbVideoRefMb(decoded.length)}）');
+        }
+        if (sniffVideoRefVideoFormat(decoded).isEmpty) {
+          throw Exception('参考视频格式不支持：仅支持 mp4、mov');
+        }
       }
     } else {
       final uri = Uri.tryParse(media);
@@ -1673,38 +1789,19 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
       }
     }
   }
-  final isSeedance26 = lowerModel.contains('seedance-2-6');
-  final isSeedance25 = lowerModel.contains('seedance-2-5');
-  final isSeedance25Flash = isSeedance25 && lowerModel.contains('flash');
-  final isSeedance20 = lowerModel.contains('seedance-2-0');
-  late final int maxImages;
-  late final int maxVideos;
-  late final int maxAudios;
-  if (isSeedance26 || (isSeedance25 && !isSeedance25Flash)) {
-    maxImages = 30;
-    maxVideos = 10;
-    maxAudios = 10;
-  } else if (isSeedance25Flash) {
-    maxImages = 10;
-    maxVideos = 5;
-    maxAudios = 5;
-  } else if (isSeedance20) {
-    maxImages = 9;
-    maxVideos = 3;
-    maxAudios = 3;
-  } else {
-    maxImages = 1;
-    maxVideos = 1;
-    maxAudios = 1;
-  }
-  if (counts['image']! > maxImages ||
-      counts['video']! > maxVideos ||
-      counts['audio']! > maxAudios) {
+  // 音频总时长：2.6 / 2.5 系列不超过 30 秒，2.0 系列不超过 15 秒。
+  if (localAudioClips > 0 && localAudioSeconds > limits.maxDuration + 1e-6) {
     throw Exception(
-      '参考素材数量超出模型上限（图片 $maxImages、视频 $maxVideos、音频 $maxAudios）',
+        '参考音频总时长不能超过 ${limits.maxDuration} 秒（当前 ${_dbVideoRefSec(localAudioSeconds)}）');
+  }
+  if (counts['image']! > limits.maxImages ||
+      counts['video']! > limits.maxVideos ||
+      counts['audio']! > limits.maxAudios) {
+    throw Exception(
+      '参考素材数量超出模型上限（图片 ${limits.maxImages}、视频 ${limits.maxVideos}、音频 ${limits.maxAudios}）',
     );
   }
-  if (isSeedance20 &&
+  if (lowerModel.contains('seedance-2-0') &&
       counts['audio']! > 0 &&
       counts['image']! + counts['video']! == 0) {
     throw Exception('Seedance 2.0 的音频参考必须同时包含至少一张图片或一个视频');
@@ -1715,7 +1812,7 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
   } else {
     res = '720p';
   }
-  final maxDur = isSeedance26 || isSeedance25 ? 30 : 15;
+  final maxDur = limits.maxDuration;
   if (duration < 2 || duration > maxDur) {
     throw Exception('视频生成时长必须为 2 至 $maxDur 秒');
   }
@@ -1739,9 +1836,16 @@ Future<Map<String, dynamic>> dbCreateVideoTask({
     'watermark': cfg.watermark,
   };
   logp('🎬 豆包動画生成: model=$useModel ratio=${body['ratio']} res=$res dur=$dur');
+  // 整个请求体不超过 64MB（图片与音频共用；Base64 会使体积膨胀约 1/3）。
+  // 这里按真正发往方舟的 JSON 字节数计算，包含提示词、URL 与全部 Base64 素材。
+  final payload = utf8.encode(jsonEncode(body));
+  if (payload.length > dbVideoRefMaxBodyBytes) {
+    throw Exception(
+        '参考素材请求体总大小超过 64MB 上限（当前 ${_dbVideoRefMb(payload.length)}；Base64 会使体积膨胀约 1/3），请减少素材或改用公网 HTTPS URL 传入');
+  }
   final r = await _httpRaw('POST', '${dbBaseUrl(cfg)}/contents/generations/tasks',
       headers: _jsonHeaders(cfg.apiKey),
-      body: utf8.encode(jsonEncode(body)),
+      body: payload,
       timeout: const Duration(seconds: 120));
   if (r.code != 200) {
     throw Exception('豆包视频任务创建失败（HTTP ${r.code}）：${_errFromBytes(r.bytes)}');

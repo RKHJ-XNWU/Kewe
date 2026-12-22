@@ -2316,7 +2316,9 @@ var EDGE_VOICE_POOL = {
         var mediaFile = document.createElement('input');
         mediaFile.id = 'dscDbVidMediaFile';
         mediaFile.type = 'file';
-        mediaFile.accept = 'image/*,audio/*,video/mp4,video/quicktime,.mp4,.mov';
+        mediaFile.accept = '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif,.wav,.mp3,.mp4,.mov,' +
+            'image/jpeg,image/png,image/webp,image/bmp,image/tiff,image/gif,image/heic,image/heif,' +
+            'audio/wav,audio/x-wav,audio/mpeg,audio/mp3,video/mp4,video/quicktime';
         mediaFile.multiple = true;
         mediaFile.autocomplete = 'off';
         mediaFile.className = 'dsc-db-file';
@@ -2343,9 +2345,11 @@ var EDGE_VOICE_POOL = {
         mediaPicker.appendChild(mediaList);
         md.appendChild(field('参考素材（複数選択可）', mediaPicker, [
             '点击添加或拖拽文件到这里；可分批添加，也可以逐项移除。',
-            '支持图片、音频、MP4/MOV；视频每个不超过 200MB，图片和音频每个不超过 25MB。',
-            '本地参考视频单段需为 2–30 秒（Seedance 2.0 为 2–15 秒），所选视频总时长不能超过对应上限。',
-            '本地视频文件会检查时长；HTTPS URL 的时长由方舟服务校验。'
+            '图片：jpeg/png/webp/bmp/tiff/gif（Seedance 2.0 及以上另支持 heic/heif），单张须小于 30MB，宽高 300–6000px，宽高比 0.4–2.5。',
+            '音频：wav/mp3，单段不超过 15MB、时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。',
+            '视频：mp4/mov，单个不超过 200MB，单段时长 2–30 秒（Seedance 2.0 为 2–15 秒），总时长不能超过对应上限。',
+            '图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。',
+            '本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。'
         ]));
         chooseMedia.addEventListener('click', function () { mediaFile.click(); });
         mediaFile.addEventListener('change', function () {
@@ -2425,16 +2429,22 @@ var EDGE_VOICE_POOL = {
         updateVideoLimitsHint();
     }
 
+    // Seedance 参考素材上限（与后端 dbCreateVideoTask 保持一致）：
+    //   数量按模型区分；heic/heif 仅 Seedance 2.0 及以上支持；
+    //   maxDuration 同时约束生成时长、单段音/视频时长与音/视频总时长。
     function videoReferenceLimits(model) {
         var modelId = (model || '').toLowerCase().replace(/\./g, '-');
-        return modelId.indexOf('seedance-2-6') !== -1 ||
-            (modelId.indexOf('seedance-2-5') !== -1 && modelId.indexOf('flash') === -1)
-            ? { image: 30, video: 10, audio: 10, maxDuration: 30 }
-            : modelId.indexOf('seedance-2-5') !== -1
-                ? { image: 10, video: 5, audio: 5, maxDuration: 30 }
-                : modelId.indexOf('seedance-2-0') !== -1
-                    ? { image: 9, video: 3, audio: 3, maxDuration: 15 }
-                    : { image: 1, video: 1, audio: 1, maxDuration: 15 };
+        var is26 = modelId.indexOf('seedance-2-6') !== -1;
+        var is25 = modelId.indexOf('seedance-2-5') !== -1;
+        var is25Flash = is25 && modelId.indexOf('flash') !== -1;
+        var is20 = modelId.indexOf('seedance-2-0') !== -1;
+        var heif = is26 || is25 || is20;
+        if (is26 || (is25 && !is25Flash)) {
+            return { image: 30, video: 10, audio: 10, maxDuration: 30, heif: heif };
+        }
+        if (is25Flash) return { image: 10, video: 5, audio: 5, maxDuration: 30, heif: heif };
+        if (is20) return { image: 9, video: 3, audio: 3, maxDuration: 15, heif: heif };
+        return { image: 1, video: 1, audio: 1, maxDuration: 15, heif: false };
     }
 
     function updateVideoLimitsHint() {
@@ -2443,7 +2453,7 @@ var EDGE_VOICE_POOL = {
         var model = ($('dscDbVidModel') || {}).value ||
             (S.cfg && S.cfg.videoModel) || 'doubao-seedance-2-6-261215';
         var limits = videoReferenceLimits(model);
-        hint.textContent = T('参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒。',
+        hint.textContent = T('参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。',
             limits.image, limits.video, limits.audio, limits.maxDuration);
     }
 
@@ -2452,18 +2462,128 @@ var EDGE_VOICE_POOL = {
         if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
     }
 
-    function videoReferenceType(file) {
-        var mime = (file.type || '').toLowerCase();
-        var name = (file.name || '').toLowerCase();
-        if (mime.indexOf('image/') === 0) return 'image';
-        if (mime.indexOf('audio/') === 0) return 'audio';
-        if (mime === 'video/mp4' || mime === 'video/quicktime' ||
-            /\.(mp4|mov)$/.test(name)) return 'video';
+    // 参考素材格式表：按扩展名 / MIME 归一化到官方格式名。
+    var VIDEO_REF_FORMAT_BY_EXT = {
+        jpg: 'jpeg', jpeg: 'jpeg', png: 'png', webp: 'webp', bmp: 'bmp',
+        tif: 'tiff', tiff: 'tiff', gif: 'gif', heic: 'heic', heif: 'heif',
+        wav: 'wav', mp3: 'mp3', mp4: 'mp4', mov: 'mov'
+    };
+    var VIDEO_REF_FORMAT_BY_MIME = {
+        'image/jpeg': 'jpeg', 'image/jpg': 'jpeg', 'image/pjpeg': 'jpeg',
+        'image/png': 'png', 'image/webp': 'webp', 'image/bmp': 'bmp',
+        'image/x-ms-bmp': 'bmp', 'image/tiff': 'tiff', 'image/gif': 'gif',
+        'image/heic': 'heic', 'image/heif': 'heif',
+        'image/heic-sequence': 'heic', 'image/heif-sequence': 'heif',
+        'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
+        'audio/vnd.wave': 'wav', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3',
+        'audio/mpeg3': 'mp3', 'audio/x-mpeg-3': 'mp3',
+        'video/mp4': 'mp4', 'video/quicktime': 'mov'
+    };
+    var VIDEO_REF_IMAGE_FORMATS = {
+        jpeg: 1, png: 1, webp: 1, bmp: 1, tiff: 1, gif: 1, heic: 1, heif: 1
+    };
+    var VIDEO_REF_HEIF_FORMATS = { heic: 1, heif: 1 };
+    var VIDEO_REF_AUDIO_FORMATS = { wav: 1, mp3: 1 };
+    var VIDEO_REF_VIDEO_FORMATS = { mp4: 1, mov: 1 };
+    var VIDEO_REF_MIME_BY_FORMAT = {
+        jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', bmp: 'image/bmp',
+        tiff: 'image/tiff', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif',
+        wav: 'audio/wav', mp3: 'audio/mpeg', mp4: 'video/mp4', mov: 'video/quicktime'
+    };
+
+    function videoReferenceFormat(file) {
+        var name = (file && file.name ? String(file.name) : '').toLowerCase();
+        var mime = (file && file.type ? String(file.type) : '').toLowerCase();
+        var dot = name.lastIndexOf('.');
+        var ext = dot !== -1 ? name.slice(dot + 1) : '';
+        if (VIDEO_REF_FORMAT_BY_EXT[ext]) return VIDEO_REF_FORMAT_BY_EXT[ext];
+        if (VIDEO_REF_FORMAT_BY_MIME[mime]) return VIDEO_REF_FORMAT_BY_MIME[mime];
         return '';
     }
 
+    function videoReferenceKind(format) {
+        if (VIDEO_REF_IMAGE_FORMATS[format]) return 'image';
+        if (VIDEO_REF_AUDIO_FORMATS[format]) return 'audio';
+        if (VIDEO_REF_VIDEO_FORMATS[format]) return 'video';
+        return '';
+    }
+
+    function videoReferenceFormatAllowed(format, limits) {
+        if (VIDEO_REF_HEIF_FORMATS[format]) return !!(limits && limits.heif);
+        return !!(VIDEO_REF_IMAGE_FORMATS[format] ||
+            VIDEO_REF_AUDIO_FORMATS[format] ||
+            VIDEO_REF_VIDEO_FORMATS[format]);
+    }
+
+    function videoReferenceType(file) {
+        return videoReferenceKind(videoReferenceFormat(file));
+    }
+
+    // 部分系统给不出 heic / tiff 等格式的 MIME（FileReader 会写成
+    // application/octet-stream），这里按已识别的格式名把 data URL 头纠正为官方 MIME；
+    // 已是可识别 MIME（含 canvas 重编码后的 image/jpeg）时保持原样。
+    function normalizeReferenceDataUrl(dataUrl, fmt) {
+        var text = String(dataUrl || '');
+        var comma = text.indexOf(',');
+        if (text.indexOf('data:') !== 0 || comma === -1 || text.indexOf(';base64,') === -1) return text;
+        var mime = text.slice(5, comma).split(';')[0].toLowerCase();
+        if (VIDEO_REF_FORMAT_BY_MIME[mime]) return text;
+        var fallback = VIDEO_REF_MIME_BY_FORMAT[fmt];
+        if (!fallback) return text;
+        return 'data:' + fallback + ';base64' + text.slice(comma);
+    }
+
     function videoReferenceMaxBytes(type) {
-        return (type === 'video' ? 200 : 25) * 1024 * 1024;
+        return type === 'video' ? 200 * 1024 * 1024
+            : type === 'image' ? 30 * 1024 * 1024
+                : 15 * 1024 * 1024;
+    }
+
+    function videoReferenceTooLarge(file, type) {
+        if (!type) return false;
+        // 图片为「单张小于 30MB」：恰好 30MB 也超限；音频 / 视频为「不超过」。
+        return type === 'image'
+            ? file.size >= videoReferenceMaxBytes('image')
+            : file.size > videoReferenceMaxBytes(type);
+    }
+
+    // 读取本地图片的像素宽高（浏览器无法解码的 tiff / heic / heif 跳过，由后端按文件头校验）。
+    function readImageDimensions(file) {
+        return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+                var w = img.naturalWidth || img.width || 0;
+                var h = img.naturalHeight || img.height || 0;
+                URL.revokeObjectURL(url);
+                if (w > 0 && h > 0) resolve({ width: w, height: h });
+                else reject(new Error(file.name));
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error(file.name));
+            };
+            img.src = url;
+        });
+    }
+
+    function readAudioDuration(file) {
+        return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(file);
+            var audio = document.createElement('audio');
+            audio.preload = 'metadata';
+            audio.onloadedmetadata = function () {
+                var duration = audio.duration;
+                URL.revokeObjectURL(url);
+                if (isFinite(duration) && duration > 0) resolve(duration);
+                else reject(new Error(file.name));
+            };
+            audio.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error(file.name));
+            };
+            audio.src = url;
+        });
     }
 
     function readVideoDuration(file) {
@@ -2495,7 +2615,7 @@ var EDGE_VOICE_POOL = {
         var totalSize = files.reduce(function (sum, file) { return sum + file.size; }, 0);
         var overFileLimit = files.some(function (file) {
             var type = videoReferenceType(file);
-            return !type || file.size > videoReferenceMaxBytes(type);
+            return !type || videoReferenceTooLarge(file, type);
         });
         summary.textContent = T('已选 {0} 个文件 · {1}', files.length, fmtSize(totalSize));
         summary.classList.toggle('is-over-limit', overFileLimit);
@@ -2508,12 +2628,14 @@ var EDGE_VOICE_POOL = {
 
         files.forEach(function (file, index) {
             var type = videoReferenceType(file);
-            var fileTooLarge = type && file.size > videoReferenceMaxBytes(type);
+            var fmt = videoReferenceFormat(file);
+            var fileTooLarge = videoReferenceTooLarge(file, type);
             var icon = type === 'image' ? '🖼️' : type === 'audio' ? '🎵' : type === 'video' ? '🎬' : '📄';
-            var typeLabel = fileTooLarge
-                ? T(type === 'video' ? '视频过大（单个上限 200 MB）' : '图片或音频过大（单个上限 25 MB）') :
-                type === 'image' ? T('图片') : type === 'audio' ? T('音频') :
-                type === 'video' ? T('视频') : T('不支持的格式');
+            var typeLabel = !type ? T('不支持的格式') : fileTooLarge
+                ? (type === 'video' ? T('视频过大（单个上限 200 MB）')
+                    : type === 'image' ? T('图片过大（单张须小于 30 MB）')
+                        : T('音频过大（单段上限 15 MB）'))
+                : type === 'image' ? T('图片') : type === 'audio' ? T('音频') : T('视频');
             var row = el('div', 'dsc-db-media-item' + (type && !fileTooLarge ? '' : ' is-unsupported'));
             row.setAttribute('role', 'listitem');
             var badge = el('span', 'dsc-db-media-icon', icon);
@@ -2522,7 +2644,8 @@ var EDGE_VOICE_POOL = {
             var name = el('div', 'dsc-db-media-name', file.name);
             name.title = file.name;
             details.appendChild(name);
-            details.appendChild(el('div', 'dsc-db-media-meta', typeLabel + ' · ' + fmtSize(file.size)));
+            details.appendChild(el('div', 'dsc-db-media-meta',
+                typeLabel + ' · ' + (fmt ? fmt.toUpperCase() + ' · ' : '') + fmtSize(file.size)));
             var remove = el('button', 'dsc-db-media-remove', '×');
             remove.type = 'button';
             remove.setAttribute('aria-label', T('移除') + ' ' + file.name);
@@ -2564,19 +2687,26 @@ var EDGE_VOICE_POOL = {
         var references = [];
         var counts = { image: 0, video: 0, audio: 0 };
         for (var i = 0; i < files.length; i++) {
-            var type = videoReferenceType(files[i]);
+            var fmt = videoReferenceFormat(files[i]);
+            var type = videoReferenceKind(fmt);
             if (!type) {
-                setStatus(st, T('❌ 仅支持图片、音频以及 MP4/MOV 视频参考素材'), 'err');
+                setStatus(st, T('❌ 仅支持图片（jpeg/png/webp/bmp/tiff/gif，Seedance 2.0 及以上含 heic/heif）、音频（wav/mp3）以及 MP4/MOV 视频参考素材'), 'err');
                 return;
             }
-            if (files[i].size > videoReferenceMaxBytes(type)) {
+            if (!videoReferenceFormatAllowed(fmt, limits)) {
+                setStatus(st, T('⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持', String(fmt).toUpperCase()), 'err');
+                return;
+            }
+            if (videoReferenceTooLarge(files[i], type)) {
                 setStatus(st, T(type === 'video'
                     ? '⚠️ 单个本地参考视频不能超过 200MB；较大的素材请使用 HTTPS URL'
-                    : '⚠️ 图片和音频参考文件各不能超过 25MB'), 'err');
+                    : type === 'image'
+                        ? '⚠️ 单张本地参考图片必须小于 30MB；较大的素材请使用 HTTPS URL'
+                        : '⚠️ 单段本地参考音频不能超过 15MB；较大的素材请使用 HTTPS URL'), 'err');
                 return;
             }
             counts[type]++;
-            references.push({ type: type, file: files[i] });
+            references.push({ type: type, fmt: fmt, file: files[i] });
         }
         var urlLines = (($('dscDbVidMediaUrls') || {}).value || '').split(/\r?\n/);
         for (var u = 0; u < urlLines.length; u++) {
@@ -2601,6 +2731,48 @@ var EDGE_VOICE_POOL = {
         if (counts.image > limits.image || counts.video > limits.video || counts.audio > limits.audio) {
             setStatus(st, T('⚠️ 選択モデルの参考素材上限を超えています（画像 {0}、動画 {1}、音声 {2}）',
                 limits.image, limits.video, limits.audio), 'err');
+            return;
+        }
+        // 图片：宽高 300–6000px，宽高比（宽/高）0.4–2.5。
+        for (var imageIndex = 0; imageIndex < references.length; imageIndex++) {
+            var imageRef = references[imageIndex];
+            if (imageRef.type !== 'image' || !imageRef.file) continue;
+            if (imageRef.fmt === 'tiff' || imageRef.fmt === 'heic' || imageRef.fmt === 'heif') continue; // 浏览器无法解码，由后端按文件头校验
+            var dim = null;
+            try { dim = await readImageDimensions(imageRef.file); } catch (dimErr) { dim = null; }
+            if (!dim) continue; // 解码失败不拦截，由后端按文件头校验
+            if (dim.width < 300 || dim.width > 6000 || dim.height < 300 || dim.height > 6000) {
+                setStatus(st, T('⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）',
+                    imageRef.file.name, dim.width, dim.height), 'err');
+                return;
+            }
+            if (dim.width * 10 < dim.height * 4 || dim.width * 10 > dim.height * 25) {
+                setStatus(st, T('⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）',
+                    imageRef.file.name, dim.width, dim.height), 'err');
+                return;
+            }
+        }
+        // 音频：wav/mp3，单段 2–maxDuration 秒，所有音频总时长不超过 maxDuration 秒。
+        try {
+            var totalAudioSeconds = 0;
+            for (var audioIndex = 0; audioIndex < references.length; audioIndex++) {
+                var audioRef = references[audioIndex];
+                if (audioRef.type !== 'audio' || !audioRef.file) continue;
+                var audioSeconds = await readAudioDuration(audioRef.file);
+                if (audioSeconds < 2 - 0.001 || audioSeconds > limits.maxDuration + 0.001) {
+                    setStatus(st, T('⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒',
+                        limits.maxDuration), 'err');
+                    return;
+                }
+                totalAudioSeconds += audioSeconds;
+            }
+            if (totalAudioSeconds > limits.maxDuration + 0.001) {
+                setStatus(st, T('⚠️ 本地参考音频单段需为 2–{0} 秒，且所选音频总时长不能超过 {0} 秒',
+                    limits.maxDuration), 'err');
+                return;
+            }
+        } catch (e) {
+            setStatus(st, T('❌ 无法读取本地参考音频时长：{0}', e.message), 'err');
             return;
         }
         try {
@@ -2636,9 +2808,10 @@ var EDGE_VOICE_POOL = {
                 if (references[r].file) {
                     var file = references[r].file;
                     if (references[r].type === 'image') {
-                        references[r].url = await readImageDataUrl(file, 2048, 0.92);
+                        references[r].url = normalizeReferenceDataUrl(
+                            await readImageDataUrl(file, 2048, 0.92), references[r].fmt);
                     } else {
-                        references[r].url = await new Promise(function (resolve, reject) {
+                        var dataUrl = await new Promise(function (resolve, reject) {
                             var reader = new FileReader();
                             reader.onerror = function () { reject(new Error(T('参考ファイルを読み込めません'))); };
                             reader.onload = function () {
@@ -2648,6 +2821,7 @@ var EDGE_VOICE_POOL = {
                             };
                             reader.readAsDataURL(file);
                         });
+                        references[r].url = normalizeReferenceDataUrl(dataUrl, references[r].fmt);
                     }
                     delete references[r].file;
                 }
@@ -2677,6 +2851,17 @@ var EDGE_VOICE_POOL = {
             generateAudio: !!(($('dscDbVidAudio') || {}).checked),
             model: model
         };
+        // 整个请求体不超过 64MB（图片与音频共用；Base64 会使体积膨胀约 1/3）。
+        var bodyText = JSON.stringify(body);
+        var bodyBytes = 0;
+        try { bodyBytes = new Blob([bodyText]).size; } catch (blobErr) { bodyBytes = bodyText.length; }
+        if (bodyBytes > 64 * 1024 * 1024) {
+            setStatus(st, T('⚠️ 参考素材请求体合计约 {0}，超过 64MB 上限（Base64 会使体积膨胀约 1/3）；请减少素材或改用公开 HTTPS URL',
+                fmtSize(bodyBytes)), 'err');
+            S.vidBusy = false;
+            if (btn) btn.disabled = false;
+            return;
+        }
         setStatus(st, T('タスクを作成中…'), 'busy');
         setProgress(6);
         try {
