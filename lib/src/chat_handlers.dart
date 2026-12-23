@@ -1307,6 +1307,57 @@ String dsSanitizeTranslatedMarkdown(String raw) {
   return s.trim();
 }
 
+// ------------------------------------------------------------
+// /api/ds-chat/translate の翻訳チャンネル（2 つから選択）
+//   db = 豆包大模型维度（火山方舟 /chat/completions）
+//   ds = DeepSeek 维度（公式 api.deepseek.com）
+// ------------------------------------------------------------
+/// 豆包大模型维度で翻訳するときのモデル ID。
+const String DS_TRANSLATE_MODEL_DB = 'deepseek-v4-1-flash-1214-261214';
+
+/// DeepSeek 维度で翻訳するときのモデル ID。
+const String DS_TRANSLATE_MODEL_DS = 'deepseek-flash';
+
+/// "db" / "doubao" / "ark" → 豆包维度、"ds" / "deepseek" / "official" → DeepSeek 维度。
+/// 未知の値は '' を返す。
+String dsNormTranslateDim(String raw) {
+  final d = raw.trim().toLowerCase();
+  if (d == DS_DIM_DB ||
+      d == 'doubao' ||
+      d == 'ark' ||
+      d == 'volc' ||
+      d == 'volcano') {
+    return DS_DIM_DB;
+  }
+  if (d == DS_DIM_DS ||
+      d == 'deepseek' ||
+      d == 'official' ||
+      d == 'deepseek-official') {
+    return DS_DIM_DS;
+  }
+  return '';
+}
+
+/// リクエストから翻訳チャンネルを決める。
+/// ・dim（推奨）／provider・source（旧クライアント互換）／model からの逆引き
+/// どれも無ければ '' を返し、呼び出し側で従来どおり豆包（方舟）にフォールバックする。
+String dsTranslateDimFromBody(Map<String, dynamic> body) {
+  var d = dsNormTranslateDim(mStr(body, 'dim'));
+  if (d.isNotEmpty) return d;
+  d = dsNormTranslateDim(mStr(body, 'provider'));
+  if (d.isNotEmpty) return d;
+  d = dsNormTranslateDim(mStr(body, 'source'));
+  if (d.isNotEmpty) return d;
+  final m = mStr(body, 'model').trim().toLowerCase();
+  if (m.isEmpty) return '';
+  if (m == DS_TRANSLATE_MODEL_DS) return DS_DIM_DS;
+  if (m.startsWith('deepseek-v4-1-flash') ||
+      m.startsWith('deepseek-v4-flash')) {
+    return DS_DIM_DB;
+  }
+  return '';
+}
+
 Future<void> handleDsChatTranslate(HttpRequest req) async {
   final res = req.response;
   if (req.method != 'POST') {
@@ -1326,15 +1377,25 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
     await dsJSONErr(res, 400, '要翻译的文本为空');
     return;
   }
-  // ★ 翻译按钮走火山引擎（方舟）上的 DeepSeek Flash 模型：deepseek-v4-1-flash-261017
-  //   通过 doubao.dart 的 dbChatText 调用方舟 /chat/completions，不再使用 DeepSeek 官方通道。
-  const String translateModel = 'deepseek-v4-1-flash-1214-261214';
+  // ★ 翻訳チャンネルは 2 つから選択できる（body の dim / provider で指定）：
+  //     db = 豆包大模型维度（火山方舟）: deepseek-v4-1-flash-1214-261214
+  //     ds = DeepSeek 维度（公式 API） : deepseek-flash
+  //   dim 未指定なら従来どおり豆包（方舟）へフォールバックする。
+  var dim = dsTranslateDimFromBody(body);
+  if (dim.isEmpty) dim = DS_DIM_DB;
   final dbCfg = getDbConfig();
-  if (dbCfg.apiKey.trim().isEmpty) {
+  final dsCfg = getDsConfig();
+  if (dim == DS_DIM_DB && dbCfg.apiKey.trim().isEmpty) {
     await dsJSONErr(res, 400, '请先设置火山方舟 API Key');
     return;
   }
-  var model = translateModel;
+  if (dim == DS_DIM_DS && dsCfg.apiKey.trim().isEmpty) {
+    await dsJSONErr(res, 400, '请先设置 DeepSeek API Key');
+    return;
+  }
+  // モデルはチャンネルから一意に決まる（クライアントの model 指定は採用しない）。
+  final String model =
+      dim == DS_DIM_DB ? DS_TRANSLATE_MODEL_DB : DS_TRANSLATE_MODEL_DS;
 
   // ★ 一个字符也不破坏 Markdown 的严格提示词
   const systemPrompt = '你是精通 Markdown 的优秀翻译者。将输入文本翻译成指定语言。\n'
@@ -1363,16 +1424,37 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
   // ★ 汇总实际 usage（用于费用显示・不持久化）
   final usageAcc = DsUsageAcc();
   try {
-    final resp = await dbChatTextWithUsage(
-      '',
-      messages,
-      model: model,
-      maxTokens: 8192,
-      temperature: 0.2,
-      timeout: const Duration(seconds: 300),
-    );
-    final out = resp.text;
-    usageAcc.addRaw(RawDsUsage.fromJson(resp.usage));
+    String out;
+    if (dim == DS_DIM_DB) {
+      // 豆包大模型维度：火山方舟 /chat/completions
+      final resp = await dbChatTextWithUsage(
+        '',
+        messages,
+        model: model,
+        maxTokens: 8192,
+        temperature: 0.2,
+        timeout: const Duration(seconds: 300),
+      );
+      out = resp.text;
+      usageAcc.addRaw(RawDsUsage.fromJson(resp.usage));
+    } else {
+      // DeepSeek 维度：公式 API。翻訳に思考は不要なので明示的に disabled を送る
+      // （未対応の上流では callDsChatAPIRaw が 400 を検知して自動で外す）。
+      final r = await callDsChatAPIRaw(
+        dsCfg.apiKey.trim(),
+        model,
+        messages,
+        8192,
+        0.2,
+        false,
+        usageAcc,
+        extraBody: dbThinkingDisableParam(model) ??
+            <String, dynamic>{
+              'thinking': <String, dynamic>{'type': 'disabled'},
+            },
+      );
+      out = r.content;
+    }
     usageAcc.model = model;
     const bool streamed = false;
     final clean = dsSanitizeTranslatedMarkdown(out);
@@ -1398,10 +1480,11 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
     } catch (_) {}
     final usage = usageAcc.snapshot();
     logp(
-        '🌐 翻訳完了: ${runeLen(text)} → ${runeLen(clean)} 文字 (model=$model, stream=$streamed)');
+        '🌐 翻訳完了: ${runeLen(text)} → ${runeLen(clean)} 文字 (dim=$dim, model=$model, stream=$streamed)');
     await dsJSONOk(res, 200, {
       'translation': clean,
       'model': model,
+      'dim': dim,
       'target': target,
       'streamed': streamed,
       'usage': usage?.toJson(),

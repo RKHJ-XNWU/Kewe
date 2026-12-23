@@ -28,6 +28,20 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-23 · 翻译按钮双通道）
+
+### 翻译接口（`/api/ds-chat/translate`）可选豆包大模型维度 / DeepSeek 维度
+
+- 后端（`lib/src/chat_handlers.dart`）：`handleDsChatTranslate` 现在按请求选择通道，请求体 `dim` 取 `db`（豆包大模型维度，火山方舟）或 `ds`（DeepSeek 维度，`api.deepseek.com`），也兼容 `provider` / `source` 两个旧字段与模型名反查（`deepseek-v4-1-flash*` → db、`deepseek-flash` → ds）；三个字段都没有时保持原行为（db）。
+- 两个通道的模型由服务端按通道固定：db = `deepseek-v4-1-flash-1214-261214`，ds = `deepseek-flash`（常量 `DS_TRANSLATE_MODEL_DB` / `DS_TRANSLATE_MODEL_DS`）。客户端的 `model` 只参与反查、不再直接采用，旧缓存前端送来的旧模型串不会导致 400。
+- ds 通道复用 `callDsChatAPIRaw`（非流式），下发 `thinking: disabled`（该上游不支持时由 `callDsChatAPIRaw` 的 400 回退自动摘除），并把 `usage` 写入同一个 `DsUsageAcc`，前端费用行两种通道都照常显示。
+- 密钥分别校验：db 需要方舟 API Key（缺则 400「请先设置火山方舟 API Key」），ds 需要 DeepSeek API Key（缺则 400「请先设置 DeepSeek API Key」）。成功响应新增 `dim` 字段。
+- 前端（`deepseek-chat.js`）：翻译结果块标题行新增通道下拉 `select.dsc-trans-dim`（豆包 `deepseek-v4-1-flash-1214-261214` / DeepSeek `deepseek-flash`），选择写入 `localStorage` 的 `dsc_translate_dim`，之后的翻译按钮沿用；切换通道立即用新通道重翻这条消息（`translateMessage(idx, btn, dim, force)`），失败则把下拉回滚到原通道。翻译按钮的请求改送 `dim`（并继续附 `provider` / `model`）。
+- 样式（`deepseek-chat.css`）：`.dsc-trans-actions` 允许换行，新增 `.dsc-trans-dim` 胶囊样式（最大宽度 58vw）。
+- 六语（`i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js`）：新增「翻訳チャンネル」「豆包 · {0}」2 条 × 6 语言，六语各 2491 条。zh「翻译通道 / 豆包 · {0}」、en「Translation channel / Doubao · {0}」、ko「번역 채널 / 더우바오 · {0}」、ru「Канал перевода / Doubao · {0}」、fr「Canal de traduction / Doubao · {0}」。
+- 缓存版本：`deepseek-chat.js?v=20261223-transdim1`、`deepseek-chat.css?v=20261223-transdim1`、`i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js?v=20261223-transdim1`。
+- 验证：`dart analyze lib/src/chat_handlers.dart` 无问题；`node --check deepseek-chat.js`、`node --check i18n/locales/*-extra.js`、全部 i18n 字典 `node --check` 通过；`python3 tools/i18n_audit.py --quiet` 七项全部通过（六语各 2491 条、键集合零差异、调用点 300 个字面量 274 个去重 197 个缺口 0、重复键 0）；node 运行时按 `index.html` 顺序载入 18 个脚本后，`I18N.t('豆包 · {0}', …)` 六语都返回译文且 `{0}` 被替换为 `deepseek-v4-1-flash-1214-261214`。
+
 ## 最新源码同步（2026-12-23）
 
 ### Seed-Audio 音频生成：请求体上限 128MB，入口六语提示同步
@@ -1038,6 +1052,19 @@ GET /api/ds-chat/context?sessionId=<会话ID>&dim=ds&model=<模型名>
 ```
 
 返回消息数、字符数、估算 tokens、上游 usage、累计 usage、当前输出档位和 1024K 上下文容量。
+
+### 翻译按钮接口（双通道，`/api/ds-chat/translate`）
+
+```http
+POST /api/ds-chat/translate
+Content-Type: application/json
+
+{"text":"...","target":"簡体字中国語（简体中文）","dim":"db"}
+```
+
+- `dim`：`db` = 豆包大模型维度（火山方舟 `deepseek-v4-1-flash-1214-261214`）、`ds` = DeepSeek 维度（`deepseek-flash`）。也接受 `provider` / `source`（`doubao` / `deepseek`）以及按 `model` 反查；三者都不传时走 `db`，与旧行为一致。
+- 响应：`{"translation":"...","model":"...","dim":"db|ds","target":"...","streamed":false,"usage":{...}}`；`usage` 是该次翻译的实测用量，不落库、不写会话历史。
+- 缺密钥：`db` 缺方舟 Key 返回 400「请先设置火山方舟 API Key」；`ds` 缺 DeepSeek Key 返回 400「请先设置 DeepSeek API Key」。
 
 ### 配置接口中的能力字段
 

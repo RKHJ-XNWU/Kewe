@@ -543,7 +543,9 @@
 .dsc-trans-copy-btn:hover { background: #e0f2fe; border-color: #93c5fd; }
 .dsc-trans-copy-btn:active { transform: scale(0.96); }
 .dsc-trans-copy-btn.copied { color: #14507f; background: #dbeafe; border-color: #93c5fd; }
-.dsc-trans-actions { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; }
+.dsc-trans-actions { flex: 0 1 auto; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.dsc-trans-dim { flex: 0 1 auto; max-width: 58vw; padding: 1px 6px; font-size: 0.62rem; font-weight: 600; line-height: 1.6; font-family: inherit; color: #1f7fc4; background: #ecfeff; border: 1px solid #bae6fd; border-radius: 999px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.dsc-trans-dim:focus { outline: none; border-color: #93c5fd; }
 .dsc-trans-speak-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; font-size: 0.66rem; font-weight: 600; line-height: 1.5; color: #7c3aed; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 999px; cursor: pointer; transition: all 0.16s; -webkit-tap-highlight-color: transparent; font-family: inherit; }
 .dsc-trans-speak-btn:hover { background: #ede9fe; border-color: #c4b5fd; }
 .dsc-trans-speak-btn:active { transform: scale(0.96); }

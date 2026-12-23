@@ -593,4 +593,6 @@ I18N.add('en',`
 内容|Content
     ⚠️ ストリームが途中で切れました（通信断）。{0} 字を保持しました。|⚠️ The stream was cut off mid-way (connection lost). Kept {0} characters.
     ⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。|⚠️ The stream was cut off mid-way (connection lost). No content was received.
+    翻訳チャンネル|Translation channel
+    豆包 · {0}|Doubao · {0}
 `);

@@ -593,4 +593,6 @@ I18N.add('fr',`
 内容|Contenu
     ⚠️ ストリームが途中で切れました（通信断）。{0} 字を保持しました。|⚠️ Le flux a été interrompu en cours de route (coupure réseau). {0} caractères conservés.
     ⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。|⚠️ Le flux a été interrompu en cours de route (coupure réseau). Aucun contenu n'a été reçu.
+    翻訳チャンネル|Canal de traduction
+    豆包 · {0}|Doubao · {0}
 `);

@@ -941,6 +941,10 @@
         // ★ 本次发送/续生成所属的维度。在请求发出的那一刻冻结，
         //   避免用户中途切模式后，abort-save 把消息存到错的维度。
         sendDim: 'ds',
+        // ★ 翻訳ボタン（/api/ds-chat/translate）のチャンネル。
+        //    'db' = 豆包大模型维度（deepseek-v4-1-flash-1214-261214）
+        //    'ds' = DeepSeek 维度（deepseek-flash）
+        translateDim: 'db',
         currentModel: 'deepseek-flash', // 安全な既定値。起動後は syncModelFromConfig() バックエンド設定で上書き
         enableTools: false,
         renderedStart: 0,
@@ -9762,6 +9766,40 @@
             '</div>';
     }
 
+    // ============================================================
+    // ★ 翻訳チャンネル（2 つから選択）
+    //     db = 豆包大模型维度（火山方舟）: deepseek-v4-1-flash-1214-261214
+    //     ds = DeepSeek 维度（公式 API） : deepseek-flash
+    //   選択は localStorage に保存し、以降の翻訳ボタンにも引き継ぐ。
+    // ============================================================
+    var DSC_TRANS_DIM_KEY = 'dsc_translate_dim';
+    var DSC_TRANS_DIM_MODELS = {
+        db: 'deepseek-v4-1-flash-1214-261214',
+        ds: 'deepseek-flash'
+    };
+    function dscNormTransDim(v) {
+        var d = String(v == null ? '' : v).trim().toLowerCase();
+        if (d === 'db' || d === 'doubao' || d === 'ark') return 'db';
+        if (d === 'ds' || d === 'deepseek' || d === 'official') return 'ds';
+        // モデル名からも逆引き（dim を返さない旧バックエンドでも実体と表示がズレない）
+        if (d.indexOf('deepseek-v4-1-flash') === 0 || d.indexOf('deepseek-v4-flash') === 0) return 'db';
+        if (d.indexOf('deepseek-flash') === 0) return 'ds';
+        return '';
+    }
+    function dscTransDim() {
+        var d = '';
+        try { d = localStorage.getItem(DSC_TRANS_DIM_KEY) || ''; } catch (e) {}
+        d = dscNormTransDim(d) || dscNormTransDim(state.translateDim) || 'db';
+        state.translateDim = d;
+        return d;
+    }
+    function dscSetTransDim(v) {
+        var d = dscNormTransDim(v) || 'db';
+        state.translateDim = d;
+        try { localStorage.setItem(DSC_TRANS_DIM_KEY, d); } catch (e) {}
+        return d;
+    }
+
     // 翻訳ブロックの中身（Markdown 本文 + 最下部の料金行）
     function dscTransBoxHtml(m) {
         if (!m || !m._translation) return '';
@@ -9774,9 +9812,17 @@
         // ★ 読み上げとコピーは同じ原文を使う。
         //    b64 は 1 回だけエンコードして両ボタンで共有する（二重エンコードは無駄）
         var rawB64 = b64EncodeUnicode(String(m._translation));
+        // ★ 翻訳チャンネルの選択（切替は msgsWrap の change ハンドラが受けて翻訳し直す）
+        var dimNow = dscNormTransDim(m._translationDim) || dscTransDim();
+        var dimSel = '<select class="dsc-trans-dim" title="' + dscT('翻訳チャンネル') + '">' +
+            '<option value="db"' + (dimNow === 'db' ? ' selected' : '') + '>' +
+            dscT('豆包 · {0}', DSC_TRANS_DIM_MODELS.db) + '</option>' +
+            '<option value="ds"' + (dimNow === 'ds' ? ' selected' : '') + '>DeepSeek · ' +
+            DSC_TRANS_DIM_MODELS.ds + '</option>' +
+            '</select>';
         var head = '<div class="dsc-trans-head">' +
             '<span class="dsc-trans-label">' + dscT('翻訳見出し') + '</span>' +
-            '<span class="dsc-trans-actions">' +
+            '<span class="dsc-trans-actions">' + dimSel +
             '<button class="dsc-trans-speak-btn" type="button" title="' + dscT('翻訳を読み上げ') + '"' +
             ' data-raw="' + rawB64 + '">' + dscT('🔊 読み上げ') + '</button>' +
             '<button class="dsc-trans-copy-btn" type="button" title="' + dscT('翻訳をコピー') + '"' +
@@ -9786,15 +9832,20 @@
     }
 
     // ★ AI の返信を中国語（簡体字）へ翻訳する。結果はメッセージ直下のブロックに表示する。
-    async function translateMessage(idx, btnElement) {
+    async function translateMessage(idx, btnElement, dimOverride, force) {
         var m = state.messages[idx];
-        if (!m || !m.content || !m.content.trim()) { toast('翻訳する内容がありません', 'info'); return; }
+        if (!m || !m.content || !m.content.trim()) { toast('翻訳する内容がありません', 'info'); return false; }
         var host = btnElement ? btnElement.closest('.dsc-msg-content') : null;
+        if (!host) {
+            // チャンネル切替などボタン経由でない呼び出しの保険：idx から要素を引く
+            var hostMsg = document.querySelector('.dsc-msg[data-idx="' + idx + '"]');
+            host = hostMsg ? hostMsg.querySelector('.dsc-msg-content') : null;
+        }
         var box = host ? host.querySelector('.dsc-msg-translation') : null;
-        if (!box) { toast('翻訳欄が見つかりません', 'error'); return; }
+        if (!box || !btnElement) { toast('翻訳欄が見つかりません', 'error'); return false; }
 
-        // 既に翻訳済みなら表示／非表示を切り替える
-        if (m._translation) {
+        // 既に翻訳済みなら表示／非表示を切り替える（force=true は再翻訳）
+        if (m._translation && !force) {
             var visible = box.style.display !== 'none' && box.innerHTML !== '';
             if (visible) {
                 box.style.display = 'none';
@@ -9808,9 +9859,11 @@
                 btnElement.classList.add('translated');
                 if (typeof renderMath === 'function') requestAnimationFrame(function () { renderMath(box); });
             }
-            return;
+            return true;
         }
 
+        // ★ 翻訳チャンネル：db=豆包大模型维度 / ds=DeepSeek 维度（どちらも API 側で確定）
+        var tDim = dscNormTransDim(dimOverride) || dscTransDim();
         btnElement.disabled = true;
         btnElement.textContent = '⏳ 翻訳中…';
         try {
@@ -9820,9 +9873,9 @@
                 body: JSON.stringify({
                     text: m.content,
                     target: '簡体字中国語（简体中文）',
-                    // ★ 翻译固定走火山引擎（方舟）通道：deepseek-v4-1-flash-261017
-                    provider: 'doubao',
-                    model: 'deepseek-v4-1-flash-261017'
+                    dim: tDim,
+                    provider: tDim === 'db' ? 'doubao' : 'deepseek',
+                    model: DSC_TRANS_DIM_MODELS[tDim]
                 })
             });
             var data = await res.json().catch(function () { return {}; });
@@ -9841,19 +9894,22 @@
             var tr = (data.translation || '').trim();
             if (!tr) throw new Error('翻訳結果が空でした');
             m._translation = tr;
+            m._translationDim = dscNormTransDim(data.dim) || dscNormTransDim(data.model) || tDim;
             // ★ 料金表示用：この翻訳 1 回分の実測 usage（保存はしない）
             m._translationUsage = data.usage || null;
-            m._translationModel = data.model || state.currentModel;
+            m._translationModel = data.model || DSC_TRANS_DIM_MODELS[tDim];
             box.innerHTML = dscTransBoxHtml(m);
             box.style.display = '';
             btnElement.textContent = '🌐 原文';
             btnElement.title = '翻訳を隠す';
             btnElement.classList.add('translated');
             if (typeof renderMath === 'function') requestAnimationFrame(function () { renderMath(box); });
+            return true;
         } catch (err) {
             console.error('[DSC] 翻訳失敗:', err);
             toast(dscErrText('翻訳に失敗：', err.message), 'error');
             btnElement.textContent = '🌐 翻訳';
+            return false;
         } finally {
             btnElement.disabled = false;
         }
@@ -10338,6 +10394,24 @@
 
         var msgsWrap = $('dscMessages');
         if (msgsWrap) {
+            // ★ 翻訳ブロックのチャンネル切替：選択を保存し、そのメッセージを翻訳し直す
+            msgsWrap.addEventListener('change', function (e) {
+                var selEl = e.target && e.target.closest ? e.target.closest('.dsc-trans-dim') : null;
+                if (!selEl) return;
+                var hostEl = selEl.closest('.dsc-msg');
+                var cIdx = parseInt(hostEl && hostEl.dataset.idx, 10);
+                if (isNaN(cIdx)) return;
+                var cMsg = state.messages[cIdx];
+                if (!cMsg) return;
+                var prevDim = dscNormTransDim(cMsg._translationDim) || 'db';
+                var nextDim = dscSetTransDim(selEl.value);
+                var cBtn = hostEl.querySelector('.dsc-msg-translate-btn');
+                translateMessage(cIdx, cBtn, nextDim, true).then(function (ok) {
+                    // 失敗時は選択を元のチャンネルへ戻す（表示と実体の不一致を防ぐ）
+                    if (ok) return;
+                    try { selEl.value = prevDim; dscSetTransDim(prevDim); } catch (e) {}
+                });
+            });
             msgsWrap.addEventListener('click', function (e) {
                 var sentinel = e.target.closest('.dsc-load-more-sentinel');
                 if (sentinel) { e.stopPropagation(); loadOlderMessages(); return; }
