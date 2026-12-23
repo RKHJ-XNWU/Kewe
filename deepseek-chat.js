@@ -9831,6 +9831,42 @@
         return head + '<div class="dsc-trans-body">' + body + '</div>' + meta;
     }
 
+    // ★ 翻訳 API への POST。チャンネル切替の再試行でも同じ経路を使う。
+    async function dscPostTranslate(text, dim) {
+        var res = await fetch('/api/ds-chat/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                text: text,
+                target: '簡体字中国語（简体中文）',
+                dim: dim,
+                provider: dim === 'db' ? 'doubao' : 'deepseek',
+                model: DSC_TRANS_DIM_MODELS[dim]
+            })
+        });
+        var data = await res.json().catch(function () { return {}; });
+        return { res: res, data: data };
+    }
+
+    // ★ 失敗レスポンスから表示用の文言を取り出す（detail → error → HTTP コード）
+    function dscTransErrMsg(status, data) {
+        if (data && data.error === 'translate_empty') return '翻訳結果が空でした';
+        if (data && data.detail) return String(data.detail);
+        if (data && data.error) return String(data.error);
+        return 'HTTP ' + status;
+    }
+
+    // ★ 豆包（方舟）通道が「使えない」状態か。
+    //   残高不足 403（AccountOverdueError）・キー未設定・上限 などは DeepSeek 通道で再試行する。
+    function dscTransChannelDown(status, msg) {
+        var s = String(msg || '');
+        if (status === 401 || status === 402 || status === 403) return true;
+        if (/\bHTTP\s*(400|401|402|403|404|429)\b/i.test(s)) return true;
+        if (/AccountOverdue|overdue/i.test(s)) return true;
+        if (/火山方舟 API Key/.test(s)) return true;
+        return false;
+    }
+
     // ★ AI の返信を中国語（簡体字）へ翻訳する。結果はメッセージ直下のブロックに表示する。
     async function translateMessage(idx, btnElement, dimOverride, force) {
         var m = state.messages[idx];
@@ -9867,37 +9903,47 @@
         btnElement.disabled = true;
         btnElement.textContent = '⏳ 翻訳中…';
         try {
-            var res = await fetch('/api/ds-chat/translate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: m.content,
-                    target: '簡体字中国語（简体中文）',
-                    dim: tDim,
-                    provider: tDim === 'db' ? 'doubao' : 'deepseek',
-                    model: DSC_TRANS_DIM_MODELS[tDim]
-                })
-            });
-            var data = await res.json().catch(function () { return {}; });
+            var r1 = await dscPostTranslate(m.content, tDim);
+            var res = r1.res, data = r1.data;
+            var fellBack = false;
             if (!res.ok) {
                 // detail があれば技術情報だけ、無ければ error 本文（接頭辞は dscErrText が剥がす）
-                var emsg = 'HTTP ' + res.status;
-                if (data && data.error === 'translate_empty') {
-                    emsg = '翻訳結果が空でした';
-                } else if (data && data.detail) {
-                    emsg = String(data.detail);
-                } else if (data && data.error) {
-                    emsg = String(data.error);
+                var emsg = dscTransErrMsg(res.status, data);
+                // ★ 豆包通道が使えない（403 残高不足 など）→ DeepSeek 通道で自動再試行
+                if (tDim === 'db' && dscTransChannelDown(res.status, emsg)) {
+                    var r2 = await dscPostTranslate(m.content, 'ds');
+                    var tr2 = r2.data ? String(r2.data.translation || '').trim() : '';
+                    if (r2.res.ok && tr2) {
+                        res = r2.res; data = r2.data; fellBack = true;
+                    } else {
+                        throw new Error(emsg);
+                    }
+                } else {
+                    throw new Error(emsg);
                 }
-                throw new Error(emsg);
             }
             var tr = (data.translation || '').trim();
             if (!tr) throw new Error('翻訳結果が空でした');
             m._translation = tr;
-            m._translationDim = dscNormTransDim(data.dim) || dscNormTransDim(data.model) || tDim;
+            m._translationDim = dscNormTransDim(data.dim) || dscNormTransDim(data.model) || (fellBack ? 'ds' : tDim);
             // ★ 料金表示用：この翻訳 1 回分の実測 usage（保存はしない）
             m._translationUsage = data.usage || null;
-            m._translationModel = data.model || DSC_TRANS_DIM_MODELS[tDim];
+            m._translationModel = data.model || DSC_TRANS_DIM_MODELS[m._translationDim];
+            // ★ 豆包通道不可用 → DeepSeek 通道で翻訳できた場合：
+            //   ・事実をトーストで知らせる（残高不足など、ユーザーが直せる原因がある）
+            //   ・選択と実体を一致させる（実際に使えた通道へ切り替える）
+            var switched = fellBack || data.fallback === true ||
+                (dscNormTransDim(data.dim) && dscNormTransDim(data.dim) !== tDim);
+            if (switched) {
+                dscSetTransDim(m._translationDim);
+                // 残高不足（AccountOverdue）だけは理由を明示する（ユーザーが直せる原因）
+                var fbReason = String(data.fallbackReason || '');
+                if (!fbReason && /overdue/i.test(String(emsg || ''))) fbReason = 'account_overdue';
+                var fbKey = fbReason === 'account_overdue'
+                    ? '豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました'
+                    : '豆包チャネルが利用できないため、DeepSeek チャネルに自動で切り替えて翻訳しました';
+                toast(dscT(fbKey), 'info');
+            }
             box.innerHTML = dscTransBoxHtml(m);
             box.style.display = '';
             btnElement.textContent = '🌐 原文';

@@ -1358,6 +1358,30 @@ String dsTranslateDimFromBody(Map<String, dynamic> body) {
   return '';
 }
 
+/// 豆包（方舟）翻译通道が「使えない」エラーかを判定する。
+/// ・HTTP 400/401/402/403/404/429（残高不足・キー不正・模型未开通・制限）
+/// ・AccountOverdueError（残高不足）
+/// タイムアウト・5xx は二重待ちになるため回退対象にしない。
+bool dsTranslateShouldFallback(String errText) {
+  final s = errText.toLowerCase();
+  if (s.contains('accountoverdue') || s.contains('overdue')) return true;
+  if (s.contains('欠费')) return true;
+  return RegExp(r'\bhttp\s*(400|401|402|403|404|429)\b').hasMatch(s);
+}
+
+/// 回退理由を短いコードへ正規化する（ログ・UI 表示用）。
+String dsTranslateFallbackReason(String errText) {
+  final s = errText.toLowerCase();
+  if (s.contains('accountoverdue') ||
+      s.contains('overdue') ||
+      s.contains('欠费')) {
+    return 'account_overdue';
+  }
+  final m = RegExp(r'\bhttp\s*(400|401|402|403|404|429)\b').firstMatch(s);
+  if (m != null) return 'http_${m.group(1)}';
+  return 'upstream_error';
+}
+
 Future<void> handleDsChatTranslate(HttpRequest req) async {
   final res = req.response;
   if (req.method != 'POST') {
@@ -1385,17 +1409,24 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
   if (dim.isEmpty) dim = DS_DIM_DB;
   final dbCfg = getDbConfig();
   final dsCfg = getDsConfig();
-  if (dim == DS_DIM_DB && dbCfg.apiKey.trim().isEmpty) {
-    await dsJSONErr(res, 400, '请先设置火山方舟 API Key');
+  final bool hasDbKey = dbCfg.apiKey.trim().isNotEmpty;
+  final bool hasDsKey = dsCfg.apiKey.trim().isNotEmpty;
+  if (!hasDbKey && !hasDsKey) {
+    await dsJSONErr(
+        res,
+        400,
+        dim == DS_DIM_DB ? '请先设置火山方舟 API Key' : '请先设置 DeepSeek API Key');
     return;
   }
-  if (dim == DS_DIM_DS && dsCfg.apiKey.trim().isEmpty) {
+  if (dim == DS_DIM_DS && !hasDsKey) {
     await dsJSONErr(res, 400, '请先设置 DeepSeek API Key');
     return;
   }
   // モデルはチャンネルから一意に決まる（クライアントの model 指定は採用しない）。
-  final String model =
-      dim == DS_DIM_DB ? DS_TRANSLATE_MODEL_DB : DS_TRANSLATE_MODEL_DS;
+  // 豆包通道が使えないときは ds へ切り替えるため、model / servedDim は書き換え可能。
+  var model = dim == DS_DIM_DB ? DS_TRANSLATE_MODEL_DB : DS_TRANSLATE_MODEL_DS;
+  var servedDim = dim;
+  var fallbackReason = '';
 
   // ★ 一个字符也不破坏 Markdown 的严格提示词
   const systemPrompt = '你是精通 Markdown 的优秀翻译者。将输入文本翻译成指定语言。\n'
@@ -1423,37 +1454,64 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
 
   // ★ 汇总实际 usage（用于费用显示・不持久化）
   final usageAcc = DsUsageAcc();
+
+  // DeepSeek 维度（公式 API）。翻訳に思考は不要なので明示的に disabled を送る
+  // （未対応の上流では callDsChatAPIRaw が 400 を検知して自動で外す）。
+  Future<String> translateViaDs() async {
+    final r = await callDsChatAPIRaw(
+      dsCfg.apiKey.trim(),
+      DS_TRANSLATE_MODEL_DS,
+      messages,
+      8192,
+      0.2,
+      false,
+      usageAcc,
+      extraBody: dbThinkingDisableParam(DS_TRANSLATE_MODEL_DS) ??
+          <String, dynamic>{
+            'thinking': <String, dynamic>{'type': 'disabled'},
+          },
+    );
+    return r.content;
+  }
+
   try {
     String out;
     if (dim == DS_DIM_DB) {
-      // 豆包大模型维度：火山方舟 /chat/completions
-      final resp = await dbChatTextWithUsage(
-        '',
-        messages,
-        model: model,
-        maxTokens: 8192,
-        temperature: 0.2,
-        timeout: const Duration(seconds: 300),
-      );
-      out = resp.text;
-      usageAcc.addRaw(RawDsUsage.fromJson(resp.usage));
+      if (!hasDbKey) {
+        // 方舟 Key 未設定 → DeepSeek 通道へ直行（豆包通道は使えない）
+        fallbackReason = 'no_db_key';
+        servedDim = DS_DIM_DS;
+        model = DS_TRANSLATE_MODEL_DS;
+        out = await translateViaDs();
+      } else {
+        try {
+          // 豆包大模型维度：火山方舟 /chat/completions
+          final resp = await dbChatTextWithUsage(
+            '',
+            messages,
+            model: DS_TRANSLATE_MODEL_DB,
+            maxTokens: 8192,
+            temperature: 0.2,
+            timeout: const Duration(seconds: 300),
+          );
+          out = resp.text;
+          if (out.trim().isEmpty) {
+            throw Exception('豆包 API 返回了空响应');
+          }
+          usageAcc.addRaw(RawDsUsage.fromJson(resp.usage));
+        } catch (e) {
+          // ★ 豆包（方舟）通道が使えない（残高不足 403 など）→ DeepSeek 通道で続行。
+          //   DeepSeek Key が無い／二重待ちになるエラーは従来どおり失敗させる。
+          if (!hasDsKey || !dsTranslateShouldFallback(e.toString())) rethrow;
+          logp('⚠️ 豆包翻译通道失败，自动改用 DeepSeek 通道: $e');
+          fallbackReason = dsTranslateFallbackReason(e.toString());
+          servedDim = DS_DIM_DS;
+          model = DS_TRANSLATE_MODEL_DS;
+          out = await translateViaDs();
+        }
+      }
     } else {
-      // DeepSeek 维度：公式 API。翻訳に思考は不要なので明示的に disabled を送る
-      // （未対応の上流では callDsChatAPIRaw が 400 を検知して自動で外す）。
-      final r = await callDsChatAPIRaw(
-        dsCfg.apiKey.trim(),
-        model,
-        messages,
-        8192,
-        0.2,
-        false,
-        usageAcc,
-        extraBody: dbThinkingDisableParam(model) ??
-            <String, dynamic>{
-              'thinking': <String, dynamic>{'type': 'disabled'},
-            },
-      );
-      out = r.content;
+      out = await translateViaDs();
     }
     usageAcc.model = model;
     const bool streamed = false;
@@ -1480,11 +1538,14 @@ Future<void> handleDsChatTranslate(HttpRequest req) async {
     } catch (_) {}
     final usage = usageAcc.snapshot();
     logp(
-        '🌐 翻訳完了: ${runeLen(text)} → ${runeLen(clean)} 文字 (dim=$dim, model=$model, stream=$streamed)');
+        '🌐 翻訳完了: ${runeLen(text)} → ${runeLen(clean)} 文字 (dim=$servedDim, model=$model, stream=$streamed)');
     await dsJSONOk(res, 200, {
       'translation': clean,
       'model': model,
-      'dim': dim,
+      'dim': servedDim,
+      'requestedDim': dim,
+      'fallback': servedDim != dim,
+      if (fallbackReason.isNotEmpty) 'fallbackReason': fallbackReason,
       'target': target,
       'streamed': streamed,
       'usage': usage?.toJson(),

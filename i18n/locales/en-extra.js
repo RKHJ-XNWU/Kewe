@@ -595,4 +595,6 @@ I18N.add('en',`
     ⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。|⚠️ The stream was cut off mid-way (connection lost). No content was received.
     翻訳チャンネル|Translation channel
     豆包 · {0}|Doubao · {0}
+    豆包チャネルが利用できないため、DeepSeek チャネルに自動で切り替えて翻訳しました|Doubao channel unavailable — automatically switched to the DeepSeek channel for translation
+    豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました|Doubao channel unavailable due to an overdue balance — translated via the DeepSeek channel
 `);

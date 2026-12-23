@@ -595,4 +595,6 @@ I18N.add('fr',`
     ⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。|⚠️ Le flux a été interrompu en cours de route (coupure réseau). Aucun contenu n'a été reçu.
     翻訳チャンネル|Canal de traduction
     豆包 · {0}|Doubao · {0}
+    豆包チャネルが利用できないため、DeepSeek チャネルに自動で切り替えて翻訳しました|Canal Doubao indisponible — traduction automatiquement effectuée via le canal DeepSeek
+    豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました|Canal Doubao indisponible (solde impayé) — traduction effectuée via le canal DeepSeek
 `);
