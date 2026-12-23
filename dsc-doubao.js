@@ -1182,6 +1182,12 @@ var EDGE_VOICE_POOL = {
         limitEl.id = 'dscDbAudioGenLimit';
         md.appendChild(limitEl);
 
+        // 请求体整体上限：128MB（Base64 会让参考素材体积膨胀约 1/3）。
+        var bodyHintEl = el('div', 'dsc-db-hint');
+        bodyHintEl.id = 'dscDbAudioGenBodyHint';
+        bodyHintEl.textContent = T('请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）');
+        md.appendChild(bodyHintEl);
+
         md.appendChild(field('オーディオシーンの説明（テキストプロンプト）',
             textarea('dscDbAudioGenPrompt', '例：優しい女性が夜に童話をそっと語り、背景にかすかな虫の声が聞こえる')));
         md.appendChild(field('音声ファイル名（任意）', input('dscDbAudioGenName', 'text', '例：童話')));
@@ -1569,6 +1575,16 @@ var EDGE_VOICE_POOL = {
                     watermark: false
                 };
                 if (targetLang) reqBody.targetLanguage = targetLang;
+                // 请求体整体上限 128MB：本地参考素材以 Base64 内联、体积约膨胀 1/3，
+                // 超限时直接在前端拦下，不让整包打到后端。
+                var seedBodyText = JSON.stringify(reqBody);
+                var seedBodyBytes = 0;
+                try { seedBodyBytes = new Blob([seedBodyText]).size; } catch (blobErr) { seedBodyBytes = seedBodyText.length; }
+                if (seedBodyBytes > 128 * 1024 * 1024) {
+                    setStatus(st, T('⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材',
+                        fmtSize(seedBodyBytes)), 'err');
+                    return;
+                }
                 var d = await api('/seed-audio', {
                     method: 'POST',
                     body: reqBody

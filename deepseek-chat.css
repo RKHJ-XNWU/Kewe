@@ -1296,7 +1296,11 @@ html.dsc-toast-mode-status .dsc-toast.on-dark.error   { background: #7f1d1d; bor
 /* ★ 超长思考链分块：屏幕外的块不参与布局（dscSetThinkContent 生成） */
 .dsc-think-body .dsc-think-chunk {
     content-visibility: auto;
-    contain-intrinsic-size: auto 1200px;
+    /* ★ 1 块 = 4000 字。0.8rem / line-height 1.75 の実測は約 3300〜3600px。
+       1200px の見積もりだと、上の塊が視口に入った瞬間に実寸へ膨れて
+       scrollHeight が 2000px 以上跳ね、scrollTop を貼り直しても
+       「滚一会儿停一下」に見える。実測に近い値にして初回の跳ねを消す。 */
+    contain-intrinsic-size: auto 3400px;
 }
 
 /* コストの高いブラーと影を無効化 */

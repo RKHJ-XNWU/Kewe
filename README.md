@@ -28,6 +28,25 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-23）
+
+### Seed-Audio 音频生成：请求体上限 128MB，入口六语提示同步
+
+- 后端 `/api/doubao/seed-audio`：`handleDbSeedAudio` 的 `readJsonBody` 加上 `limit: dbSeedAudioMaxBodyBytes`（常量 `dbSeedAudioMaxBodyBytes = 128 * 1024 * 1024`）；请求体整体超过 128MB 时直接拒收，返回「请求体超过大小上限」，其余解析失败仍为「无效的请求体」。
+- 前端「豆包オーディオ生成（Seed-Audio）」弹窗（`dsc-doubao.js` 的 `buildAudioGenModal`）：在模型与时长提示下方新增常驻文案 `dscDbAudioGenBodyHint`「请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）」；点击「生成開始」前用 `Blob` 计算 `JSON.stringify(reqBody)` 的字节数（失败回退字符串长度），超过 128MB 直接以状态栏报「⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材」并中止，不发请求。
+- 六语：2 条词条同步写入 `i18n/locales/dsc-doubao.js`（简体中文 / 日本語 / English / 한국어 / Русский / Français），键集合以 ja 为基准对称，`tools/i18n_audit.py` 的六语对称、空译文、占位符检查均通过（当时六语各 2487 条；补齐下一节的 2 条后为 2489 条）。
+- 缓存版本：`dsc-doubao.js?v=20261223-audio128mb1`、`i18n/locales/dsc-doubao.js?v=20261223-audio128mb1`。
+- 验证：`node --check dsc-doubao.js`、`node --check i18n/locales/dsc-doubao.js` 通过；`dart analyze lib/src/doubao.dart` 仅剩 2 条既有 warning（`doubao.dart:4565` deprecation、`doubao.dart:4784` unused_element），本次改动无新增告警；`python3 tools/i18n_audit.py --quiet` 当时除 deepseek-chat.js 的 2 条既有缺口（与本次无关）外全部通过；这两条缺口已在下一节补齐，当前审计 0 项失败。
+
+### 补齐流式断流提示的 2 条六语缺口（i18n_audit 七项全部通过）
+
+- 缺口：`deepseek-chat.js:6550` 与 `deepseek-chat.js:6553` 用 `dscT('…')` 调用的两条断流兜底提示（`⚠️ ストリームが途中で切れました（通信断）。{0} 字を保持しました。`、`⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。`），六语字典（ja / zh / en / ko / ru / fr）此前都没有条目，`tools/i18n_audit.py` 第 6 项报「去重后字面量键 195 个，缺口 2 个」；非日语界面会原样显示日语原文。
+- 修补：在 `i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js` 的 `I18N.add()` 模板末尾各追加 2 条 `原文|译文` 行（共 12 行）；第一条的 `{0}` 占位符六语一致保留，第二条无占位符。译文示例：zh「⚠️ 流式传输中途断开（通信中断）。已保留 {0} 字。」「⚠️ 流式传输中途断开（通信中断）。未收到任何内容。」；en「⚠️ The stream was cut off mid-way (connection lost). Kept {0} characters.」「⚠️ The stream was cut off mid-way (connection lost). No content was received.」；ko / ru / fr 同步补全。
+- 审计：`python3 tools/i18n_audit.py` 七项全部通过（0 项失败）：六语各 2489 条、键集合零差异、假名键未译 0、空译文 0、占位符不符 0、调用点 298 个（字面量 272，非字面量 26）去重字面量键 195 个缺口 0、同语种重复键 0。
+- 静态：六个 `i18n/locales/*-extra.js` 全部 `node --check` 通过。
+- 运行时：node 按 `index.html` 的顺序载入 `i18n/i18n.js` 与 17 个字典文件后逐语种 `I18N.setLang`，`I18N.t(key, 123)` 六语都返回译文且 `{0}` 替换为 `123`，第二条六语都返回译文。
+- 缓存版本：`i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js?v=20261223-i18ngap1`（`index.html` 六处引用同步）。
+
 ## 最新源码同步（2026-12-22）
 
 ### Seedance 参考素材规格：前后端按方舟文档对齐并补齐校验
@@ -136,7 +155,7 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 ## 更早源码同步（2026-12-12）
 
-本文按 GitHub `main` 分支当前源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；当前功能与验证入口以本节及下方对应章节为准，较早的维护记录保留为历史记录。`index.html` 当前的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-seed22turbo1`、`dsc-doubao.js?v=20261216-seed22turbo1`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-seed22turbo1`（六语基础词典）、`i18n/locales/fixes.js?v=20261216-ds1214`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
+本文按 GitHub `main` 分支当时源码核对（2026-12-12 提交，含缓存命中高亮、状态条改注入样式、移除思考中提示、暖米色行内代码标记、吐司双模式五项）；功能与验证入口以文首「最新源码同步」各节为准，较早的维护记录保留为历史记录。`index.html` 当时的缓存版本：`deepseek-chat.css?v=20261212-zoom1`、`deepseek-chat.js?v=20261216-seed22turbo1`、`dsc-doubao.js?v=20261216-seed22turbo1`、`kewe-ui.css?v=20261212-ccgold1`、`i18n/locales/*.js?v=20261216-seed22turbo1`（六语基础词典）、`i18n/locales/fixes.js?v=20261216-ds1214`、`i18n/locales/*-extra.js?v=20261215-i18nfix2`。
 
 ### 流式渲染
 
@@ -904,7 +923,7 @@ DSH_BASE="$PWD" DSH_PORT=9999 ./app
 | `ru` | Русский |
 | `fr` | Français |
 
-语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2425 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
+语言资源位于 `i18n/locales/`。`tools/i18n_audit.py` 统计六种语言各 **2489 条**（主字典 + `-extra` 扩展 + `fixes.js` + 模块级字典合并后的唯一键），六语键集合零差异、空译文 0、占位符不符 0。日语与其他语言一样经过完整查找与校验路径；开发者工具、下载、豆包、PiP 和精确修正词条另由专用字典模块补充。
 
 ```text
 i18n/

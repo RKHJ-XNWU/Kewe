@@ -200,6 +200,12 @@ class Sse {
     res.bufferOutput = false;
     // 客户端断开时立即标记，避免后续写入已关闭的响应
     res.done.then<void>((_) {
+      // ★ 正常終了（done() が先に _ended を立てる）以外で done が来た＝
+      //   客户端が先に切断した。旧実装はここで黙って _closedOver にしており、
+      //   「サーバーのログだけ進み、画面には何も届かない」の無言の失敗になっていた。
+      if (!_ended && !_closedOver) {
+        logp('⚠️ SSE クライアントが先行切断（サーバー側の生成は継続します）');
+      }
       _closedOver = true;
     }).catchError((Object _) {
       _closedOver = true;
@@ -246,10 +252,15 @@ class Sse {
     _pending.clear();
     try {
       res.write(data);
-    } catch (_) {
+    } catch (e) {
       // write 抛异常才是真正的「响应已关闭」
       // （Bad state: StreamSink is bound to a stream）
-      _closedOver = true;
+      // ★ 旧実装はここでも黙って捨てていた。以降の reasoning / content は
+      //   全て破棄されるのにログには何も残らず、原因調査ができない。
+      if (!_closedOver) {
+        _closedOver = true;
+        logp('⚠️ SSE 書き込み失敗（クライアント切断）：以降の reasoning/content は破棄されます — $e');
+      }
       return;
     }
     try {

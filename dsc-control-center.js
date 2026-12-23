@@ -322,11 +322,35 @@
 
     function estimateTextTokens(text) {
         var s = String(text == null ? '' : text);
-        if (!s) return 0;
-        var cjk = (s.match(/[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/g) || []).length;
-        var length = 0;
-        try { length = Array.from(s).length; } catch (e) { length = s.length; }
-        return cjk + Math.ceil(Math.max(0, length - cjk) / 4);
+        var n = s.length;
+        if (!n) return 0;
+        // ★ 旧実装は match() で巨大配列を作り、Array.from() でもう 1 本作っていた。
+        //   55 万字の思考链で 1 回 158ms 実測。これが 500ms ごとに走るため、
+        //   思考链が伸びるほどメインスレッドを周期的に占有し、
+        //   思考パネルの追従スクロールと描画フレームを巻き添えに止めていた
+        //   （＝「自动滚动滚一半就停」「不出字」の一因）。
+        //   推定値なので、長文は前後 2000 字の標本から字種比を出して比例計算する
+        //   （数値の整合は旧実装とほぼ同じ、走査量は 55 万分の 4 千）。
+        function isCjkCode(c) {
+            return (c >= 0x3000 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) ||
+                (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) ||
+                (c >= 0xf900 && c <= 0xfaff);
+        }
+        if (n > 20000) {
+            var head = s.slice(0, 2000);
+            var tail = s.slice(n - 2000);
+            var cjkS = 0;
+            var k;
+            for (k = 0; k < head.length; k++) { if (isCjkCode(head.charCodeAt(k))) cjkS++; }
+            for (k = 0; k < tail.length; k++) { if (isCjkCode(tail.charCodeAt(k))) cjkS++; }
+            var ratio = cjkS / (head.length + tail.length);
+            return Math.round(n * ratio + Math.ceil(n * (1 - ratio) / 4));
+        }
+        var cjk = 0;
+        for (var i = 0; i < n; i++) {
+            if (isCjkCode(s.charCodeAt(i))) cjk++;
+        }
+        return cjk + Math.ceil(Math.max(0, n - cjk) / 4);
     }
 
     function liveSnapshot() {

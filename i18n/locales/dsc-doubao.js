@@ -718,3 +718,29 @@ I18N.add('ja', `查看原图|元画像を開く`);
 I18N.add('ko', `查看原图|원본 보기`);
 I18N.add('ru', `查看原图|Открыть оригинал`);
 I18N.add('fr', `查看原图|Voir l’original`);
+
+// ---- 豆包音频生成（Seed-Audio）请求体上限 128MB（六语） ----
+I18N.add('zh', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材
+`);
+I18N.add('ja', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|リクエストボディ全体は128MB以下にしてください（Base64で約1/3増加）
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ リクエストボディ合計は約{0}で、128MBの上限を超えています（Base64で約1/3増加）。参考素材を減らしてください
+`);
+I18N.add('en', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|The request body as a whole must not exceed 128 MB (Base64 inflates size by about one third)
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ The request body totals about {0}, exceeding the 128 MB limit (Base64 inflates size by about one third); reduce the reference media
+`);
+I18N.add('ko', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|요청 본문 전체는 128MB를 넘을 수 없습니다(Base64로 약 1/3 증가)
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ 요청 본문 합계가 약 {0}로 128MB 한도를 초과합니다(Base64로 약 1/3 증가). 참조 자료를 줄이세요
+`);
+I18N.add('ru', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|Тело запроса целиком не должно превышать 128 МБ (Base64 увеличивает объём примерно на треть)
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ Тело запроса — около {0}, что превышает лимит 128 МБ (Base64 увеличивает объём примерно на треть); уменьшите набор материалов
+`);
+I18N.add('fr', `
+    请求体整体不能超过 128MB（Base64 会使体积膨胀约 1/3）|Le corps de la requête dans son ensemble ne doit pas dépasser 128 Mo (l’encodage Base64 gonfle le volume d’environ un tiers)
+    ⚠️ 请求体合计约 {0}，超过 128MB 上限（Base64 会使体积膨胀约 1/3）；请减少参考素材|⚠️ Le corps de la requête totalise environ {0}, au-delà de la limite de 128 Mo (l’encodage Base64 gonfle le volume d’environ un tiers) ; réduisez les médias de référence
+`);

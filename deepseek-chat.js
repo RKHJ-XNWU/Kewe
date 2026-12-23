@@ -4763,15 +4763,13 @@
         }
         if (t.thinkPanelEl && t.thinkPanelEl.classList.contains('open')) {
             var now = (window.performance && performance.now) ? performance.now() : Date.now();
-            // ★ DOM が実際に伸びた直後は必ず貼り付ける（40ms ≒ 2〜3 フレーム）。
-            //   120ms に間引くと、その間に数百〜数千 px 伸びて
-            //   「下に取り残される」感が出る。
-            // ★ 40ms → 90ms：窗口化后单次 reflow 已可控，但仍不应每 2~3 帧就
-            //   读一次 scrollHeight（读它必然强制同步布局）。90ms 视觉上依旧连续。
-            if (forceScroll || !t.lastThinkScrollTs || now - t.lastThinkScrollTs > 90) {
-                t.lastThinkScrollTs = now;
-                dscThinkFollowBottom(t, el, forceScroll);
-            }
+            // ★ 90ms の間引きを廃止した。間引くと 5〜6 フレーム（数百〜数千 px）ぶんを
+            //   置き去りにしてから一気に飛ぶ＝「滚一会儿停一下」に見える。
+            //   dscFlushThinkText はもともと毎フレーム DOM を書き換えているので、
+            //   その直後に scrollHeight を読んで貼り直すコストは同じレイアウト
+            //   パスに相乗りするだけで、追加の強制レイアウトは発生しない。
+            t.lastThinkScrollTs = now;
+            dscThinkFollowBottom(t, el, forceScroll);
         }
         t.thinkFlushedLen = t.reasoningShown.length;
     }
@@ -4871,10 +4869,21 @@
                 t.thinkUserDetached = false;
                 return;
             }
-            // 値が直前に設定したものと同じで、かつ保護時間窓の内側なら
-            // 自分（プログラム）が起こしたスクロール。
-            var sameAsSet = Math.abs(el.scrollTop - (t.thinkScrollSetTop || 0)) < 2;
-            if (sameAsSet && t.thinkScrollGuardUntil && Date.now() < t.thinkScrollGuardUntil) return;
+            // ★ 「scrollTop がプログラム設置値より下（小さい）」ときだけ
+            //   ユーザーが上へ戻したと判定する。
+            //   ／ 旧実装は 200ms の保護時間窓で判定していた。ところが追従を
+            //   毎フレーム貼り直すようになると、その窓は常に「内側」になり、
+            //   ユーザーの本物の上スクロールまで無視して追従で引き戻してしまう。
+            //   ＼ 逆に、窓が切れた後の遅延 scroll イベントは「読んでいる最中」と
+            //   誤判定され、以後 1 度も追従しなくなる（途中で止まる正体）。
+            //   位置の大小だけで見れば両方起きない:
+            //    ・プログラムの追従 / scroll anchoring（内容が伸びる側）
+            //      → scrollTop は設置値以上（大きい方へ）動く → 追従継続
+            //    ・ユーザーの上スクロール → scrollTop は設置値より小さくなる
+            //      → 切り離す
+            //   （scrollHeight が縮んで clamp された場合は gap<=24 側で先に
+            //     追従再開になるので、ここには来ない）
+            if (el.scrollTop >= (t.thinkScrollSetTop || 0) - 2) return;
             t.thinkUserDetached = true;
         }
 
@@ -4901,9 +4910,17 @@
     function startTyper() {
         var t = state.typer;
         if (t.rafId) return;
+        // ★ ループ世代番号：dscKickTyper が古いループを強制引退させるための印。
+        //   rAF は后台で止まり、その間 t.rafId は「未実行コールバックの ID」のまま
+        //   残る。旧実装はそれが非空なので「もう回っている」と誤認し、
+        //   新データ到達時の `if (!t.rafId) startTyper()` も no-op になり、
+        //   復帰後も永久に再開しなかった（＝思考チェーンが止まったまま）。
+        var myLoop = (t.__loopSeq = (t.__loopSeq || 0) + 1);
 
         function tick(ts) {
+            if (t.__loopSeq !== myLoop) return;   // 後継ループに引き継いだ
             t.rafId = null;
+            t.__lastTickAt = Date.now();
             var __tickFinished = false;
             try {
 
@@ -5132,15 +5149,67 @@
                 //   改成缩频重试：异常多时用 120ms 定时器重试，恢复后自动回到 rAF。
             }
             if (!__tickFinished) {
+                if (t.__loopSeq !== myLoop) return;   // 引退済み
                 if (t.__tickErr > 60) {
-                    t.rafId = setTimeout(function () { t.rafId = null; tick(); }, 120);
+                    t.__tickKind = 'timeout';
+                    t.rafId = setTimeout(function () {
+                        if (t.__loopSeq !== myLoop) return;
+                        t.rafId = null;
+                        tick();
+                    }, 120);
                 } else {
+                    t.__tickKind = 'raf';
                     t.rafId = requestAnimationFrame(tick);
                 }
             }
         }
+        t.__tickKind = 'raf';
         t.rafId = requestAnimationFrame(tick);
     }
+
+    // ★ レンダーループ強制復帰（可視性回復 / フレーム停止からの復帰）
+    //   后台では rAF が配信されず、t.rafId だけが「予約済み」のまま残る。
+    //   cancelAnimationFrame でその予約を破棄し、世代番号を進めて古い tick を
+    //   引退させてから新しいループを張り直す。
+    //   （旧実装は visibilitychange の聴取が 1 箇所も無く、復帰しても
+    //     t.rafId が非空なせいで startTyper がすべて no-op になっていた）
+    function dscKickTyper() {
+        var t = state.typer;
+        if (!t) return;
+        if (t.rafId) {
+            try {
+                if (t.__tickKind === 'timeout') clearTimeout(t.rafId);
+                else cancelAnimationFrame(t.rafId);
+            } catch (eKick0) {}
+            t.rafId = null;
+        }
+        t.__loopSeq = (t.__loopSeq || 0) + 1;
+        t.lastTypeTickTs = 0;
+        t.lastThinkTickTs = 0;
+        t.lastRenderTs = 0;
+        t.lastThinkTs = 0;
+        t.lastThinkScrollTs = 0;
+        t.lastScrollTs = 0;
+        if (state.isSending) startTyper();
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) dscKickTyper();
+        });
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('pageshow', function () { dscKickTyper(); });
+        window.addEventListener('focus', function () { dscKickTyper(); });
+    }
+    // 見張り番：可視性イベントが来ない環境（WebView の hidden 判定が張り付く等）
+    // でも 1 秒以内に必ず回し直す。tick が進んでいれば何もしない。
+    // 后台では毎秒 kick しても no-op（rAF は配信されないだけ）なので害はない。
+    setInterval(function () {
+        var t = state.typer;
+        if (!t || !state.isSending) return;
+        if (t.rafId && Date.now() - (t.__lastTickAt || 0) > 1000) dscKickTyper();
+    }, 1000);
 
     // ============================================================
     // ★ ツール可視化の補助
@@ -5828,6 +5897,27 @@
 
         aiMsgEl.dataset.idx = String(idx);
         requestAnimationFrame(function () { renderMath(aiMsgEl); });
+
+        // ★ 確定済み DOM から typer を切り離す。
+        //   后台で rAF が止まったままストリームが終わると、tick は「未実行」のまま
+        //   残っており、復帰後に 1 度だけ走る。そのとき t.thinkBodyEl が新しい
+        //   （dscSetThinkContent が作り直した）DOM を指したままだと、
+        //   dscFlushThinkText が 24,000 字の DOM 窗口で丸ごと上書きし、
+        //   確定済みの思考链が末尾 16,000 字だけになる。
+        //   ここで参照を落としておけば、遅れて走った tick は何も描けない。
+        var tEnd = state.typer;
+        if (tEnd) {
+            tEnd.done = true;
+            tEnd.bubbleEl = null;
+            tEnd.thinkBodyEl = null;
+            tEnd.thinkPanelEl = null;
+            tEnd.thinkLabelEl = null;
+            tEnd.msgEl = null;
+            tEnd.thinkDomChunks = null;
+            tEnd.thinkDomText = '';
+            tEnd.thinkDomBase = 0;
+            tEnd.thinkFlushedLen = -1;
+        }
     }
 
     // ============================================================
@@ -6435,11 +6525,33 @@
                     newIdx = state.messages.length - 1;
                 }
 
-                if (aiMsgEl && dataStream && dataStream.aiMessage) {
+                var dscStreamOk = !!(dataStream && dataStream.aiMessage);
+                if (aiMsgEl && dscStreamOk) {
                     finalizeStreamingMsg(aiMsgEl, dataStream.aiMessage, newIdx,
                         dataStream && dataStream.thinkingTimeMs != null ? dataStream.thinkingTimeMs : null);
                 } else if (aiMsgEl && aiMsgEl.parentNode) {
-                    aiMsgEl.remove();
+                    // ★ 流が done を受け取る前に切れた（回線断・サーバー側 SSE の切断）。
+                    //   旧実装は aiMsgEl.remove() で描画済みの内容ごと消し、その直後に
+                    //   「✅ 生成しました：0 字」と出していた ＝ 画面は空・異常表示なし・
+                    //   サーバーのログだけが進む、という「不出字了」の正体の一つ。
+                    //   届いている分は捨てずに保存・表示し、中断を明示する。
+                    var tBrk = state.typer;
+                    var keptTxt = tBrk ? String(tBrk.contentBuf || '') : '';
+                    var keptRea = tBrk ? String(tBrk.reasoningBuf || '') : '';
+                    if (keptTxt.trim() !== '' || keptRea.trim() !== '') {
+                        try {
+                            await finalizeStoppedStream(aiMsgEl, {
+                                sessionId: state.currentSessionId,
+                                content: content,
+                                fileIds: fileIds,
+                                messageId: ''
+                            });
+                        } catch (eBrk) {}
+                        toast(dscT('⚠️ ストリームが途中で切れました（通信断）。{0} 字を保持しました。', keptTxt.length), 'error');
+                    } else {
+                        aiMsgEl.remove();
+                        toast(dscT('⚠️ ストリームが途中で切れました（通信断）。内容は届きませんでした。'), 'error');
+                    }
                 }
 
                 var sessS = state.sessions.find(function (s) { return s.id === state.currentSessionId; });
@@ -6457,7 +6569,9 @@
                 if (typeof window.dscDoubaoRouteToast === 'function') window.dscDoubaoRouteToast(dataStream);
                 // ★ 旧実装はここで豆包の usage を捨てていたが、現在はバックエンドが
                 //   豆包 2.1-lite の実 usage を返すため、捨てると計費が消える。呼ばない。
-                toast(dscT('✅ 生成しました：{0} 字（{1}）', ((dataStream && dataStream.charCount) || 0).toLocaleString(), ((dataStream && dataStream.model) || state.currentModel)), 'success');
+                if (dscStreamOk) {
+                    toast(dscT('✅ 生成しました：{0} 字（{1}）', ((dataStream && dataStream.charCount) || 0).toLocaleString(), ((dataStream && dataStream.model) || state.currentModel)), 'success');
+                }
             } else {
                 var response = await fetch('/api/ds-chat/send', {
                     method: 'POST',

@@ -357,7 +357,11 @@ class DbThinkSmoother {
     this.sink, {
     this.baseIntervalMs = 16,
     this.minPerTick = 2,
-    this.maxPerTick = 6,
+    // ★ 6 → 24（16ms 一拍なので 375 字/秒 → 1500 字/秒）。
+    //   summary モデルは 1 回で数千字をまとめて吐くことがあり（実測 600ms で
+    //   300〜2000 字）、375 字/秒 では積圧が減らず「思考链が止まったように見える」。
+    //   上限を 24 字/拍に上げて追いつけるようにする。
+    this.maxPerTick = 24,
   });
 
   /// 当前积压字符数
@@ -472,8 +476,14 @@ class DbThinkSmoother {
   /// 还没测到上游节奏时用一个保守默认值（120 字 ≈ 1 秒量），
   /// 这样「第一块就遇到长断流」的场景同样有库存可摊，
   /// 而不是第一块就按最大速率冲完、然后干等。
-  double get _holdBackChars =>
-      _rateSamples == 0 ? 120.0 : _rateCharsPerSec * 1.0;
+  double get _holdBackChars {
+    if (_rateSamples == 0) return 120.0;
+    // ★ 旧実装は EWMA の瞬时レートをそのまま閾値にしていた。短い gap に大きな
+    //   バーストが来た瞬間（例 2000 字 / 250ms → 8000 字/秒）に閾値が数千字と
+    //   なり、その後数秒間ずっと「隔拍 1 字 = 31 字/秒」の慢吐モードへ落ちる。
+    //   在庫として意味のある範囲（60〜240 字）に丸める。
+    return _rateCharsPerSec.clamp(60.0, 240.0).toDouble();
+  }
 
   int get _perTick {
     if (_rateSamples == 0 || _rateCharsPerSec <= 0) {
@@ -485,9 +495,11 @@ class DbThinkSmoother {
     // 本拍该吐多少字 = 上游速率 × 拍长
     var n = (_rateCharsPerSec * baseIntervalMs / 1000.0).round();
     if (n < 1) n = 1;
-    // 积压明显高于「上游 1.2 秒的量」时加速追赶，防止越拖越远
-    final targetBacklog = _rateCharsPerSec * 1.2;
-    if (_queue.length > targetBacklog * 2) {
+    // ★ 発進条件を「上游 1.2 秒の量の 2 倍」から「0.6 秒の量」へ引き下げた。
+    //   旧条件では積压が 1200 字を超えるまで加速しないため、500 字/秒 の上游でも
+    //   常に 1 秒以上遅れたままになり、体感は「思考が追いついてこない」。
+    final targetBacklog = _rateCharsPerSec * 0.6;
+    if (_queue.length > targetBacklog) {
       n = (n * _boost).round();
     }
     if (n > maxPerTick) n = maxPerTick;

@@ -3320,6 +3320,8 @@ Future<void> handleDbTtsStatus(HttpRequest req) async {
 const String DB_SEED_AUDIO_MODEL = 'doubao-seed-audio-1-5-261128';
 const String DB_SEED_AUDIO_V10_MODEL = 'seed-audio-1.0';
 const String DB_OPENSPEECH_BASE = 'https://openspeech.bytedance.com';
+/// Seed-Audio 请求体整体上限：128MB（本地参考素材以 Base64 内联，体积约膨胀 1/3）。
+const int dbSeedAudioMaxBodyBytes = 128 * 1024 * 1024;
 
 /// 调一次 Seed Audio 1.5，把生成结果落盘并返回可播放地址。
 /// [imageDataUrl] 形如 `data:image/png;base64,...`（图片与音频/视频互斥）。
@@ -3694,7 +3696,12 @@ Future<void> handleDbSeedAudio(HttpRequest req) async {
   }
   Map<String, dynamic> body;
   try {
-    body = await readJsonBody(req);
+    // 请求体整体上限 128MB：参考素材以 Base64 内联、体积约膨胀 1/3。
+    body = await readJsonBody(req, limit: dbSeedAudioMaxBodyBytes);
+  } on FormatException catch (e) {
+    await dsJSONErr(res, 400,
+        e.message == '请求体超过大小上限' ? '请求体超过大小上限' : '无效的请求体');
+    return;
   } catch (_) {
     await dsJSONErr(res, 400, '无效的请求体');
     return;
