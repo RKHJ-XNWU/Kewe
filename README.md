@@ -28,13 +28,29 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-23 · 翻译按钮最终形态：默认豆包 → 自动回退 DeepSeek → 双通道皆败才报错）
+
+### 点击翻译按钮无需选通道：默认先走豆包，不可用自动改 DeepSeek，两边都失败才报错
+
+- 既定策略：点翻译按钮不再弹窗询问通道。每次点击先发 `dim=db`（豆包 `deepseek-v4-1-flash-1214-261214`）；服务端判定豆包通道不可用（欠费 403 / Key 未设置 / 4xx）时自动改 `deepseek-flash` 返回译文（`dim=ds`、`requestedDim=db`、`fallback=true`、`fallbackReason=account_overdue`），前端弹六语提示；两条通道都失败才弹六语错误「豆包通道与 DeepSeek 通道均翻译失败：{0}」。
+- 前端（`deepseek-chat.js`）：
+  - 新增 `dscErrDetail(raw)`：把「错误详情 → 当前语言」的清洗从 `dscErrText` 抽出，供双通道失败文案的 `{0}` 复用（≤160 字走字典，超长剥假名 / 汉字）。
+  - 回退成功时**不再改写** `localStorage`：回退只是「这一次」的结果，写进去会让下一次点击跳过豆包，破坏「默认豆包、不行再 DeepSeek」。
+  - 保存键改为 `dsc_translate_dim_v2`，旧键 `dsc_translate_dim` 不再读取（transfallback1 曾把 `ds` 写进旧键，残留值会把默认通道带偏）；只有手动改下拉才会写入 v2 并持久化。
+  - 双通道失败时抛出已本地化的错误（`dscLocalized=true`），`catch` 分支不再二次套「翻訳に失敗：」前缀。
+  - 每条消息的通道实体仍记在 `m._translationDim`（块内下拉按它选中），不影响全局默认。
+- 六语（`i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js`）：新增 2 条 × 6 语言（带 `{0}` 与不带两种），六语各 2495 条。zh「豆包通道与 DeepSeek 通道均翻译失败：{0}」、en「Both the Doubao and DeepSeek channels failed to translate: {0}」、ja「豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました：{0}」、ko「더우바오 채널과 DeepSeek 채널 모두 번역에 실패했습니다: {0}」、ru「Оба канала — Doubao и DeepSeek — не смогли выполнить перевод: {0}」、fr「Les canaux Doubao et DeepSeek ont tous deux échoué à traduire : {0}」。
+- 缓存版本：`deepseek-chat.js` / `deepseek-chat.css` / `i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js` 统一 `?v=20261223-transfallback2`（`index.html` 8 处引用同步）。
+- 验证：`node --check deepseek-chat.js` 与六个 `-extra.js` 通过；`python3 tools/i18n_audit.py` 七项通过（六语各 2495 条、键集合零差异、假名键未译 0、空译文 0、占位符 0、调用缺口 0、重复键 0）；对运行中的 `127.0.0.1:9999`（带真实会话 Cookie）用 `deepseek-chat.js` 原文函数实跑：无保存值时点翻译只发 1 次 `dim=db` → 服务端回退，返回译文「你好，世界。这是一个实时翻译测试。」，toast「豆包通道因账户欠费不可用，已改用 DeepSeek 通道完成翻译」，`localStorage.dsc_translate_dim_v2` 仍为空；第二条消息再次点击仍然先发 `dim=db`；手动选 ds 后只发 `dim=ds` 且无提示；mock 用例 A–E（回退不改写保存值 / 双败六语文案 / 旧键残留不影响默认 / 手动写入 v2 / 显式 ds 失败不回退）全部通过。
+- 生效范围：前端 JS / CSS / 六语字典由服务器按磁盘实时返回（版本号已换，刷新页面即生效）；后端回退逻辑已在运行中的 `app` 内，实测 `dim=db` 返回 `fallback=true`、`fallbackReason=account_overdue`、`dim=ds`。
+
 ## 最新源码同步（2026-12-23 · 翻译按钮 403 自动回退）
 
 ### 翻译按钮 403 的根因（方舟账户欠费）与自动回退 DeepSeek 维度
 
 - 根因复现：带真实会话 Cookie 调 `POST /api/ds-chat/translate`，`dim=db` 返回 502，`detail` 为 `Exception: 豆包 API HTTP 403: The request failed because your account has an overdue balance. Request id: …`（火山方舟 `AccountOverdueError`：当前方舟账户欠费，`deepseek-v4-1-flash-1214-261214` 无法调用）；同一时刻 `dim=ds` 返回 200，`model=deepseek-flash` 并给出译文。即豆包维度不可用是上游账户状态，不是前端参数问题。
 - 后端（`lib/src/chat_handlers.dart`）：`handleDsChatTranslate` 新增自动回退。`db` 通道抛出「通道不可用」类错误（HTTP 400/401/402/403/404/429，或 `AccountOverdueError` / 欠费）且 DeepSeek Key 存在时，自动改用 `deepseek-flash` 重试并照常返回译文；`db` 的方舟 Key 缺失、DeepSeek Key 存在时直接走 `ds`；DeepSeek Key 缺失或超时 / 5xx 不触发回退（避免二次等待）。新增 `dsTranslateShouldFallback`（判定）与 `dsTranslateFallbackReason`（归一化：`account_overdue` / `http_403` / `no_db_key` / `upstream_error`）。成功响应新增 `requestedDim`、`fallback`、`fallbackReason`，`dim`、`model`、`usage`、日志均按实际出结果的通道返回。
-- 前端（`deepseek-chat.js`）：新增 `dscPostTranslate`（统一 POST）、`dscTransErrMsg`（detail → error → HTTP 码）、`dscTransChannelDown`（401/402/403、`HTTP 400/401/402/403/404/429`、`overdue`、方舟 Key 未设置判为通道不可用）。`translateMessage` 在选择豆包（`db`）且命中通道不可用错误时自动以 `dim=ds` 重试一次；成功后显示译文、弹六语提示（欠费使用专用文案），并把下拉与 `localStorage.dsc_translate_dim` 切到实际出结果的通道，避免下次再撞 403；ds 重试仍失败时保留原错误信息。
+- 前端（`deepseek-chat.js`）：新增 `dscPostTranslate`（统一 POST）、`dscTransErrMsg`（detail → error → HTTP 码）、`dscTransChannelDown`（401/402/403、`HTTP 400/401/402/403/404/429`、`overdue`、方舟 Key 未设置判为通道不可用）。`translateMessage` 在选择豆包（`db`）且命中通道不可用错误时自动以 `dim=ds` 重试一次；成功后显示译文、弹六语提示（欠费使用专用文案），并把下拉与 `localStorage.dsc_translate_dim` 切到实际出结果的通道（该行为已被上一节 transfallback2 改为不回写保存值，见上）；ds 重试仍失败时保留原错误信息。
 - 六语（`i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js`）：新增 2 条 × 6 语言，六语各 2493 条。通用回退：zh「豆包通道不可用，已自动切换到 DeepSeek 通道完成翻译」、en「Doubao channel unavailable — automatically switched to the DeepSeek channel for translation」等；欠费专用：zh「豆包通道因账户欠费不可用，已改用 DeepSeek 通道完成翻译」、en「Doubao channel unavailable due to an overdue balance — translated via the DeepSeek channel」等，ja / ko / ru / fr 同步。
 - 缓存版本：`deepseek-chat.js` 与 `i18n/locales/{ja,zh,en,ko,ru,fr}-extra.js` 统一 `?v=20261223-transfallback1`（`index.html` 8 处引用同步）。
 - 验证：`dart analyze lib/src/chat_handlers.dart` 无问题；`node --check deepseek-chat.js` 与六个 `-extra.js` 通过；`python3 tools/i18n_audit.py --quiet` 七项全部通过（六语各 2493 条、键集合零差异、假名键未译 0、空译文 0、占位符 0、调用点 301 字面量 274 去重 197 缺口 0、重复键 0）；对运行中的 `127.0.0.1:9999` 复现：`dim=db` → 502（403 overdue）→ 前端判定命中 → `dim=ds` → 200 译文（`敏捷的棕色狐狸跳过了懒狗。- 项目一 - 项目二`）；node 载入 i18n 字典后 2 条新词条在六语均返回对应译文。
@@ -1078,6 +1094,7 @@ Content-Type: application/json
 - 响应：`{"translation":"...","model":"...","dim":"db|ds","requestedDim":"db|ds","fallback":false,"target":"...","streamed":false,"usage":{...}}`；`usage` 是该次翻译的实测用量，不落库、不写会话历史。
 - 自动回退：`db` 通道因欠费 / 403 / 401 / 402 / 404 / 429 / Key 未设置而不可用、且 DeepSeek Key 存在时，服务端自动改用 `ds`（`deepseek-flash`）返回译文，此时 `dim` 为 `ds`、`requestedDim` 为请求的 `db`、`fallback` 为 `true`，并带 `fallbackReason`（`account_overdue` / `http_403` / `no_db_key` / `upstream_error` 等）。前端在旧后端（只返回 502 + `detail`）时也会按 `detail` 自动重试 `ds`。
 - 缺密钥：`db` 缺方舟 Key 且 `ds` 也缺 DeepSeek Key 时返回 400「请先设置火山方舟 API Key」；`ds` 缺 DeepSeek Key 返回 400「请先设置 DeepSeek API Key」。
+- 前端默认策略：不带 `dim` 的点击先走 `db`，服务端回退后返回 `dim=ds` + `fallback=true`；回退不改写本地保存的通道偏好（`localStorage.dsc_translate_dim_v2`），只有手动改下拉才会持久化。
 
 ### 配置接口中的能力字段
 

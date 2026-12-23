@@ -1417,6 +1417,27 @@
         return out;
     }
 
+    // エラー詳細（見出しを除いた本文）だけを現在言語へ整える。
+    // dscErrText の後半と同じ処理を切り出し、複合メッセージの {0} にも使う。
+    function dscErrDetail(raw) {
+        var detail = raw == null ? '' : String(raw).trim();
+        if (!detail) return '';
+        var isJa = false;
+        var lang = 'zh';
+        try {
+            lang = (window.I18N && window.I18N.getLang && window.I18N.getLang()) || 'zh';
+            isJa = lang === 'ja';
+        } catch (e0) {}
+        if (detail.length <= 160) detail = dscT(detail);
+        if (!isJa) {
+            detail = dscStripKana(detail);
+            if (lang !== 'zh') detail = dscStripHan(detail);
+        }
+        detail = detail.replace(/\s{2,}/g, ' ').trim();
+        detail = detail.replace(/^[\s:：、,，。|]+/, '');
+        return detail;
+    }
+
     // エラー本文を現在言語へ。headKey は辞書に存在する日本語キー。
     function dscErrText(headKey, raw) {
         var s = raw == null ? '' : String(raw).trim();
@@ -1447,16 +1468,7 @@
             break;
         }
 
-        var detail = s;
-        if (detail) {
-            if (detail.length <= 160) detail = dscT(detail);
-            if (!isJa) {
-                detail = dscStripKana(detail);
-                if (lang !== 'zh') detail = dscStripHan(detail);
-            }
-            detail = detail.replace(/\s{2,}/g, ' ').trim();
-            detail = detail.replace(/^[\s:：、,，。|]+/, '');
-        }
+        var detail = dscErrDetail(s);
         var h = dscT(head);
         if (!detail) return h;
         // 既に区切り（空白・コロン）で終わっていれば二重に空けない
@@ -9772,7 +9784,9 @@
     //     ds = DeepSeek 维度（公式 API） : deepseek-flash
     //   選択は localStorage に保存し、以降の翻訳ボタンにも引き継ぐ。
     // ============================================================
-    var DSC_TRANS_DIM_KEY = 'dsc_translate_dim';
+    // ★ 保存先は v2。旧キー dsc_translate_dim は「回退後に ds へ上書きする」実装が
+    //   書いた値が残っていて、豆包優先という既定を壊すため読まない。
+    var DSC_TRANS_DIM_KEY = 'dsc_translate_dim_v2';
     var DSC_TRANS_DIM_MODELS = {
         db: 'deepseek-v4-1-flash-1214-261214',
         ds: 'deepseek-flash'
@@ -9916,7 +9930,14 @@
                     if (r2.res.ok && tr2) {
                         res = r2.res; data = r2.data; fellBack = true;
                     } else {
-                        throw new Error(emsg);
+                        // ★ 豆包も DeepSeek も失敗 → 両通道が駄目だったことを六語で明示する
+                        var emsg2 = r2.res.ok ? '翻訳結果が空でした' : dscTransErrMsg(r2.res.status, r2.data);
+                        var bothDetail = dscErrDetail(emsg2);
+                        var bothErr = new Error(bothDetail
+                            ? dscT('豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました：{0}', bothDetail)
+                            : dscT('豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました'));
+                        bothErr.dscLocalized = true;
+                        throw bothErr;
                     }
                 } else {
                     throw new Error(emsg);
@@ -9931,11 +9952,12 @@
             m._translationModel = data.model || DSC_TRANS_DIM_MODELS[m._translationDim];
             // ★ 豆包通道不可用 → DeepSeek 通道で翻訳できた場合：
             //   ・事実をトーストで知らせる（残高不足など、ユーザーが直せる原因がある）
-            //   ・選択と実体を一致させる（実際に使えた通道へ切り替える）
+            //   ・★ 保存値（localStorage）は書き換えない。回退は「今回だけ」の話で、
+            //     書き換えると次の翻訳が豆包を試さなくなり「既定は豆包・駄目なら DeepSeek」が壊れる。
+            //     このメッセージの実体は m._translationDim が持つ（ブロックの下拉はそれを見る）。
             var switched = fellBack || data.fallback === true ||
                 (dscNormTransDim(data.dim) && dscNormTransDim(data.dim) !== tDim);
             if (switched) {
-                dscSetTransDim(m._translationDim);
                 // 残高不足（AccountOverdue）だけは理由を明示する（ユーザーが直せる原因）
                 var fbReason = String(data.fallbackReason || '');
                 if (!fbReason && /overdue/i.test(String(emsg || ''))) fbReason = 'account_overdue';
@@ -9953,7 +9975,7 @@
             return true;
         } catch (err) {
             console.error('[DSC] 翻訳失敗:', err);
-            toast(dscErrText('翻訳に失敗：', err.message), 'error');
+            toast(err && err.dscLocalized ? err.message : dscErrText('翻訳に失敗：', err.message), 'error');
             btnElement.textContent = '🌐 翻訳';
             return false;
         } finally {

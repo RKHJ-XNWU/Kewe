@@ -597,4 +597,6 @@ I18N.add('fr',`
     豆包 · {0}|Doubao · {0}
     豆包チャネルが利用できないため、DeepSeek チャネルに自動で切り替えて翻訳しました|Canal Doubao indisponible — traduction automatiquement effectuée via le canal DeepSeek
     豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました|Canal Doubao indisponible (solde impayé) — traduction effectuée via le canal DeepSeek
+    豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました：{0}|Les canaux Doubao et DeepSeek ont tous deux échoué à traduire : {0}
+    豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました|Les canaux Doubao et DeepSeek ont tous deux échoué à traduire
 `);
