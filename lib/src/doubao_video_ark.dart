@@ -1877,7 +1877,7 @@ const double dbArkAudioHardMinSec = dbArkAudioHardMinMs / 1000.0;
 ///
 /// 只在「推理模型不是方舟原生 id」或「用户配置的预处理模型被服务端拒绝」
 /// 时兜底使用；正常路径优先复用用户的推理模型，不改变其模型选择。
-const String dbArkAudioPreprocessModel = 'doubao-seed-2-0-lite-260428';
+const String dbArkAudioPreprocessModel = 'doubao-seed-2-1-lite-260915';
 
 /// 是否是方舟原生的模型 / 接入点 id（可以安全地写进预处理字段）。
 ///
@@ -1890,8 +1890,16 @@ bool dbArkLooksLikeArkModel(String model) {
   final m = dbCanonicalModelValue(model).trim().toLowerCase();
   if (m.startsWith('ep-')) return true;
   if (RegExp(r'^doubao-[a-z0-9.-]+-\d{6}$').hasMatch(m)) return true;
+  if (m.contains('seed-evolving') || m.contains('evolving')) return true;
+
+  // DeepSeek‑V4.1‑Flash系列：deepseek开头，同时具备 v4.1 和 flash，1214/1017为可选后缀
+  if (m.startsWith('deepseek') && m.contains('v4.1') && m.contains('flash')) {
+    return true;
+  }
+
   return m.startsWith('doubao-') && dbVideoUnderstandModels.contains(m);
 }
+
 
 /// 解析视频上传时真正要写进 `preprocess_configs.video.model` 的模型。
 ///
