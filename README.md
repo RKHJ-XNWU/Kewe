@@ -28,6 +28,21 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-25 · DeepSeek 维度原生文搜图 / 图搜图）
+
+### DeepSeek 维度接上官方 Search API 的 text_to_image / image_to_image，模型输出的图片前端直接渲染
+
+- 根因：DeepSeek 维度此前收到「文搜图 / 图搜图」意图时，`superSearchTypeForDimension()` 把它强制降级成 `web`，只做文本检索，再往提示词里塞一句「文搜图/图搜图是豆包维度特有功能」，所以 DeepSeek 维度永远拿不到图片。
+- 后端（`lib/src/deepseek_api.dart`）：新增 `deepseekOfficialImageSearch()` —— `POST https://api.deepseek.com/v1/tools/search`，`type=text_to_image`（以文搜图）/ `type=image_to_image`（以图搜图，`image.base64` 或 `image.url` 二选一，本机附件走 base64）；解析 `image.url` / `image.thumbnail_url` / `image.originurl` / `image.image_alt` / `content[].img_url` 为 `DeepSeekImageHit`；失败返回 `ok=false` + 原始错误文本（含 HTTP 状态码），不伪造成功。新增 `deepseekImageSearchContext()`：每条结果直接给 Markdown 图片语法 `![alt](image.url)`，并附「原样保留 Markdown 图片语法、不得改写成文字链接」硬性要求。图片链接是 DeepSeek 图片服务的临时直链（`search-image.deepseeksvc.com/...`，7 天有效，过期 410、失效 404，不透明字符串原样使用），不需要 API Key、不计费。
+- 后端（`lib/src/chat_send.dart`）：DeepSeek 维度检索分支新增 image / visual 处理：`visual` 且本轮带图 → 读附件字节（上限 32MiB，与官方一致）→ `image_to_image`；没图 / 读图失败 / 超上限 → 退回 `text_to_image`；不再把图片意图降级成网页搜索；失败时把错误原文写进上下文要求模型如实说明。原「文搜图/图搜图是豆包维度特有功能」的提示词整段删除。
+- 后端（`lib/src/search_intent.dart`）：`superSearchTypeForDimension()` 不再只对豆包维度放行 `image` / `visual`——同一意图在 DeepSeek 维度返回 `image` / `visual`（豆包走豆包搜索 Global 版，DeepSeek 走官方 Search API），只有 `web` 才落到通用网页搜索。
+- 后端（`lib/src/tools.dart`）：工具模式 `web_search` 的 DeepSeek 分支同样接上图片搜索：`search_type=image` → `text_to_image`；`search_type=visual` + `image_url` / `image_base64` → `image_to_image`；带图未声明类型按图搜图；工具描述改为两个维度都支持文搜文 / 文搜图 / 图搜图。
+- 前端（`deepseek-chat.js`）：新增 `dscIsSearchImageUrl()` —— 识别 DeepSeek 图片直链（`search-image.deepseeksvc.com/image/…`，没有图片扩展名），并把它加进 `mustInline`（`[文字](url)` 链接语法）与 `bareImg`（裸 URL）两条判定：模型即使没按 `![alt](url)` 输出，前端也直接渲染成 `<img>`，不再退化成文字链接。外链统一走 `/api/doubao/search/image?u=...` 代理（实测 `200`，`image/jpeg` 14217 字节 / `image/webp` 12878 字节），`dscImgFallback()` 兜底「查看原图」。
+- 计费：Search API 按成功请求计费（每 1,000 次 5 元），只有 HTTP 200 且 `results` 非空才计费；文本与图片搜索共用账号级 100 QPS。
+- 缓存版本：`deepseek-chat.js?v=20261225-dsimgsearch1`（`index.html` 1 处引用同步）；`deepseek-chat.css` 与六语 `-extra.js` 未改动，版本号不变。
+- 验证：`dart analyze lib/src/deepseek_api.dart lib/src/chat_send.dart lib/src/search_intent.dart lib/src/tools.dart` → `No issues found!`；`node --check deepseek-chat.js` 通过；真实 DeepSeek Search API 探测（现有 DeepSeek Key）：`text_to_image`（count=3、need_content=true）→ HTTP 200 / 3 条，含 `image.url=https://search-image.deepseeksvc.com/image/k1.…`、`thumbnail_url`、`originurl`、`content[]` 图文数组；`image_to_image` + `image.base64`（本机 kewe.png 94371 字节）→ HTTP 200 / 3 条；`image_to_image` + `image.url`（官方文档示例 webp）→ HTTP 200；把 DeepSeek 自己的临时图链当 `image.url` 提交 → HTTP 400 `unsupported image format`（记录：查询图片用附件 base64，不用临时链接）。无头 Chromium 155 带登录 Cookie 加载运行中的 `127.0.0.1:9999` 真实页面，`window.dscRenderMarkdown()` 渲染三组真实 API 图片 Markdown：文搜图 3 张 `390×250 / 600×387 / 600×387`，图搜图 3 张 `1254×1254 / 1024×819 / 1400×1120`，以及「`![alt](url)` / `[文字](url)` / 裸 URL」三种写法各 1 张 —— 三种写法全部渲染成 `<img>` 且加载成功（`complete=true`、`naturalWidth>0`、`src=/api/doubao/search/image?u=…`），运行时异常 0。
+- 生效范围：前端改动由服务器按磁盘实时返回（`deepseek-chat.js` 版本号已换，`index.html` 同步，刷新页面即用，已对运行中的 `127.0.0.1:9999` 实测）；后端 Dart 改动已写入源码并通过静态分析（未编译、未重启，需下次构建 / 重启后生效）。
+
 ## 最新源码同步（2026-12-23 · 翻译按钮最终形态：默认豆包 → 自动回退 DeepSeek → 双通道皆败才报错）
 
 ### 点击翻译按钮无需选通道：默认先走豆包，不可用自动改 DeepSeek，两边都失败才报错
@@ -722,7 +737,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **同传底层稳定性**：采集使用真实 `AudioWorklet`（旧 WebView 回退 `ScriptProcessor`）；断线与握手缓存只保留最新 2 秒，上行按 40ms/1280B 包经 FIFO 节流发送；12 秒 `SessionStarted` 超时、尾音先排空再结束。真实 Chromium 验证默认模式低能量回声静音、持续人声恢复、两段大积压音频均保留、断线重连和 finish 顺序。
 - **超级智能搜索（意图触发，不再逐条强搜）**：DeepSeek 与豆包维度共用同一套六语意图判定。明确“帮我找一下 / 帮我找找 / 查询 / 检索 / 凭什么 / 为什么 / 拿出证据 / 给出依据 / 来源 / 引用”、实时事实、推荐评测等触发搜索；问候、纯定义、创作、代码、普通翻译不搜，也不因“有附件”就自动搜索。总开关为 `DS_SUPER_SEARCH`，旧 `DS_FORCE_WEB_SEARCH` 仅保留兼容并固定为 `false`。
 - **660 条显式关键词 + 65 意图 / 70 规则 + 联网插件强制检索**：新增 `lib/src/super_search_keywords.dart`，中/英/日/韩/俄/法六语各 110 条，共 660 条（去重 611）；`lib/src/search_intent.dart` 提供 65 条意图、70 条六语规则，并接入 `SearchContext` 判断上一轮主题与是否真的检索过。任意命中即触发搜索，“最新 / 查询 / 检索”单独出现也生效，同时仍保留未命中关键词的普通闲聊不乱搜。显式调用抖音百科、墨迹天气、头条图文时强制真实检索；`抖音百科：`、`抖音百科检索：`、`墨迹天气`、`头条图文：` 等前缀（含无“检索”短写、英文别名、方括号）都会映射到 `douyin/moji/toutiao` 信源，不受普通意图排除规则与信源开关拦截；手写前缀优先于插件按钮。
-- **搜索维度能力边界**：两个维度都支持网页检索；**文搜图 `image`、图搜图 `visual` 仍是豆包维度特有**。带图说“找相似/同款/帮我找找”走 visual，无图说“文字搜索图片/找几张图”走 image；DeepSeek 收到同类意图只执行自己的网页搜索，不调用豆包原生图片搜索。
+- **搜索维度能力边界**：两个维度都支持网页检索 / 文搜图 `image` / 图搜图 `visual`（2026-12-25 起 DeepSeek 维度也原生支持）。带图说“找相似/同款/帮我找找”走 visual，无图说“文字搜索图片/找几张图”走 image；豆包维度走豆包搜索 Global 版（`image` / `visual`），DeepSeek 维度走官方 Search API（`text_to_image` / `image_to_image`），互不串通道。
 - **每次请求最多预检索一次**：主流程按搜索维度而不是模型通道执行，新增 `searchPrehandled/superSearchHandled` 阻止流式工具、非流式工具和旧前缀兜底重复搜索。Key 缺失或上游失败不堵死对话，会明确要求模型如实说明未能联网核对；工具模式仍可在检索后继续 fetch 正文。
 - **回归证据**：`tool/super_search_rules_test.dart` 覆盖 1423 项断言，逐项验证 660 条关键词表（泛时间词需配合新闻/天气/价格等外部对象）、去重 611、65 条意图/70 条规则、三类插件短前缀（含 `抖音百科检索：`）与真实信源白名单、手写前缀优先于插件按钮、上下文追问与负向门控；`tool/search_intent_test.dart` 保持 55 项回归全通过；`tool/ast_frontend_test.js` 覆盖 35 项，包括同一句修订不重复显示、晚到修订不另起一行、短句重译只保留一版、不吞麦克风、**不再压低译文（2.1 底增益）**、`同传传译 → 同声传译` 吞字修复、长句尾部不裁切、弱语音增益、句首预滚、短停顿桥接、真实停顿实时直通、中英文合句、大积压不取消音频、23 语种×6 界面语言，以及“叹气/呼吸绝不触发压低、也不提示说话”“试探性压低 1.5 秒拿不到上游原文就恢复音量”“只有上游 SourceSubtitle 才算确认说话”；`tool/i18n_search_progress_test.js` 校验联网搜索思考链 7 条文案六语齐全；`tool/ast_recovery_integration_test.dart` 用真实 WebSocket mock 上游验证「断开→同连接恢复→第二条上游会话」（运行：`KEWE_AST_UPSTREAM=ws://127.0.0.1:19876 dart run tool/ast_recovery_integration_test.dart`）；`tool/realtime_video_i18n_test.js` 10 项覆盖字幕上移、全透明、无模糊、顶部遮罩透明度、媒体音量与后台音频脉冲；`tool/src_card_regression_test.js` 覆盖 15 项来源卡片回归（折叠不重绘、保留用户折叠态、刷新不复活、插件不配图）；`tool/ast_frontend_test.js` 扩到 35 项，新增音色/语速 URL、计费取最大值、跨段重复两句、晚到修订仍合并、播报期上行门控与 200ms 尾音；`tool/ast_frame_test.dart` 7 项覆盖二进制帧，`tool/ast_params_test.dart` 25 项覆盖音色白名单、语速钳位、TTS 资源 ID 映射与负语速的 10 字节 varint 编码，`tool/search_status_test.js` 2 项守住“没搜到事件就不写正在搜索”，`tool/i18n_ast_panel_test.js` 校验面板 8 条文案六语零缺失；`tool/termux_keepalive_test.js` 断言通话保活只持有 wake lock、不再创建 Termux:API 通知，避免通话中额外响铃；`tool/duplex_audio_test.js` 验证语音通话零增益监听、温和限峰与 45ms 调度。
 - **多语言全面复查（2026-12-03）**：登录页 `?lang=` 六语、主界面、设置与模型自动路由、同传、视频通话、论坛、单词本、公告面板的运行时 DOM 扫描均为 **0** 条中文/日文残留（登录页品牌 `KEWE / 聚维` 除外）；完整词典 2308 条六语键集合一致，`en/ko/ru/fr` 值中无汉字/假名；登录页首屏语言与模型路由动态文案已补 `?lang=` / `mrT()` 修复；同传面板中文提示误填英文整句的问题已修正，`i18n_ast_panel_test` 新增值语言断言。`missingReport` 剩余项仅为 `＋` 符号与英文模型 ID，属符号/专有名词，不翻译。
@@ -776,7 +791,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 | 对话 | 流式输出、深度思考、会话管理、历史消息、跨会话引用、消息搜索 |
 | 模型 | DeepSeek 官方接口、豆包 / 火山方舟、预设与自定义对话模型 |
 | 输出控制 | 四档全局最大输出、1024K 应用上下文窗口、实时上下文统计 |
-| 搜索 | 豆包搜索 Global 版（独立 API Key，文搜文/文搜图/图搜图，500 次/月免费） |
+| 搜索 | 豆包搜索 Global 版（独立 API Key，文搜文/文搜图/图搜图，500 次/月免费）；DeepSeek 官方 Search API（文本 / text_to_image / image_to_image） |
 | 多模态 | 图片、音频、视频理解与生成；具体能力取决于所配置的上游模型 |
 | 语音 | 语音识别、语音合成、实时语音相关模块 |
 | 翻译 | 消息翻译、机器翻译、术语表与六语界面 |
@@ -813,7 +828,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 | 维度 | 联网搜索通道 | Key |
 | --- | --- | --- |
 | 豆包 `db` | 豆包搜索 Global 版 `https://open.feedcoopapi.com/search_api/global_search` | 设置 → 豆包設定 → 豆包搜索 API Key |
-| DeepSeek `ds` | DeepSeek 官方搜索 | 原有 DeepSeek Key，行为不变 |
+| DeepSeek `ds` | DeepSeek 官方 Search API `https://api.deepseek.com/v1/tools/search`（`text` / `text_to_image` / `image_to_image`） | 原有 DeepSeek Key |
 
 - **以文搜文**：`SearchType=web`，返回网页标题、URL、Host、文本摘要与文中图片。
 - **以文搜图**：`SearchType=image`，返回图片结果与图片 URL。
@@ -821,6 +836,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 - **计费**：火山账号每月 500 次免费（Global/Custom 共用），超出 Global 版 web 搜索 **0.020 元/次**，按量日结。
 - **失败策略**：Key 缺失、鉴权失败、额度/参数错误均以明确错误返回；豆包维度不会回退到 DeepSeek 搜索，也不会偷偷附加方舟 `web_search_options` 造成双重计费。
 - **官方文档**：[融合信息搜索 Global 版](https://docs.volcengine.com/docs/networked-search/doubao-search-global-edition?lang=zh)、[产品介绍](https://docs.volcengine.com/docs/networked-search/online-search-product-introduction?lang=zh)。
+- **DeepSeek 维度（2026-12-25 起）**：同一套意图的 `image` / `visual` 不再降级——`text_to_image`（以文搜图）与 `image_to_image`（以图搜图，`image.base64` 或 `image.url`）由 DeepSeek 官方 Search API 原生返回 `image.url` / `image.thumbnail_url` 临时直链（7 天有效、过期 410），前端走 `/api/doubao/search/image?u=` 代理直接 `<img>` 渲染。
 
 ## 同声传译 AST 2.0
 

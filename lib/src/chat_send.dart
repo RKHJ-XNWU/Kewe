@@ -1528,8 +1528,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   final dbSearchMode = searchIntent.mode;
 
   // ★★ 超级智能搜索：两个维度共用意图，只按意图触发一次。
-  //   豆包维度支持 web/image/visual；DeepSeek 维度只走自己的网页搜索，
-  //   文搜图、图搜图仍是豆包维度特有，不跨维度调用。
+  //   两个维度都支持 web / image / visual：豆包走豆包搜索 Global 版，
+  //   DeepSeek 走官方 Search API（text / text_to_image / image_to_image）。
   if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow) {
     superSearchHandled = true;
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
@@ -1583,19 +1583,62 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       doubaoDimension: false,
       mode: dbSearchMode,
     );
-    try {
-      final ctx = await buildWebSearchContext(contextualSearchQuery);
-      if (ctx.isNotEmpty) userPrompt += ctx;
-      if (dbSearchMode == 'image' || dbSearchMode == 'visual') {
-        userPrompt += '\n\n【搜索维度说明】文搜图/图搜图是豆包维度特有功能；'
-            '当前 DeepSeek 维度已按相同用户意图执行网页搜索，'
-            '不得声称调用了豆包原生图片搜索。';
+    if (searchType == 'image' || searchType == 'visual') {
+      // ★ DeepSeek 官方 Search API 原生图搜（2026-12-25）：
+      //   text_to_image（以文搜图）/ image_to_image（以图搜图）。
+      //   visual 且本轮带图 → 读第一张附件的字节，按 image.base64 提交；
+      //   读图失败 / 超过 32MiB → 退回 text_to_image，绝不静默变成网页搜索。
+      Uint8List? dsQueryImage;
+      if (searchType == 'visual' && fileCtx.imageFileIds.isNotEmpty) {
+        final meta = getDsFileMeta(fileCtx.imageFileIds.first);
+        if (meta != null && meta.relPath.isNotEmpty) {
+          try {
+            final f = File('$DSFilesBlobDir/${meta.relPath}');
+            if (f.existsSync()) {
+              final bytes = await f.readAsBytes();
+              if (bytes.isEmpty) {
+                logp('⚠️ DeepSeek 图搜图：查询图片为空，退回文搜图');
+              } else if (bytes.length > 32 * 1024 * 1024) {
+                logp('⚠️ DeepSeek 图搜图：图片 ${bytes.length} 字节超过 32MiB 上限，退回文搜图');
+              } else {
+                dsQueryImage = bytes;
+              }
+            }
+          } catch (e) {
+            logp('⚠️ DeepSeek 图搜图读取图片失败: $e');
+          }
+        }
       }
-      logp('🔍 DeepSeek 超级智能搜索：type=$searchType，原始意图=$dbSearchMode');
-    } catch (e) {
-      logp('⚠️ DeepSeek 超级智能搜索失败: $e');
-      userPrompt += '\n\n【本轮 DeepSeek 网页检索失败：$e。'
-          '请明确告知用户本次未能联网核对。】';
+      final dsImageType =
+          dsQueryImage == null ? 'text_to_image' : 'image_to_image';
+      final sr = await deepseekOfficialImageSearch(
+        cfg.apiKey,
+        searchType: dsImageType,
+        query: contextualSearchQuery,
+        imageBytes: dsQueryImage,
+        count: dsImageSearchCountDef,
+        oriQuestion: content,
+      );
+      if (!sr.ok) {
+        logp('⚠️ DeepSeek 图片搜索失败（$dsImageType）：${sr.error}');
+        userPrompt += '\n\n【本轮 DeepSeek 图片检索失败：${sr.error}。'
+            '请用已有知识回答，并明确告知用户本次未能联网核对图片。】';
+      } else {
+        final ctx = deepseekImageSearchContext(sr);
+        if (ctx.isNotEmpty) userPrompt += '\n\n$ctx';
+        logp('🔍 DeepSeek 官方图片搜索（$dsImageType）：'
+            'hits=${sr.hits.length}，原始意图=$dbSearchMode');
+      }
+    } else {
+      try {
+        final ctx = await buildWebSearchContext(contextualSearchQuery);
+        if (ctx.isNotEmpty) userPrompt += ctx;
+        logp('🔍 DeepSeek 超级智能搜索：type=$searchType，原始意图=$dbSearchMode');
+      } catch (e) {
+        logp('⚠️ DeepSeek 超级智能搜索失败: $e');
+        userPrompt += '\n\n【本轮 DeepSeek 网页检索失败：$e。'
+            '请明确告知用户本次未能联网核对。】';
+      }
     }
   }
 

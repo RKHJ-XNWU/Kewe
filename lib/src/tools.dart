@@ -1297,9 +1297,10 @@ List<Map<String, dynamic>> buildDsTools() {
         objSchema({'url': str('链接'), 'description': str('描述')}, ['url'])),
     fnTool(
         'web_search',
-        '联网搜索（豆包原生搜索，原生支持文搜文 / 文搜图 / 图搜图三种检索）。'
+        '联网搜索（原生支持文搜文 / 文搜图 / 图搜图三种检索）。'
         '豆包维度固定使用豆包搜索 Global 版（独立 API Key，每月 500 次免费，'
-        '超出 0.020 元/次）；DeepSeek 维度使用 DeepSeek 官方搜索。'
+        '超出 0.020 元/次）；DeepSeek 维度使用 DeepSeek 官方 Search API'
+        '（text / text_to_image / image_to_image，图片返回可渲染直链）。'
         '【强制路由】用户要找图片、看图、搜图、找壁纸/头像/海报/插画/配图/素材、'
         '“长什么样”“来点图”“搜几张”时，必须传 search_type=image（文搜图）；'
         '用户给了图片（URL/Base64）要找相似图或识别图中内容时，必须传 '
@@ -2645,6 +2646,30 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
 
   final cfg = getDsConfig();
   if (cfg.apiKey.isEmpty) return '未配置 DeepSeek API Key';
+  // ★ DeepSeek 官方 Search API 同样原生支持图片搜索：
+  //   search_type=image → text_to_image；给了 image_url / image_base64 →
+  //   image_to_image。显式 search_type 优先；未传时带图即图搜图。
+  var dsType = wantType;
+  if (dsType != 'image' && dsType != 'visual') {
+    dsType = hasImage ? 'visual' : 'web';
+  }
+  if (dsType == 'visual' && !hasImage) dsType = 'image';
+  if (dsType == 'image' || dsType == 'visual') {
+    final bytes = imageB64.isEmpty ? null : _tryB64(imageB64);
+    final useI2I = dsType == 'visual' && (bytes != null || imageUrl.isNotEmpty);
+    final sr = await deepseekOfficialImageSearch(
+      cfg.apiKey,
+      searchType: useI2I ? 'image_to_image' : 'text_to_image',
+      query: query,
+      imageBytes: useI2I ? bytes : null,
+      imageUrl: useI2I ? imageUrl : '',
+      count: count,
+      needContent: needContent,
+      oriQuestion: query,
+    );
+    if (!sr.ok) return 'DeepSeek 图片搜索失败: ${sr.error}';
+    return deepseekImageSearchContext(sr, maxHits: count <= 0 ? 8 : count);
+  }
   try {
     final results =
         await deepseekOfficialSearch(cfg.apiKey, query, count, needContent, query);

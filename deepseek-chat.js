@@ -2743,6 +2743,13 @@
         return null;
     }
 
+    // DeepSeek 官方图片搜索的临时直链（search-image.deepseeksvc.com/image/k1.…）
+    // 没有图片扩展名：靠 host + /image/ 路径识别。模型只贴裸 URL 或写成
+    // [文字](url) 时，下面两处判定靠它把外链直接渲染成 <img>，不退化成文字链接。
+    function dscIsSearchImageUrl(u) {
+        return /^https?:\/\/search-image\.deepseeksvc\.com\/image\//i.test(String(u || '').trim());
+    }
+
     // 搜索结果里的外链图片统一走本机代理：很多 CDN 有防盗链，
     // 浏览器直接加载会显示破图；代理失败时退化成“查看原图”链接。
     function dscImageProxyUrl(u) {
@@ -2899,6 +2906,7 @@
                     // 用户要的是打开就能看到图，不是再点一次链接。
                     var linkText = String(lnk.text || '').trim();
                     var mustInline = /^\/api\/doubao\/search\/image\?/i.test(lnk.url) ||
+                        dscIsSearchImageUrl(lnk.url) ||
                         /\.(png|jpe?g|webp|gif|avif|image)(\?|#|$)/i.test(lnk.url) ||
                         /查看原图|view original|original image|元の画像|원본\s*보기|оригинал|voir l'original/i.test(linkText);
                     if (mustInline) {
@@ -2947,6 +2955,7 @@
                         // 模型偶尔会丢掉 Markdown 图片语法，只留裸图片 URL；
                         // 这里也直接渲染成图片，避免用户还要点链接。
                         var bareImg = /^\/api\/doubao\/search\/image\?/i.test(url) ||
+                            dscIsSearchImageUrl(url) ||
                             /\.(png|jpe?g|webp|gif|avif|image)(\?|#|$)/i.test(url);
                         if (bareImg) out += mdImageHtml(url, '图片');
                         else out += '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + escapeHtml(url) + '</a>';

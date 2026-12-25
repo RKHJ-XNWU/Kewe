@@ -4,8 +4,9 @@
 // DeepSeek 维度与豆包维度共用同一套意图判定：明确查找 / 查询 / 为什么 /
 // 凭什么 / 证据依据来源必须检索；新闻、价格、推荐等外部信息也需要检索；
 // 问候、身份、纯创作、纯代码、普通翻译不浪费搜索额度。
-// 能力边界：web 两个维度都有；image（文搜图）和 visual（图搜图）只属于
-// 豆包维度，DeepSeek 不得越权调用豆包原生图片搜索。
+// 能力边界：web / image（文搜图）/ visual（图搜图）两个维度都支持：
+// DeepSeek 走官方 Search API（text_to_image / image_to_image），
+// 豆包走豆包搜索 Global 版（image / visual）。
 // 判定全部走确定性规则，不额外调用模型、不增加一次模型 API 往返。
 // ============================================================
 
@@ -1567,12 +1568,14 @@ String _imageModeOf(String text, {required bool hasImage}) {
   return '';
 }
 
-/// 维度能力隔离：原生文搜图/图搜图只属于豆包维度。
-/// DeepSeek 维度复用相同意图判定，但最终只走自己的网页搜索。
+/// 维度能力判定：web 两个维度共用；image（文搜图）/ visual（图搜图）
+/// 两个维度都原生支持 —— 豆包走豆包搜索 Global 版（image / visual），
+/// DeepSeek 走官方 Search API（text_to_image / image_to_image）。
+/// 任何维度都不再把图片意图静默降级成网页搜索。
 String superSearchTypeForDimension({
   required bool doubaoDimension,
   required String mode,
 }) {
-  if (doubaoDimension && (mode == 'image' || mode == 'visual')) return mode;
+  if (mode == 'image' || mode == 'visual') return mode;
   return 'web';
 }

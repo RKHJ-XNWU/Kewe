@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'db_limits.dart';
 import 'doubao.dart';
@@ -1567,6 +1568,248 @@ Future<List<WebSearchResult>> deepseekOfficialSearch(String apiKey,
   }
   if (results.isEmpty) throw Exception('DeepSeek 官方搜索没有返回结果');
   return results;
+}
+
+
+// ------------------------------------------------------------
+// DeepSeek 官方 Search API · 图片搜索（文搜图 / 图搜图）
+//   · type=text_to_image ：用文本搜图片（query 必填）
+//   · type=image_to_image：用图片搜图片（image.base64 或 image.url 二选一）
+//
+// 响应里的 image.url / image.thumbnail_url 是 DeepSeek 图片服务的临时直链：
+// 不需要 API Key、不计费，可直接写进前端 <img>（7 天有效，过期 410、失效 404）；
+// 链接是不透明字符串，原样使用，不要解析或改写。
+// ------------------------------------------------------------
+const int dsImageSearchCountDef = 10;
+
+class DeepSeekImageHit {
+  final String title;
+  final String pageUrl;
+  final String siteName;
+  final String imageUrl;
+  final String thumbnailUrl;
+  final String originUrl;
+  final String alt;
+  final String snippet;
+  final String summary;
+  final List<String> contentImages;
+  final double rerankScore;
+  final String date;
+  final int authority;
+
+  const DeepSeekImageHit({
+    this.title = '',
+    this.pageUrl = '',
+    this.siteName = '',
+    this.imageUrl = '',
+    this.thumbnailUrl = '',
+    this.originUrl = '',
+    this.alt = '',
+    this.snippet = '',
+    this.summary = '',
+    this.contentImages = const <String>[],
+    this.rerankScore = 0,
+    this.date = '',
+    this.authority = -1,
+  });
+}
+
+class DeepSeekImageSearchOutcome {
+  final bool ok;
+  final String searchType;
+  final String query;
+  final List<DeepSeekImageHit> hits;
+  final String error;
+  final int httpStatus;
+
+  const DeepSeekImageSearchOutcome({
+    required this.ok,
+    required this.searchType,
+    this.query = '',
+    this.hits = const <DeepSeekImageHit>[],
+    this.error = '',
+    this.httpStatus = 0,
+  });
+}
+
+double _dsNumOf(dynamic v) {
+  if (v is num) return v.toDouble();
+  if (v is String) return double.tryParse(v) ?? 0;
+  return 0;
+}
+
+int _dsIntOf(dynamic v, [int def = -1]) {
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  if (v is String) return int.tryParse(v) ?? def;
+  return def;
+}
+
+String _dsImageAlt(String raw, String fallback) {
+  var a = raw.replaceAll(RegExp(r'[\r\n\[\]]+'), ' ').trim();
+  if (a.isEmpty) a = fallback.replaceAll(RegExp(r'[\r\n\[\]]+'), ' ').trim();
+  if (a.isEmpty) a = '搜索结果图片';
+  if (a.length > 120) a = a.substring(0, 120);
+  return a;
+}
+
+/// DeepSeek 官方图片搜索。
+///
+/// [searchType] 取 `text_to_image`（文搜图）或 `image_to_image`（图搜图）；
+/// 图搜图传 [imageBytes]（转 Base64 → image.base64）或 [imageUrl] 二者之一。
+/// 任何失败都返回 `ok=false` 并保留原始错误文本，绝不伪造成功。
+Future<DeepSeekImageSearchOutcome> deepseekOfficialImageSearch(
+  String apiKey, {
+  required String searchType,
+  String query = '',
+  Uint8List? imageBytes,
+  String imageUrl = '',
+  int count = dsImageSearchCountDef,
+  bool needContent = false,
+  String oriQuestion = '',
+}) async {
+  final key = apiKey.trim();
+  final type = searchType.trim().toLowerCase();
+  final q = truncateSearchQuery(query.trim());
+  DeepSeekImageSearchOutcome fail(String msg, [int status = 0]) =>
+      DeepSeekImageSearchOutcome(
+          ok: false,
+          searchType: type,
+          query: q,
+          error: msg,
+          httpStatus: status);
+
+  if (type != 'text_to_image' && type != 'image_to_image') {
+    return fail('不支持的图片搜索类型：$searchType（仅 text_to_image / image_to_image）');
+  }
+  if (key.isEmpty) return fail('未配置 DeepSeek API Key');
+  if (type == 'text_to_image' && q.isEmpty) return fail('文搜图需要 query');
+  var c = count;
+  if (c <= 0) c = dsImageSearchCountDef;
+  if (c > 50) c = 50;
+
+  final payload = <String, dynamic>{
+    'type': type,
+    'count': c,
+    'need_content': needContent,
+  };
+  if (q.isNotEmpty) payload['query'] = q;
+  if (type == 'image_to_image') {
+    final b64 = imageBytes == null ? '' : base64Encode(imageBytes).trim();
+    final u = imageUrl.trim();
+    if (b64.isNotEmpty) {
+      payload['image'] = <String, dynamic>{'base64': b64};
+    } else if (u.isNotEmpty) {
+      payload['image'] = <String, dynamic>{'url': u};
+    } else {
+      return fail('图搜图需要 image.base64 或 image.url（二选一）');
+    }
+  }
+  final oq = truncateSearchQuery(oriQuestion.trim());
+  if (oq.isNotEmpty) payload['ori_question'] = oq;
+
+  List<int> body;
+  try {
+    body = await dsOfficialHTTPPost(deepseekSearchURL, key, payload);
+  } catch (e) {
+    final text = '$e';
+    final m = RegExp(r'HTTP (\d{3})').firstMatch(text);
+    final status = m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
+    return fail(text, status);
+  }
+
+  Map<String, dynamic> resp;
+  try {
+    resp = asMap(jsonDecode(utf8.decode(body, allowMalformed: true)));
+  } catch (e) {
+    return fail('响应不是合法 JSON：$e');
+  }
+
+  final hits = <DeepSeekImageHit>[];
+  for (final item in asList(resp['results'])) {
+    final m = asMap(item);
+    final img = asMap(m['image']);
+    final u = mStr(img, 'url').trim();
+    final th = mStr(img, 'thumbnail_url').trim();
+    final origin = mStr(img, 'originurl').trim();
+    final main = u.isNotEmpty ? u : (th.isNotEmpty ? th : origin);
+    final title = mStr(m, 'title').trim();
+    final alt = _dsImageAlt(mStr(img, 'image_alt'), title);
+    final imgs = <String>[];
+    for (final part in asList(m['content'])) {
+      final pm = asMap(part);
+      if (mStr(pm, 'type') != 'image') continue;
+      final iu = mStr(pm, 'img_url').trim();
+      if (iu.isEmpty || iu == main || imgs.contains(iu)) continue;
+      if (imgs.length >= 2) break;
+      imgs.add(iu);
+    }
+    var summary = mStr(m, 'summary').trim();
+    if (summary.isEmpty) summary = mStr(m, 'snippet').trim();
+    hits.add(DeepSeekImageHit(
+      title: title,
+      pageUrl: mStr(m, 'url').trim(),
+      siteName: mStr(m, 'site_name').trim(),
+      imageUrl: main,
+      thumbnailUrl: th,
+      originUrl: origin,
+      alt: alt,
+      snippet: mStr(m, 'snippet').trim(),
+      summary: summary,
+      contentImages: imgs,
+      rerankScore: _dsNumOf(m['rerank_score']),
+      date: mStr(m, 'date').trim(),
+      authority: _dsIntOf(m['authority']),
+    ));
+  }
+  return DeepSeekImageSearchOutcome(
+      ok: true, searchType: type, query: q, hits: hits);
+}
+
+String deepseekImageSearchKindLabel(String searchType) =>
+    searchType == 'image_to_image' ? '图搜图' : '文搜图';
+
+/// 把 DeepSeek 官方图片搜索结果整理成模型上下文。
+///
+/// 每条结果直接给出 Markdown 图片语法（`![alt](image.url)`）：图片链接是
+/// DeepSeek 图片服务临时直链，前端会把外链图片走 `/api/doubao/search/image`
+/// 代理后直接 <img> 显示；模型只负责原样输出，不改写成文字链接。
+String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
+    {int maxHits = 8}) {
+  if (!r.ok) return '';
+  final sb = StringBuffer();
+  sb.writeln('【DeepSeek 官方搜索 · ${deepseekImageSearchKindLabel(r.searchType)}】');
+  sb.writeln('query: ${r.query.isEmpty ? '（图片检索）' : r.query}');
+  sb.writeln('说明：以下图片来自 DeepSeek Search API 的实时结果（不是豆包搜索）。'
+      '回答时优先使用这些结果；引用事实时保留来源 URL，不要声称来自其他搜索通道。');
+  if (r.hits.isEmpty) {
+    sb.writeln('（本次没有返回图片结果。若无法回答，请如实说明没有检索到，不要编造来源。）');
+    return sb.toString();
+  }
+  final n = r.hits.length > maxHits ? maxHits : r.hits.length;
+  for (var i = 0; i < n; i++) {
+    final h = r.hits[i];
+    sb.writeln('${i + 1}. ${h.title.isEmpty ? '(无标题)' : h.title}');
+    if (h.pageUrl.isNotEmpty) sb.writeln('   来源页: ${h.pageUrl}');
+    if (h.siteName.isNotEmpty) sb.writeln('   站点: ${h.siteName}');
+    if (h.date.isNotEmpty) sb.writeln('   时间: ${h.date}');
+    if (h.summary.isNotEmpty) {
+      final t =
+          h.summary.length > 900 ? '${h.summary.substring(0, 900)}…' : h.summary;
+      sb.writeln('   摘要: ${t.replaceAll('\n', ' ')}');
+    }
+    if (h.imageUrl.isNotEmpty) {
+      sb.writeln('   图片: ![${h.alt}](${h.imageUrl})');
+    }
+    for (var j = 0; j < h.contentImages.length; j++) {
+      sb.writeln('   正文图: ![${h.alt}](${h.contentImages[j]})');
+    }
+  }
+  sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'
+      '让前端直接显示图片；禁止把图片改写成“查看原图”或其他文字链接，'
+      '禁止改写、截断或重新拼接图片 URL。');
+  if (r.hits.length > n) sb.writeln('……另有 ${r.hits.length - n} 条结果未展开。');
+  return sb.toString();
 }
 
 Future<({String title, String content})> deepseekOfficialFetch(
