@@ -617,7 +617,7 @@
   function togglePin(post) {
     var target = !post.isPinned;
     confirmDialog('📌 ' + (target ? T('ピン留め') : T('ピン留めを解除')),
-      target ? 'この投稿をピン留めしますか？' : 'この投稿のピン留めを解除しますか？',
+      target ? T('この投稿をピン留めしますか？') : T('この投稿のピン留めを解除しますか？'),
       target ? T('ピン留め') : T('ピン留めを解除'))
       .then(function (ok) { if (ok) doAction(post.id, 'pin', target); });
   }
@@ -625,7 +625,7 @@
   function toggleFeature(post) {
     var target = !post.isFeatured;
     confirmDialog('💎 ' + (target ? T('注目') : T('注目を解除')),
-      target ? 'この投稿を注目しますか？' : 'この投稿の注目を解除しますか？',
+      target ? T('この投稿を注目しますか？') : T('この投稿の注目を解除しますか？'),
       target ? T('注目') : T('注目を解除'))
       .then(function (ok) { if (ok) doAction(post.id, 'feature', target); });
   }
@@ -633,7 +633,7 @@
   function toggleBlock(post) {
     var target = !post.isBlocked;
     confirmDialog('🚫 ' + (target ? T('非表示') : T('非表示を解除')),
-      target ? 'この投稿を非表示にしますか？' : 'この投稿の非表示を解除しますか？',
+      target ? T('この投稿を非表示にしますか？') : T('この投稿の非表示を解除しますか？'),
       target ? T('非表示') : T('非表示を解除'))
       .then(function (ok) { if (ok) doAction(post.id, 'block', target); });
   }

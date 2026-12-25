@@ -599,4 +599,10 @@ I18N.add('en',`
     豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました|Doubao channel unavailable due to an overdue balance — translated via the DeepSeek channel
     豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました：{0}|Both the Doubao and DeepSeek channels failed to translate: {0}
     豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました|Both the Doubao and DeepSeek channels failed to translate
+    この投稿をピン留めしますか？|Pin this post?
+    この投稿のピン留めを解除しますか？|Unpin this post?
+    この投稿を注目しますか？|Watch this post?
+    この投稿の注目を解除しますか？|Unwatch this post?
+    この投稿を非表示にしますか？|Hide this post?
+    この投稿の非表示を解除しますか？|Unhide this post?
 `);

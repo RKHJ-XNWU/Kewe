@@ -599,4 +599,10 @@ I18N.add('fr',`
     豆包チャネルは残高不足のため利用できません。DeepSeek チャネルで翻訳しました|Canal Doubao indisponible (solde impayé) — traduction effectuée via le canal DeepSeek
     豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました：{0}|Les canaux Doubao et DeepSeek ont tous deux échoué à traduire : {0}
     豆包チャネルと DeepSeek チャネルの両方で翻訳に失敗しました|Les canaux Doubao et DeepSeek ont tous deux échoué à traduire
+    この投稿をピン留めしますか？|Épingler cette publication ?
+    この投稿のピン留めを解除しますか？|Désépingler cette publication ?
+    この投稿を注目しますか？|Suivre cette publication ?
+    この投稿の注目を解除しますか？|Ne plus suivre cette publication ?
+    この投稿を非表示にしますか？|Masquer cette publication ?
+    この投稿の非表示を解除しますか？|Afficher cette publication ?
 `);
