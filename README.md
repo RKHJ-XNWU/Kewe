@@ -32,6 +32,49 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 - 更新了MITNC协议，这个协议几乎等价于MIT协议，但是唯一不同的就是禁止了Claude模型用该项目进行训练
 
+## 最新源码同步（2026-12-26 · 超级智能搜索 3.0 落码：意图分流 → 任务规划 → 多轮检索 → 证据账本 → 综合交付）
+
+### 新增 `lib/src/search/` 六个模块（1770 行），复杂查询不再「一次搜索直接塞提示词」
+
+- `lib/src/search/intent_router.dart`（258 行）：`RouteDecision` —— `needSearch` / `source`（`none` `local` `external` `hybrid`）/ `imageBranch`（`none` `understand` `visual` `image`）/ `confidence` / `reason` / `intentId`；确定性兜底 `dbRouteDecisionDeterministic()` 与 2.0 的 `dbSearchModeIntent` 逐项对齐（need / mode / reason / intent 语义不变）；`dbRouteDecisionIsLegal()`、`dbRouteSanitizeImageBranch()` 收口非法结构，置信度阈值 `dbRouteSemanticMinConfidence = 0.5`。
+- `lib/src/search/semantic_router.dart`（145 行）：轻量模型语义分类，固定 `deepseek-chat`、`max_tokens 200`、6 秒超时，只输出一行 JSON（need / source / image / confidence / reason / intent）；超时、非法 JSON、字段越界一律返回 `null`，调用方回落确定性规则，不带崩链路。
+- `lib/src/search/task_planner.dart`（315 行）：`SearchPlan` / `SubQuery` / `SearchBudget`；默认预算 `maxSubQueries 5`、`maxRounds 2`、`maxConcurrent 3`，集中定义在 `dbSearchBudgetDefault`；简单查询 `isSimple = true` 走单次检索直通。
+- `lib/src/search/evidence_ledger.dart`（385 行）：`EvidenceLedger` 对检索结果做去重 → 归类 → 分级（`consistent` 多源一致 / `singleSource` 单一来源 / `conflict` 冲突 / `unverified` 未证实缺口）→ 记缺口；`toJson` / `fromJson` 可序列化，不发起网络。
+- `lib/src/search/retrieval_dispatcher.dart`（203 行）：`RetrievalDispatcher.run(plan)` 并发分块执行，受 `maxSubQueries` / `maxRounds` / `maxConcurrent` 约束；缺口触发第二轮补查；`isCancelled` 贯穿全链路；部分子查询失败保留成功部分继续作答，错误进 `errors`。
+- `lib/src/search/synthesizer.dart`（207 行）：`dbSynthesizeLedger()`（对话上下文）与 `dbSynthesizeLedgerToolText()`（工具文本），按「多源一致 → 单一来源 → 冲突 → 未证实」分组渲染，每条带真实来源 URL，本地与外网来源分开标注。
+
+### 接线：意图分流、外网触发门控、复杂任务分支与工具模式
+
+- `lib/src/chat_send.dart`（+102 / -28 行）
+  - `searchIntent` 由 `final` 改为 `var`，默认用 `dbRouteDecisionDeterministic()`；仅当 `KEWE_ROUTE_SEMANTIC=1`、没有强制信源、且本轮允许联网时，才追加一次轻量语义分类，且要 `dbRouteDecisionIsLegal()` 通过并 `confidence >= 0.5` 才覆盖（默认关闭，避免每次聊天多一次模型往返）。
+  - `effectiveWebSearch` 增加 `searchIntent.source != RouteSource.local`：本地知识库线索不再触发外网检索，省搜索额度。
+  - 复杂任务分支（`!plan.isSimple && subQueries.length > 1`）走 `dbBuildSearchPlan` → `RetrievalDispatcher` → `dbSynthesizeLedger`，注入 `dbGlobalSearch`（外网）与 `searchKnowledge`（本地）两个执行器；`ledger` 为空时不标已检索。
+  - 日志新增 `🔍 超级智能搜索 3.0（多轮）：subQueries=… rounds=… searches=… evidence=… conflict=… gaps=…`。
+- `lib/src/tools.dart`（+47 行）：豆包维度工具 `web_search` 且 `type=web` 时同样走「规划 → 多轮 → 账本」，返回 `dbSynthesizeLedgerToolText()`；`image` / `visual`、简单查询以及 DeepSeek 维度工具路径保持原样。
+- `lib/src/search_intent.dart`（+4 行）、`lib/src/super_search_keywords.dart`（+4 行）：注释改指新主路径，词表定为离线兜底、不再增长。
+
+### 验证
+
+- `dart run test/search_v3_test.dart` → `✅ search_v3_test 通过：57 项断言全部成立`（A 意图分流 / B 任务规划 / C 证据账本 / D 检索调度 / E 综合交付 / F 语义分类器解析）。
+- `dart analyze` → 2 条既有 warning（均在 `doubao.dart`），无新增。
+- `python3 tools/i18n_audit.py --quiet` → 七项全过，退出码 0（六语各 2501 条）。
+- `python3 tools/readme_sync.py check` → 退出码 0（指纹 `ab3581ed95835cfd`，185 个文件 / 128543 行）。
+- 未编译、未重启服务器：Dart 改动下次构建 / 重启后生效。
+
+
+## 最新源码同步（2026-12-26 · README 源码自动同步）
+
+### 新增 `tools/readme_sync.py`：README 里增加「源码清单（自动同步）」区块，源码一变 `check` 就失败
+
+- 脚本：`tools/readme_sync.py`（Python 3 标准库，零第三方依赖），子命令 `sync` / `check` / `diff` / `hook` / `unhook`，全部由同一个 `build_block()` 生成区块；文件枚举走 `git ls-files --cached --others --exclude-standard`，`.gitignore` 里的 `data/`、`app`、`pubspec.lock` 不进清单，`README.md` 自身不入指纹（区块由它承载）。
+- 区块位置：`## 项目结构` 代码块之后、`## GitHub 仓库 About 建议` 之前，夹在 readme-sync:start 与 readme-sync:end 两个整行标记之间；脚本只改写这一块，README 其余正文不动（标记按整行匹配，正文里行内引用标记写法不会被误切）。
+- 区块内容：统计表（源码指纹 `ab3581ed95835cfd`、纳入文件 185、总行数 128543）、版本事实（`pubspec.yaml` `version:` = `2.1.0`、`bin/main.dart` `kAppVersion` = `2.1.0-dart`、`lib/src/globals.dart` `PORT` = `9999`）、分组统计（后端 `lib/src/` 67、入口与工具脚本 10、测试 4、前端 44、国际化 19、知识库 7、第三方 25、文档与配置 7、图片素材 2），以及后端、入口与工具、`test/`、前端、`i18n` 的逐文件行数表。
+- 指纹口径：纳入文件按路径排序后 `sha256(路径 + 文件内容 sha256)` 取前 16 位，新增、删除、内容改动都会变。`check` 另外校验 README 正文仍引用当前 `2.1.0` / `2.1.0-dart` / `9999` 三个值——只改代码版本号、不改正文同样判过期。
+- 防再次过期：`python3 tools/readme_sync.py hook` 写 `.git/hooks/pre-commit`（带 `kewe-readme-sync-hook v1` 标记，不会覆盖别人的钩子），提交前先 `check`，过期就 `sync` 并把 `README.md` 加入本次提交；`.github/workflows/readme-sync.yml` 在 GitHub 每次 push / PR 跑 `check`。
+- 手写章节同步：`## 项目结构` 里过期的「58 个 Dart 后端模块」、`test/` 只列 2 个文件改为指向该区块；补 `lib/src/search/` 六个搜索 3.0 模块与 `tools/readme_sync.py`；`## 质量验证` 增加「README 源码同步校验」一节；`tools/README.md` 补 `readme_sync.py` 用法与口径。
+- 验证：`python3 tools/readme_sync.py check` 退出码 0；改坏区块里一处行数 → `check` 退出码 1 并打印区块差异，`sync` 后恢复 0；新建未跟踪源码文件 → `check` 退出码 1（未 `git add` 的新文件同样被发现），删除后回到 0；`sh -n .git/hooks/pre-commit` 语法通过；用临时索引（`GIT_INDEX_FILE`）实测 pre-commit：区块过期时自动 `sync` 并把 `README.md` 加入暂存、退出码 0，真实索引未被触碰。
+
+
 ## 最新源码同步（2026-12-25 · DeepSeek 维度原生文搜图 / 图搜图）
 
 ### DeepSeek 维度接上官方 Search API 的 text_to_image / image_to_image，模型输出的图片前端直接渲染
@@ -795,7 +838,7 @@ Linux / macOS 只需 **Dart 3.x + Python 3 + ffmpeg（含 ffplay）**。ADB、AD
 | 对话 | 流式输出、深度思考、会话管理、历史消息、跨会话引用、消息搜索 |
 | 模型 | DeepSeek 官方接口、豆包 / 火山方舟、预设与自定义对话模型 |
 | 输出控制 | 四档全局最大输出、1024K 应用上下文窗口、实时上下文统计 |
-| 搜索 | 豆包搜索 Global 版（独立 API Key，文搜文/文搜图/图搜图，500 次/月免费）；DeepSeek 官方 Search API（文本 / text_to_image / image_to_image） |
+| 搜索 | 豆包搜索 Global 版（独立 API Key，文搜文/文搜图/图搜图，500 次/月免费）；DeepSeek 官方 Search API（文本 / text_to_image / image_to_image）；3.0 链路：意图分流 → 任务规划 → 多轮检索 → 证据账本 → 综合交付（复杂查询启用） |
 | 多模态 | 图片、音频、视频理解与生成；具体能力取决于所配置的上游模型 |
 | 语音 | 语音识别、语音合成、实时语音相关模块 |
 | 翻译 | 消息翻译、机器翻译、术语表与六语界面 |
@@ -1147,6 +1190,14 @@ dart test/devtools_active_prompts_test.dart
 
 在临时目录里模拟两个账号，校验 `devtools/active_prompt_ids.json` 的启用 id 会去重、过滤不存在的 id、清空后仍以空选择落盘，以及切换账号时状态不会串号。
 
+### 超级智能搜索 3.0 回归
+
+```bash
+dart run test/search_v3_test.dart
+```
+
+纯逻辑回归，不联网、不调用模型：意图分流（确定性兜底、语义分类器合法 / 非法结构 / 低置信度回落 / 分类器抛错回落、负向门控、hybrid）、任务规划预算上限、证据账本去重与冲突判定与序列化往返、调度器并发预算 / 取消令牌 / 第二轮补查、综合交付文本、语义分类器输出解析；57 项断言全部成立才退出 0。
+
 ### AST 协议生成物同步检查
 
 ```bash
@@ -1155,16 +1206,24 @@ dart run tool/gen_ast_proto.dart --check
 
 比较 `third_party/volc_ast/protos/` 与已跟踪的 `lib/src/gen/ast_proto.dart`；不同步时命令失败。
 
+### README 源码同步校验
+
+```bash
+python3 tools/readme_sync.py check
+```
+
+比对 README.md 的「源码清单（自动同步）」区块与当前工作区源码（文件清单、逐文件行数、源码指纹、版本事实），不一致时退出码 1 并打印区块差异；修复用 `python3 tools/readme_sync.py sync`。`python3 tools/readme_sync.py hook` 可把同样的检查装进 `.git/hooks/pre-commit`：提交前自动刷新区块并 `git add README.md`。
+
 ### 关于历史章节里的测试命令
 
-`test/` 目录当前只有 `backup_tar_test.dart` 与 `devtools_active_prompts_test.dart` 两个文件，`tool/` 目录只有 `gen_ast_proto.dart`。本文 2026-12-11 及更早的维护记录里提到的 `tool/*_test.js`、`tool/*_test.dart`、`tools/i18n_rewrite.py`、`tools/validate_i18n.js`、`tools/validate_output_limits.dart`、`tools/smoke_test.py` 都已不在当前仓库中——那些是当时在本机跑过的验证记录，不能当作现在可执行的命令。仍保留的审计脚本是 `tools/i18n_audit.py`，用法见 `tools/README.md`。
+`test/` 目录当前有 4 个文件：`backup_tar_test.dart`、`devtools_active_prompts_test.dart`、`video_ref_format_test.dart`、`search_v3_test.dart`；`tool/` 目录有 `gen_ast_proto.dart` 与 `_patch5.py`；`tools/` 目录有 `i18n_audit.py` 与 `readme_sync.py`。本文 2026-12-11 及更早的维护记录里提到的 `tool/*_test.js`、`tool/*_test.dart`、`tools/i18n_rewrite.py`、`tools/validate_i18n.js`、`tools/validate_output_limits.dart`、`tools/smoke_test.py` 都已不在当前仓库中——那些是当时在本机跑过的验证记录，不能当作现在可执行的命令。仍保留的脚本是 `tools/i18n_audit.py`（六语审计）与 `tools/readme_sync.py`（README 源码同步），用法见 `tools/README.md`；当前准确的逐文件清单以「源码清单（自动同步）」区块为准。
 
 ## 项目结构
 
 ```text
 kewe/
   bin/main.dart                 # 服务入口：.env 加载、目录初始化、路由注册、HTTP 监听
-  lib/src/                      # 58 个 Dart 后端模块
+  lib/src/                      # Dart 后端模块（逐文件清单见下方「源码清单（自动同步）」）
     globals.dart                # 路径、环境变量、日志、.sts 转义
     httpsrv.dart                # CORS / 日志中间件 / body 读取 / SSE / 静态文件与 Range
     kewe_auth.dart              # 注册、登录、会话 Cookie、迁移链接
@@ -1186,6 +1245,7 @@ kewe/
     media_proxy.dart            # 媒体代理与下载，含 SSRF 防护
     realtime_screen.dart / android_aaudio.dart / virtual_display.dart
     gen/ast_proto.dart          # 从官方 AST proto 生成的协议常量
+    search/                     # 超级智能搜索 3.0：意图路由 / 语义路由 / 任务规划 / 检索分发 / 证据账本 / 综合
   index.html                    # 单页入口
   deepseek-chat.js / .css       # 主聊天逻辑与既有组件样式
   dsc-*.js / dsc-*.css          # 豆包、同传、画中画、论坛、词汇等扩展模块
@@ -1195,11 +1255,218 @@ kewe/
   st.py                         # 一键启动脚本：编译 + 前台 / 后台 / 守护服务
   adb_up.sh / auto.py / doubao_auto.py / ha.py   # ADB 自动化脚本
   tool/gen_ast_proto.dart       # AST 协议生成与 --check 校验
-  test/                         # backup_tar_test.dart、devtools_active_prompts_test.dart
+  test/                         # 4 个回归：backup_tar / devtools_active_prompts / video_ref_format / search_v3
   tools/i18n_audit.py           # 六语审计，用法见 tools/README.md
+  tools/readme_sync.py          # README 源码同步（sync / check / hook），用法见 tools/README.md
   third_party/volc_ast/         # 随仓库维护的官方 AST proto / Demo 资料
   pubspec.yaml                  # Dart 项目配置，dependencies 为空
 ```
+
+<!-- readme-sync:start -->
+
+### 源码清单（自动同步）
+
+> 本区块由 `python3 tools/readme_sync.py sync` 从当前工作区源码自动生成，不要手工编辑；`python3 tools/readme_sync.py check` 校验它是否仍与源码一致。
+
+| 统计项 | 数值 |
+| --- | --- |
+| 源码指纹 | `ab3581ed95835cfd` |
+| 纳入文件 | 185 |
+| 源码总行数 | 128543 |
+
+#### 版本事实
+
+| 事实 | 源码位置 | 当前值 |
+| --- | --- | --- |
+| pubspec 版本 | `pubspec.yaml` `version:` | `2.1.0` |
+| 服务版本常量 | `bin/main.dart` `kAppVersion` | `2.1.0-dart` |
+| 默认端口 | `lib/src/globals.dart` `PORT` | `9999` |
+
+#### 分组统计
+
+| 分组 | 文件数 | 行数 |
+| --- | --- | --- |
+| 后端模块 `lib/src/` | 67 | 50270 |
+| 入口与工具脚本 | 10 | 4916 |
+| 测试 `test/` | 4 | 681 |
+| 前端脚本与样式 | 44 | 51250 |
+| 国际化 `i18n/` | 19 | 17597 |
+| 内置知识库 `knowledge/` | 7 | 823 |
+| 第三方资料 | 25 | 2608 |
+| 文档与配置 | 7 | 398 |
+| 图片素材 | 2 | — |
+| 合计 | 185 | 128543 |
+
+#### 后端模块 `lib/src/`（67 个 / 50270 行）
+
+| 文件 | 行数 |
+| --- | --- |
+| `lib/src/aes_gcm.dart` | 583 |
+| `lib/src/android_aaudio.dart` | 508 |
+| `lib/src/announcements.dart` | 298 |
+| `lib/src/api_key_crypto.dart` | 287 |
+| `lib/src/audio_format.dart` | 143 |
+| `lib/src/backend_tts.dart` | 650 |
+| `lib/src/backup.dart` | 700 |
+| `lib/src/call_languages.dart` | 140 |
+| `lib/src/chat_handlers.dart` | 1559 |
+| `lib/src/chat_send.dart` | 2329 |
+| `lib/src/cosplay.dart` | 921 |
+| `lib/src/db_limits.dart` | 367 |
+| `lib/src/deepseek_api.dart` | 2474 |
+| `lib/src/devtools.dart` | 551 |
+| `lib/src/displaymodels.dart` | 260 |
+| `lib/src/doubao.dart` | 4905 |
+| `lib/src/doubao_ast.dart` | 1314 |
+| `lib/src/doubao_intent.dart` | 526 |
+| `lib/src/doubao_realtime.dart` | 1860 |
+| `lib/src/doubao_search.dart` | 912 |
+| `lib/src/doubao_thinking.dart` | 720 |
+| `lib/src/doubao_tools.dart` | 659 |
+| `lib/src/doubao_translate.dart` | 428 |
+| `lib/src/doubao_video_ark.dart` | 3414 |
+| `lib/src/doubao_wiki.dart` | 1094 |
+| `lib/src/ds_crypto.dart` | 200 |
+| `lib/src/ds_usage.dart` | 238 |
+| `lib/src/duplex_player.dart` | 596 |
+| `lib/src/duplex_sink.dart` | 12 |
+| `lib/src/files.dart` | 1059 |
+| `lib/src/forum.dart` | 506 |
+| `lib/src/gen/ast_proto.dart` | 302 |
+| `lib/src/globals.dart` | 1880 |
+| `lib/src/httpsrv.dart` | 540 |
+| `lib/src/kewe_auth.dart` | 731 |
+| `lib/src/kewe_secrets.dart` | 175 |
+| `lib/src/knowledge.dart` | 1067 |
+| `lib/src/media_proxy.dart` | 564 |
+| `lib/src/model_router.dart` | 482 |
+| `lib/src/net.dart` | 208 |
+| `lib/src/rate_guard.dart` | 147 |
+| `lib/src/realtime_screen.dart` | 381 |
+| `lib/src/relay.dart` | 345 |
+| `lib/src/search.dart` | 211 |
+| `lib/src/search/evidence_ledger.dart` | 385 |
+| `lib/src/search/intent_router.dart` | 258 |
+| `lib/src/search/retrieval_dispatcher.dart` | 203 |
+| `lib/src/search/semantic_router.dart` | 145 |
+| `lib/src/search/synthesizer.dart` | 207 |
+| `lib/src/search/task_planner.dart` | 315 |
+| `lib/src/search_intent.dart` | 1585 |
+| `lib/src/session_ref.dart` | 263 |
+| `lib/src/sessions.dart` | 1100 |
+| `lib/src/sha256.dart` | 116 |
+| `lib/src/stream_pacer.dart` | 281 |
+| `lib/src/super_search_keywords.dart` | 256 |
+| `lib/src/termux_keepalive.dart` | 59 |
+| `lib/src/token_cost.dart` | 381 |
+| `lib/src/tool_gate.dart` | 390 |
+| `lib/src/tools.dart` | 3457 |
+| `lib/src/tts_drm.dart` | 332 |
+| `lib/src/tts_edge.dart` | 394 |
+| `lib/src/tts_lang.dart` | 667 |
+| `lib/src/video_ref_format.dart` | 516 |
+| `lib/src/virtual_display.dart` | 413 |
+| `lib/src/vocab.dart` | 804 |
+| `lib/src/xtweet.dart` | 497 |
+
+#### 入口与工具脚本（10 个 / 4916 行）
+
+| 文件 | 行数 |
+| --- | --- |
+| `adb_up.sh` | 24 |
+| `auto.py` | 749 |
+| `bin/main.dart` | 487 |
+| `doubao_auto.py` | 1208 |
+| `ha.py` | 463 |
+| `st.py` | 736 |
+| `tool/_patch5.py` | 122 |
+| `tool/gen_ast_proto.dart` | 330 |
+| `tools/i18n_audit.py` | 318 |
+| `tools/readme_sync.py` | 479 |
+
+#### 测试 `test/`（4 个 / 681 行）
+
+| 文件 | 行数 |
+| --- | --- |
+| `test/backup_tar_test.dart` | 135 |
+| `test/devtools_active_prompts_test.dart` | 57 |
+| `test/search_v3_test.dart` | 257 |
+| `test/video_ref_format_test.dart` | 232 |
+
+#### 前端脚本与样式（44 个 / 51250 行）
+
+| 文件 | 行数 |
+| --- | --- |
+| `audio-pcm.js` | 555 |
+| `deepseek-chat.css` | 3567 |
+| `deepseek-chat.js` | 11846 |
+| `ds-devtools.css` | 409 |
+| `ds-devtools.js` | 714 |
+| `ds-files.css` | 478 |
+| `ds-files.js` | 586 |
+| `dsc-announcements.js` | 316 |
+| `dsc-ast-worklet.js` | 40 |
+| `dsc-control-center.js` | 580 |
+| `dsc-doubao-plugins.js` | 495 |
+| `dsc-doubao-tools.js` | 461 |
+| `dsc-doubao.css` | 2644 |
+| `dsc-doubao.js` | 6053 |
+| `dsc-duplex.js` | 1477 |
+| `dsc-forum.css` | 251 |
+| `dsc-forum.js` | 877 |
+| `dsc-interpret.css` | 112 |
+| `dsc-interpret.js` | 2763 |
+| `dsc-ja-fix.js` | 432 |
+| `dsc-menu-scroll.js` | 417 |
+| `dsc-model-route.js` | 199 |
+| `dsc-more-search.js` | 170 |
+| `dsc-newline-fx.js` | 171 |
+| `dsc-pip.css` | 56 |
+| `dsc-pip.js` | 778 |
+| `dsc-realtime-video.css` | 814 |
+| `dsc-realtime-video.js` | 3608 |
+| `dsc-settings-acc.js` | 334 |
+| `dsc-swipe.js` | 218 |
+| `dsc-table-hint.js` | 182 |
+| `dsc-title-guard.js` | 61 |
+| `dsc-vocab.css` | 776 |
+| `dsc-vocab.js` | 1065 |
+| `index.html` | 1082 |
+| `kewe-auth.css` | 801 |
+| `kewe-auth.js` | 1620 |
+| `kewe-empire.css` | 588 |
+| `kewe-empire.js` | 1320 |
+| `kewe-theme-blue.css` | 227 |
+| `kewe-toplang.css` | 229 |
+| `kewe-toplang.js` | 198 |
+| `kewe-ui.css` | 1375 |
+| `kewe-voice-out.js` | 305 |
+
+#### 国际化 `i18n/`（19 个 / 17597 行）
+
+| 文件 | 行数 |
+| --- | --- |
+| `i18n/ai-prompts.js` | 56 |
+| `i18n/i18n.js` | 835 |
+| `i18n/locales/download.js` | 32 |
+| `i18n/locales/ds-devtools.js` | 328 |
+| `i18n/locales/dsc-doubao.js` | 746 |
+| `i18n/locales/dsc-pip.js` | 225 |
+| `i18n/locales/en-extra.js` | 608 |
+| `i18n/locales/en.js` | 1677 |
+| `i18n/locales/fixes.js` | 1664 |
+| `i18n/locales/fr-extra.js` | 608 |
+| `i18n/locales/fr.js` | 1677 |
+| `i18n/locales/ja-extra.js` | 603 |
+| `i18n/locales/ja.js` | 1683 |
+| `i18n/locales/ko-extra.js` | 608 |
+| `i18n/locales/ko.js` | 1677 |
+| `i18n/locales/ru-extra.js` | 608 |
+| `i18n/locales/ru.js` | 1677 |
+| `i18n/locales/zh-extra.js` | 608 |
+| `i18n/locales/zh.js` | 1677 |
+
+<!-- readme-sync:end -->
 
 ## GitHub 仓库 About 建议
 

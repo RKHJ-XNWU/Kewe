@@ -1,0 +1,14 @@
+name: README 源码同步
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  readme-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 校验 README.md 的「源码清单（自动同步）」区块
+        run: python3 tools/readme_sync.py check

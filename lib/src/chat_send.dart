@@ -29,6 +29,11 @@ import 'model_router.dart';
 import 'net.dart';
 import 'relay.dart';
 import 'search_intent.dart';
+import 'search/intent_router.dart';
+import 'search/retrieval_dispatcher.dart';
+import 'search/semantic_router.dart';
+import 'search/synthesizer.dart';
+import 'search/task_planner.dart';
 import 'sessions.dart';
 import 'session_ref.dart';
 import 'tool_gate.dart';
@@ -620,13 +625,13 @@ Future<void> handleDsChatSendStream(
   // 关键：插件“可用”不等于“每条都搜”。旧实现只要信源非空就进插件通道，
   // 用户启用百科后连“你好”都会联网。这里必须再过一次意图判定；只有
   // 手写前缀/插件按钮（forcedSources）才无条件强制。
-  final wikiIntent = dbSearchModeIntent(
+  final wikiIntent = dbRouteDecisionDeterministic(
     content,
     forced: forcedSources.isNotEmpty,
     hasImage: false,
   );
   final canUseWiki =
-      (forcedSources.isNotEmpty || (webSearch && wikiIntent.need)) &&
+      (forcedSources.isNotEmpty || (webSearch && wikiIntent.needSearch)) &&
           wikiSources.isNotEmpty &&
           pendingVideoIds.isEmpty &&
           dbWikiMediaSupported(mediaParts);
@@ -1262,25 +1267,52 @@ Future<void> handleDsChatSend(HttpRequest req) async {
               dbExtractSearchTopic(dbParseIntent(prevUserText).cleaned),
           previousSearched: prevSearched,
           previousIntentId:
-              dbSearchModeIntent(prevUserText, hasImage: false).intent,
+              dbRouteDecisionDeterministic(prevUserText, hasImage: false).intentId,
         );
-  final searchIntent = dbSearchModeIntent(content,
+  // 超级智能搜索 3.0 · 意图分流器：确定性规则兜底（与 2.0 的
+  // dbSearchModeIntent 逐项对齐：need / mode / reason / intent 语义不变），
+  // 语义分类器不可用时也不会让链路瘫痪。
+  var searchIntent = dbRouteDecisionDeterministic(content,
       forced: forcedSources.isNotEmpty,
       hasImage: hasImageAttachment,
       context: searchContext);
+  // ★ 可选语义分流（轻量模型分类，KEWE_ROUTE_SEMANTIC=1 开启；默认关闭，
+  //   避免每次聊天多花一次模型往返）。分类失败/超时/非法结构 → 保持
+  //   上面的确定性结果，不改变既有行为。
+  if (getEnv('KEWE_ROUTE_SEMANTIC') == '1' &&
+      forcedSources.isEmpty &&
+      content.trim().isNotEmpty &&
+      (webSearch || dbWikiSourcesNow.isNotEmpty)) {
+    final sem = await dbClassifyRouteWithModel(
+      apiKey: cfg.apiKey,
+      text: content,
+      hasImage: hasImageAttachment,
+      context: searchContext,
+    );
+    if (sem != null &&
+        dbRouteDecisionIsLegal(sem) &&
+        sem.confidence >= dbRouteSemanticMinConfidence) {
+      searchIntent = dbRouteSanitizeImageBranch(sem);
+      logp('🧭 超级智能搜索 3.0：语义分流 source=${sem.source} '
+          'image=${sem.imageBranch} conf=${sem.confidence} intent=${sem.intentId}');
+    }
+  }
   // 插件信源本身只是“可用信源”，不等于每条消息都必须检索。
   // 只有显式前缀/按钮（forcedSources）才无条件强制；普通消息仍由意图判定，
   // 否则用户一旦启用百科插件，所有闲聊都会烧搜索额度。
   final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
-          (searchIntent.need && (webSearch || dbWikiSourcesNow.isNotEmpty)));
+          (searchIntent.needSearch &&
+              // local-only（本地知识库线索）不走外网检索。
+              searchIntent.source != RouteSource.local &&
+              (webSearch || dbWikiSourcesNow.isNotEmpty)));
   if (effectiveWebSearch && dbWikiSourcesNow.isNotEmpty) {
     logp('🧭 超级智能搜索：抖音百科插件启用，按指定信源检索'
         '（信源=${dbWikiSourcesNow.join(",")}）');
   } else if (webSearch && !effectiveWebSearch) {
     logp('🧭 超级智能搜索：本轮跳过联网（${searchIntent.reason}）');
   } else if (effectiveWebSearch) {
-    logp('🧭 超级智能搜索：识别到检索意图（intent=${searchIntent.intent}，'
+    logp('🧭 超级智能搜索：识别到检索意图（intent=${searchIntent.intentId}，'
         '${searchIntent.reason}）');
   }
 
@@ -1549,30 +1581,72 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       userPrompt += '\n\n【超级智能搜索未执行：豆包搜索 API Key 未配置。'
           '请明确告知用户本次未能联网核对，不要虚构搜索结果。】';
     } else {
-      final sr = await dbGlobalSearch(
-        apiKey: searchKey,
-        query: searchQuery,
-        searchType: searchType,
-        imageBytes: queryImage,
-        docCount: 10,
-        maxSnippetLength: 800,
-      );
-      if (!sr.ok) {
-        logp('⚠️ 超级智能搜索失败（$searchType）：${sr.error}'
-            '${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
-        userPrompt += '\n\n【本轮联网检索失败：${sr.error}。'
-            '请用已有知识回答，并明确告知用户本次未能联网核对。】';
-      } else {
-        final searchCtx = dbSearchContext(sr);
-        if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
-        if (searchType == 'image' || searchType == 'visual') {
-          userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
-              '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
-              '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
+      // ★ 超级智能搜索 3.0：复杂任务走「任务规划 → 多轮检索 → 证据账本 → 综合」；
+      //   简单查询保持 2.0 的单次检索路径（行为与旧版一致）。
+      final v3Plan = dbBuildSearchPlan(query: searchQuery, decision: searchIntent);
+      if (!v3Plan.isSimple && v3Plan.subQueries.length > 1) {
+        final dispatcher = RetrievalDispatcher(
+          externalSearch: ({
+            required String query,
+            required String searchType,
+            Uint8List? imageBytes,
+            required int docCount,
+            required int maxSnippetLength,
+          }) =>
+              dbGlobalSearch(
+            apiKey: searchKey,
+            query: query,
+            searchType: searchType,
+            imageBytes: imageBytes,
+            docCount: docCount,
+            maxSnippetLength: maxSnippetLength,
+          ),
+          searchType: searchType,
+          imageBytes: queryImage,
+          // 本地知识库：hybrid 任务里的 local 子查询走这里。
+          localSearch: (q, {required int limit}) =>
+              searchKnowledge(q, limit: limit),
+        );
+        final outcome = await dispatcher.run(v3Plan);
+        final syn = dbSynthesizeLedger(outcome.ledger, query: searchQuery);
+        if (syn.contextText.trim().isNotEmpty) {
+          userPrompt += '\n\n${syn.contextText}';
         }
-        doubaoSearchHandled = true;
-        logp('🔍 豆包搜索 Global 版（超级智能）：type=$searchType '
-            'docs=${sr.docs.length}/${sr.total} request_id=${sr.requestId}');
+        if (outcome.errors.isNotEmpty) {
+          logp('⚠️ 超级智能搜索 3.0：部分子查询失败（保留成功部分）: '
+              '${outcome.errors.take(3).join(' / ')}');
+        }
+        doubaoSearchHandled = outcome.ledger.length > 0;
+        logp('🔍 超级智能搜索 3.0（多轮）：subQueries=${v3Plan.subQueries.length} '
+            'rounds=${outcome.roundsRun} searches=${outcome.searchesRun} '
+            'evidence=${outcome.ledger.length} conflict=${syn.conflictCount} '
+            'gaps=${syn.gapCount}');
+      } else {
+        final sr = await dbGlobalSearch(
+          apiKey: searchKey,
+          query: searchQuery,
+          searchType: searchType,
+          imageBytes: queryImage,
+          docCount: 10,
+          maxSnippetLength: 800,
+        );
+        if (!sr.ok) {
+          logp('⚠️ 超级智能搜索失败（$searchType）：${sr.error}'
+              '${sr.requestId.isEmpty ? '' : '（request_id=${sr.requestId}）'}');
+          userPrompt += '\n\n【本轮联网检索失败：${sr.error}。'
+              '请用已有知识回答，并明确告知用户本次未能联网核对。】';
+        } else {
+          final searchCtx = dbSearchContext(sr);
+          if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
+          if (searchType == 'image' || searchType == 'visual') {
+            userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
+                '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
+                '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
+          }
+          doubaoSearchHandled = true;
+          logp('🔍 豆包搜索 Global 版（超级智能）：type=$searchType '
+              'docs=${sr.docs.length}/${sr.total} request_id=${sr.requestId}');
+        }
       }
     }
   } else if (effectiveWebSearch &&

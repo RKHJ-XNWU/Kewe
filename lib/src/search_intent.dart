@@ -8,6 +8,10 @@
 // DeepSeek 走官方 Search API（text_to_image / image_to_image），
 // 豆包走豆包搜索 Global 版（image / visual）。
 // 判定全部走确定性规则，不额外调用模型、不增加一次模型 API 往返。
+//
+// ⚠️ 3.0 起：本文件降级为「确定性兜底规则」。主判定路径是
+//   lib/src/search/intent_router.dart（RouteDecision：来源/图片分支/置信度）。
+//   chat_send.dart 已经改走 dbRouteDecisionDeterministic（本文件结果 1:1 映射）。
 // ============================================================
 
 import 'doubao_search.dart';

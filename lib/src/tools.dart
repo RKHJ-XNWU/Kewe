@@ -20,6 +20,10 @@ import 'net.dart';
 import 'deepseek_api.dart';
 import 'globals.dart';
 import 'knowledge.dart';
+import 'search/intent_router.dart';
+import 'search/retrieval_dispatcher.dart';
+import 'search/synthesizer.dart';
+import 'search/task_planner.dart';
 import 'tool_gate.dart';
 import 'virtual_display.dart';
 
@@ -2631,6 +2635,49 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
     if (type == 'visual' && !hasImage) {
       // 声明图搜图却没给图 → 降级为文搜图，避免直接报错浪费一轮。
       type = 'image';
+    }
+    // ★ 超级智能搜索 3.0：复杂网页查询走「任务规划 → 多轮检索 → 证据账本」；
+    //   其余（含 image / visual）保持原来的单次 dbGlobalSearch 路径不变。
+    if (type == 'web' && query.trim().isNotEmpty) {
+      final plan = dbBuildSearchPlan(
+        query: query,
+        decision: const RouteDecision(
+          needSearch: true,
+          source: RouteSource.external,
+          imageBranch: ImageBranch.none,
+          confidence: 0.85,
+          reason: '工具调用 web_search（豆包维度）',
+          intentId: 'tool_web_search',
+        ),
+      );
+      if (!plan.isSimple && plan.subQueries.length > 1) {
+        final dispatcher = RetrievalDispatcher(
+          externalSearch: ({
+            required String query,
+            required String searchType,
+            Uint8List? imageBytes,
+            required int docCount,
+            required int maxSnippetLength,
+          }) =>
+              dbGlobalSearch(
+            apiKey: key,
+            query: query,
+            searchType: searchType,
+            imageBytes: imageBytes,
+            docCount: docCount,
+            maxSnippetLength: maxSnippetLength,
+          ),
+          searchType: type,
+          docCount: count,
+          maxSnippetLength: needContent ? 3000 : 1000,
+        );
+        final outcome = await dispatcher.run(plan);
+        if (outcome.errors.isNotEmpty) {
+          logp('⚠️ 工具 web_search 3.0：部分子查询失败（保留成功部分）: '
+              '${outcome.errors.take(3).join(' / ')}');
+        }
+        return dbSynthesizeLedgerToolText(outcome.ledger, query: query);
+      }
     }
     final r = await dbGlobalSearch(
       apiKey: key,

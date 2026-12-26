@@ -42,3 +42,36 @@ python3 tools/i18n_audit.py --fix-hint # 缺口附带修补提示
 3. 跑一遍 `python3 tools/i18n_audit.py`，退出码为 0 再提交。
 
 含 `|` 或换行的原文无法用行格式表达，放进 `fixes.js` 的对象形式。
+
+
+## readme_sync.py —— README 源码同步
+
+README.md 里有一段「源码清单（自动同步）」区块，夹在 `<!-- readme-sync:start -->`
+与 `<!-- readme-sync:end -->` 之间，内容由当前工作区源码现算：文件清单、逐文件行数、
+源码指纹和三条版本事实。源码一变而区块没重算，`check` 就返回退出码 1。
+
+### 用法
+
+```bash
+python3 tools/readme_sync.py sync     # 重新生成区块并写回 README.md（缺区块时插到「## GitHub 仓库 About 建议」之前）
+python3 tools/readme_sync.py check    # 只校验：一致退出码 0，不一致退出码 1 并打印区块差异
+python3 tools/readme_sync.py diff     # 只打印差异，不写文件
+python3 tools/readme_sync.py hook     # 安装 .git/hooks/pre-commit：提交前自动 sync + git add README.md
+python3 tools/readme_sync.py unhook   # 卸载上面装的钩子（只删带 kewe-readme-sync-hook 标记的文件）
+```
+
+### 口径
+
+| 项目 | 规则 |
+| --- | --- |
+| 文件范围 | `git ls-files --cached --others --exclude-standard`：已跟踪 + 未跟踪但没被 .gitignore 忽略的文件 |
+| 排除 | `README.md` 自身（区块由它承载）、`data/`、`app`、`pubspec.lock` 等 .gitignore 项 |
+| 源码指纹 | 纳入文件按路径排序后 `sha256(路径 + 内容 sha256)` 的前 16 位 |
+| 行数 | 按 `\n` 计数，末行无换行也计 1 行；二进制（png 等）不计行数 |
+| 版本事实 | `pubspec.yaml` `version:`、`bin/main.dart` `kAppVersion`、`lib/src/globals.dart` `PORT` |
+
+### 什么时候必须跑
+
+- 增删 `lib/src`、`test/`、前端 js/css、`i18n/`、`tools/`、`tool/`、根目录脚本之后。
+- 改 `pubspec.yaml` 版本号、`bin/main.dart` 的 `kAppVersion`、`globals.dart` 的 `PORT` 之后。
+- 装了 pre-commit 钩子则不用记：`sync` 会在提交前自动跑，`check` 在 GitHub Actions 里跑。
