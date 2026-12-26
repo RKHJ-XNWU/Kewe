@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'chat_jobs.dart';
 import 'cosplay.dart';
 import 'db_limits.dart';
 import 'deepseek_api.dart';
@@ -180,6 +181,12 @@ Future<void> handleDsChatSendStream(
   List<Map<String, dynamic>> preSources = const <Map<String, dynamic>>[],
 }) async {
   final sse = Sse(req.response);
+  // ★ 会话级后台任务：与这条 HTTP 连接解耦。
+  //   用户关掉浏览器 / 浏览器被清后台，只会断开这条 SSE 订阅；
+  //   生成继续跑完、照常落库，页面回来时用 /api/ds-chat/job 能看到进度与结果。
+  //   dim 口径与落库一致（aiMsg.dim = dsDimOf(model, dim)）。
+  final job =
+      ChatJobs.begin(sessionId: sessionID, dim: dsDimOf(model, dim), model: model);
   // 气泡/标题/落库使用原始输入；插件与模型仍使用剥掉前缀的 content。
   final savedUserText = displayContent.isNotEmpty ? displayContent : content;
 
@@ -239,6 +246,7 @@ Future<void> handleDsChatSendStream(
     model: model,
     isArkChannel: apiUrl != DS_API_URL,
     emit: (String d) {
+      job.addReasoning(d);
       sse.send('reasoning', {'delta': d});
     },
   );
@@ -300,6 +308,7 @@ Future<void> handleDsChatSendStream(
       });
     } on DbVideoArkException catch (e) {
       logp('❌ 视频准备失败（流式）: ${e.message}');
+      ChatJobs.finish(job, status: 'error', error: e.message);
       await sse.send('error', {
         'message': dbLocalizedError(e.message, lang),
       });
@@ -307,6 +316,7 @@ Future<void> handleDsChatSendStream(
       return;
     } catch (e) {
       logp('❌ 视频准备失败（流式·意外）: $e');
+      ChatJobs.finish(job, status: 'error', error: '$e');
       await sse.send('error', {
         'message': dbLocalizedError('视频准备失败：$e', lang),
       });
@@ -426,6 +436,7 @@ Future<void> handleDsChatSendStream(
             firstContentAt ??= DateTime.now();
             reasoningPump.hurry();
             contentBuf.write(s);
+            job.addContent(s);
             sse.send('content', {'delta': s});
           },
           (phase, name, args, result) async {
@@ -473,6 +484,7 @@ Future<void> handleDsChatSendStream(
             firstContentAt ??= DateTime.now();
             reasoningPump.hurry();
             contentBuf.write(s);
+            job.addContent(s);
             sse.send('content', {'delta': s});
           },
           (phase, name, args, result) async {
@@ -494,6 +506,7 @@ Future<void> handleDsChatSendStream(
         );
       }
     } catch (e) {
+      ChatJobs.finish(job, status: 'error', error: dbErrText(e));
       await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
@@ -520,6 +533,8 @@ Future<void> handleDsChatSendStream(
         firstContentAt ??= DateTime.now();
         contentBuf.clear();
         contentBuf.write(r);
+        job.clearContent();
+        job.addContent(r);
         // 分段下发：整段一次推送会让前端在 done 时直接落地，看起来就是「没流式」。
         // 片数封顶 60、总补时约 0.8 秒，长正文不额外拖慢。
         var slices = (r.length + 39) ~/ 40;
@@ -591,6 +606,7 @@ Future<void> handleDsChatSendStream(
     if (firstContentAt != null) {
       thinkingTimeMs = firstContentAt!.difference(streamStart).inMilliseconds;
     }
+    ChatJobs.finish(job);
     await sse.send('done', {
       'userMessage': userMsg.toJson(),
       'aiMessage': aiMsg.toJson(),
@@ -658,6 +674,7 @@ Future<void> handleDsChatSendStream(
           }
           firstContentAt ??= DateTime.now();
           contentBuf.write(s);
+          job.addContent(s);
           sse.send('content', {'delta': s});
         },
         usageAcc: usageAcc,
@@ -683,6 +700,7 @@ Future<void> handleDsChatSendStream(
       );
     } catch (e) {
       logp('豆包联网内容插件调用失败: $e');
+      ChatJobs.finish(job, status: 'error', error: dbErrText(e));
       await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
@@ -708,11 +726,13 @@ Future<void> handleDsChatSendStream(
           }
           firstContentAt ??= DateTime.now();
           contentBuf.write(s);
+          job.addContent(s);
           sse.send('content', {'delta': s});
         },
         usageAcc,
       );
     } catch (e) {
+      ChatJobs.finish(job, status: 'error', error: dbErrText(e));
       await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
@@ -737,6 +757,7 @@ Future<void> handleDsChatSendStream(
         (s) {
           if (s == '\x00__NEW_ROUND__\x00') {
             contentBuf.clear();
+            job.clearContent();
             sse.send('new_round', {'reset': true});
             return;
           }
@@ -747,6 +768,7 @@ Future<void> handleDsChatSendStream(
           }
           firstContentAt ??= DateTime.now();
           contentBuf.write(s);
+          job.addContent(s);
           sse.send('content', {'delta': s});
         },
         usageAcc,
@@ -763,6 +785,7 @@ Future<void> handleDsChatSendStream(
         },
       );
     } catch (e) {
+      ChatJobs.finish(job, status: 'error', error: dbErrText(e));
       await sse.send('error', {'message': dbLocalizedError(dbErrText(e), lang)});
       await sse.done();
       return;
@@ -832,6 +855,7 @@ Future<void> handleDsChatSendStream(
     logp('🧠 思考链平滑: ${reasoningPump.chars} 字已按 micro-delta 重排下发');
   }
 
+  ChatJobs.finish(job);
   await sse.send('done', {
     'userMessage': userMsg.toJson(),
     'aiMessage': aiMsg.toJson(),
@@ -1137,6 +1161,19 @@ Future<void> handleDsChatSend(HttpRequest req) async {
           ? dimReq
           : '';
   final chatDim = dsDimOf(model, dimOverride);
+  // ★ 同一会话同一维度只允许一个进行中的生成任务。
+  //   上一个任务还在后台跑（用户关掉页面后仍在继续）时再来一条，
+  //   会把同一轮的消息 / 标题 / 思考链写乱，这里直接拒绝并说清原因。
+  final activeJob = ChatJobs.activeOf(sessionID, chatDim);
+  if (activeJob != null) {
+    await dsJSONErr(
+        res,
+        409,
+        '该会话仍有后台生成在进行中（已 ${activeJob.contentChars} 字，'
+        '开始于 ${activeJob.elapsedSeconds} 秒前）。'
+        '请等待完成或刷新查看进度。');
+    return;
+  }
   // ★ 维度与通道硬校验：搜索工具绝不允许跨维度串联。
   //   豆包维度只走豆包搜索，DeepSeek 维度只走 DeepSeek 搜索；
   //   若前端维度与模型路由不一致，直接拒绝，避免把搜索额度花到错误通道。
@@ -2065,25 +2102,33 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ============ 流式分支 ============
   if (stream) {
     logp('🌊 流式分支: model=$model, tools=$useTools, longText=$longTextMode, maxTokens=$maxTokens, dim=$chatDim');
-    await handleDsChatSendStream(req, callKey, model, apiMessages, maxTokens,
-        temperature, rounds, sessionID, content, fileIDs, useTools,
-        webSearch: effectiveWebSearch,
-        searchPrehandled: superSearchHandled,
-        route: route,
-        apiUrl: callUrl,
-        extraBody: dbExtraBody,
-        lang: uiLang,
-        dim: chatDim,
-        forcedSources: forcedSources,
-        displayContent: displayContent,
-        userPrompt: deferVideoPrepare ? userPrompt : '',
-        intentRule: toolIntentRule,
-        deepThink: deepThink,
-        reasoningLevel: level,
-        mediaParts: dbMediaParts,
-        preSources: dsPreSources,
-        pendingVideoIds:
-            deferVideoPrepare ? fileCtx.videoFileIds : const <String>[]);
+    try {
+      await handleDsChatSendStream(req, callKey, model, apiMessages, maxTokens,
+          temperature, rounds, sessionID, content, fileIDs, useTools,
+          webSearch: effectiveWebSearch,
+          searchPrehandled: superSearchHandled,
+          route: route,
+          apiUrl: callUrl,
+          extraBody: dbExtraBody,
+          lang: uiLang,
+          dim: chatDim,
+          forcedSources: forcedSources,
+          displayContent: displayContent,
+          userPrompt: deferVideoPrepare ? userPrompt : '',
+          intentRule: toolIntentRule,
+          deepThink: deepThink,
+          reasoningLevel: level,
+          mediaParts: dbMediaParts,
+          preSources: dsPreSources,
+          pendingVideoIds:
+              deferVideoPrepare ? fileCtx.videoFileIds : const <String>[]);
+    } catch (e) {
+      // ★ 兜底：任何未捕获异常都不能让后台任务一直停在 running，
+      //   否则 /api/ds-chat/job 会永久显示「生成中」，同一会话也发不了新消息。
+      ChatJobs.finishActive(sessionID, chatDim,
+          status: 'error', error: dbErrText(e));
+      rethrow;
+    }
     return;
   }
 

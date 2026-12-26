@@ -122,6 +122,7 @@ void registerRoutes() {
   _register('/api/ds-chat/model-router', handleDsChatModelRouter);
   _register('/api/ds-chat/abort-save', handleDsChatAbortSave);
   _register('/api/ds-chat/continue', handleDsChatContinue);
+  _register('/api/ds-chat/job', handleDsChatJob);
   _register('/api/ds-chat/test', handleDsChatTest);
   _register('/api/ds-chat/tts', handleDsChatTTS);
   _register('/api/ds-chat/stt', handleDsChatSTT);

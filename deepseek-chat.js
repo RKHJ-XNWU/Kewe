@@ -3743,6 +3743,107 @@
         }
     }
 
+    // ============================================================
+    // ★ 后台生成任务（浏览器关掉 / 被清后台 也不影响服务端任务）
+    //
+    //   服务端的生成已经和 SSE 连接解耦：页面关掉后任务继续跑，跑完照常落库。
+    //   页面重新打开时用 /api/ds-chat/job 查进度：
+    //     · 有 running 任务 → 在消息列表底部画一个占位气泡并轮询刷新内容；
+    //     · 任务结束 → 重新拉取消息，把落库的用户消息 + 回答显示出来。
+    //   注意：这里只做「看进度」，任何情况下都不会取消服务端任务。
+    // ============================================================
+    var dscBgJobState = { timer: 0, sessionId: '', wasRunning: false, lastChars: -1, el: null, gen: 0 };
+
+    function dscBgJobClearTimer() {
+        if (dscBgJobState.timer) { clearTimeout(dscBgJobState.timer); dscBgJobState.timer = 0; }
+    }
+
+    function dscBgJobRemoveEl() {
+        if (dscBgJobState.el && dscBgJobState.el.parentNode) {
+            dscBgJobState.el.parentNode.removeChild(dscBgJobState.el);
+        }
+        dscBgJobState.el = null;
+    }
+
+    function dscBgJobEnsureEl() {
+        if (dscBgJobState.el && dscBgJobState.el.parentNode) return dscBgJobState.el;
+        var wrap = document.createElement('div');
+        wrap.className = 'dsc-msg assistant';
+        wrap.id = 'dscBgJobMsg';
+        wrap.innerHTML =
+            '<div class="dsc-msg-avatar">🤖</div>' +
+            '<div class="dsc-msg-content">' +
+                '<div class="dsc-msg-bubble" id="dscBgJobBubble"></div>' +
+                '<div class="dsc-msg-meta"><span class="dsc-msg-time" id="dscBgJobMeta"></span></div>' +
+            '</div>';
+        var host = $('dscMessages');
+        if (host) host.appendChild(wrap);
+        dscBgJobState.el = wrap;
+        return wrap;
+    }
+
+    // 进入某个会话 / 页面重新可见时调用：查一次有没有正在后台跑的生成任务
+    function dscBgJobKick() {
+        try {
+            if (!state.currentSessionId) return;
+            if (state.isSending) return;   // 本页正在发消息时不看后台任务
+            if (dscBgJobState.sessionId !== state.currentSessionId) {
+                dscBgJobClearTimer();
+                dscBgJobState.sessionId = state.currentSessionId;
+                dscBgJobState.wasRunning = false;
+                dscBgJobState.lastChars = -1;
+                dscBgJobRemoveEl();
+            }
+            dscBgJobState.gen = (dscBgJobState.gen || 0) + 1;
+            dscBgJobPoll();
+        } catch (e) {}
+    }
+
+    async function dscBgJobPoll() {
+        var sid = state.currentSessionId;
+        if (!sid) return;
+        var myGen = dscBgJobState.gen || 0;
+        var dim = (typeof dscDimKey === 'function') ? dscDimKey() : 'ds';
+        var j = null;
+        try {
+            var r = await fetch('/api/ds-chat/job?sessionId=' + encodeURIComponent(sid) +
+                '&dim=' + encodeURIComponent(dim) + '&full=1');
+            j = await r.json();
+        } catch (e) { j = null; }
+        if (state.currentSessionId !== sid) return;
+        // 有新的一次 kick 接管了轮询 → 旧的那条直接退出，避免双循环
+        if ((dscBgJobState.gen || 0) !== myGen) return;
+        if (!j) { dscBgJobClearTimer(); dscBgJobState.timer = setTimeout(dscBgJobPoll, 4000); return; }
+
+        if (!j.running) {
+            dscBgJobClearTimer();
+            dscBgJobRemoveEl();
+            if (dscBgJobState.wasRunning) {
+                dscBgJobState.wasRunning = false;
+                toast('✅ バックグラウンド生成が完了しました：' + (j.chars || 0) + ' 字', 'success');
+                await loadMessages();
+            }
+            return;
+        }
+
+        // 仍在后台生成：占位气泡 + 轮询（不取消、不打断服务端任务）
+        dscBgJobState.wasRunning = true;
+        var el = dscBgJobEnsureEl();
+        if (el && dscBgJobState.lastChars !== (j.chars || 0)) {
+            dscBgJobState.lastChars = (j.chars || 0);
+            var bubble = el.querySelector('#dscBgJobBubble');
+            var meta = el.querySelector('#dscBgJobMeta');
+            if (bubble) bubble.innerHTML = renderMarkdown(String(j.content || ''));
+            if (meta) meta.textContent = '🧵 バックグラウンド生成中… ' + (j.chars || 0) + ' 字（画面を閉じても続きます）';
+            var host = $('dscMessages');
+            if (host && typeof isNearBottom === 'function' && isNearBottom(host, NEAR_BOTTOM_THRESHOLD)) {
+                host.scrollTop = host.scrollHeight;
+            }
+        }
+        dscBgJobClearTimer();
+        dscBgJobState.timer = setTimeout(dscBgJobPoll, 1500);
+    }
+
     async function loadMessages() {
         if (!state.currentSessionId) { state.messages = []; state.hasMore = false; renderMessages(); return; }
         try {
@@ -3755,6 +3856,8 @@
             // ★ 交给已有的 1200ms 延迟调度：同步 JSON.stringify + localStorage
             //   写入会直接占住主线程，是打开会话那一下「顿住」的来源之一。
             dscScheduleMsgsSnap();
+            // ★ 页面打开 / 切会话：看看这个会话是不是还有后台生成在跑
+            dscBgJobKick();
         } catch (e) { toast('メッセージの読み込みに失敗', 'error'); }
     }
 
@@ -5220,7 +5323,11 @@
 
     if (typeof document !== 'undefined' && document.addEventListener) {
         document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) dscKickTyper();
+            if (!document.hidden) {
+                dscKickTyper();
+                // ★ 回到前台时再看一眼：离开期间是不是有后台生成跑完了
+                try { dscBgJobKick(); } catch (e) {}
+            }
         });
     }
     if (typeof window !== 'undefined' && window.addEventListener) {
@@ -6402,6 +6509,12 @@
 
     async function sendMessage() {
         if (state.isSending) { requestStop(); return; }
+        // ★ 后台生成仍在跑（页面关掉期间的任务还没结束）：不要再发一条，
+        //   否则同一会话会并发写两轮消息。等它结束或看进度即可。
+        if (dscBgJobState.wasRunning) {
+            toast('🧵 バックグラウンド生成がまだ実行中です。完了をお待ちください', 'info');
+            return;
+        }
         // ★★★ 停用整改：发送前最后一道硬拦截，任何 st 维度请求都不允许发出 ★★★
         try {
             var __blockDim = (window.dscDimKey ? window.dscDimKey() : '');
@@ -6686,6 +6799,9 @@
             state.abortCtrl = null;
             setSendBtnMode('idle');
             if (typeof window.DscPetSetPhase === 'function') window.DscPetSetPhase('idle');
+            // ★ 本轮结束（含「连接中途断掉」的情况）：看看服务端是不是还在后台生成。
+            //   是的话立刻画占位气泡跟进，不让用户以为任务没了。
+            try { dscBgJobKick(); } catch (eKick) {}
         }
     }
 

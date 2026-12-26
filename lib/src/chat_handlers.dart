@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'chat_jobs.dart';
 import 'db_limits.dart';
 import 'deepseek_api.dart';
 import 'doubao.dart';
@@ -1028,6 +1029,38 @@ Future<void> handleDsChatAbortSave(HttpRequest req) async {
     'userMessage': userMsg?.toJson(),
     'aiMessage': aiMsg?.toJson(),
   });
+}
+
+// ------------------------------------------------------------
+// /api/ds-chat/job —— 会话级后台生成任务状态
+//
+// 用户关掉浏览器（或浏览器被清后台）不代表任务结束：生成在服务端继续跑。
+// 页面重新打开后用这个接口查询进度；full=1 时一并返回已生成的正文与思考链快照。
+// ------------------------------------------------------------
+Future<void> handleDsChatJob(HttpRequest req) async {
+  final res = req.response;
+  if (req.method != 'GET') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  final sessionID = qp(req, 'sessionId');
+  if (sessionID.trim().isEmpty) {
+    await dsJSONErr(res, 400, '缺少 sessionId');
+    return;
+  }
+  final dim = dsDimFromReq(req);
+  final full = qp(req, 'full') == '1';
+  final job = ChatJobs.of(sessionID, dim);
+  if (job == null) {
+    await dsJSONOk(res, 200, <String, dynamic>{
+      'running': false,
+      'status': 'none',
+      'sessionId': sessionID,
+      'dim': dim,
+    });
+    return;
+  }
+  await dsJSONOk(res, 200, job.snapshot(full: full));
 }
 
 // ------------------------------------------------------------

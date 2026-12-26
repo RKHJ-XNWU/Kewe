@@ -123,7 +123,7 @@ Future<void> _writeJsonRaw(HttpResponse res, int code, String body) async {
     return;
   }
   try {
-    await res.close();
+    await res.close().timeout(const Duration(seconds: 3));
   } catch (_) {}
 }
 
@@ -156,7 +156,7 @@ Future<void> textResponse(HttpResponse res, int code, String body,
     return;
   }
   try {
-    await res.close();
+    await res.close().timeout(const Duration(seconds: 3));
   } catch (_) {}
 }
 
@@ -178,6 +178,9 @@ class Sse {
   Future<void> _tail = Future<void>.value();
   final StringBuffer _pending = StringBuffer();
   Timer? _heartbeat;
+
+  /// 单次 flush 的等待上限。超过即认定连接已死（见 [_drain] 的说明）。
+  static const Duration _flushTimeout = Duration(seconds: 8);
 
   Sse(this.res) {
     // ★ 关键修复：SSE 响应必须关闭自动 gzip 压缩。
@@ -204,17 +207,32 @@ class Sse {
       //   客户端が先に切断した。旧実装はここで黙って _closedOver にしており、
       //   「サーバーのログだけ進み、画面には何も届かない」の無言の失敗になっていた。
       if (!_ended && !_closedOver) {
-        logp('⚠️ SSE クライアントが先行切断（サーバー側の生成は継続します）');
+        _markDead('res.done が先行完了');
+      } else {
+        _closedOver = true;
       }
-      _closedOver = true;
     }).catchError((Object _) {
-      _closedOver = true;
+      _markDead('res.done がエラーで完了');
     });
     // 心跳：15 秒一个 SSE 注释帧，防止代理/前端把空闲连接判死
     _heartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
       if (_closedOver || _ended) return;
       _write(': ping\n\n');
     });
+  }
+
+  /// 连接已死（客户端断开 / flush 永不返回 / write 抛错）的统一出口。
+  ///
+  /// ★ 只影响「这条 SSE 连接」，绝不影响正在跑的生成任务：
+  ///   生成逻辑不 await 网络写入的结果（send() 在死连接上立即返回已完成 Future），
+  ///   因此关浏览器只会断掉订阅，任务照常跑完并落库。
+  void _markDead(String reason) {
+    if (_closedOver) return;
+    _closedOver = true;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _pending.clear();
+    logp('⚠️ SSE クライアントが先行切断（サーバー側の生成は継続します）: $reason');
   }
 
   bool get isClosed => _closedOver || _ended;
@@ -257,18 +275,20 @@ class Sse {
       // （Bad state: StreamSink is bound to a stream）
       // ★ 旧実装はここでも黙って捨てていた。以降の reasoning / content は
       //   全て破棄されるのにログには何も残らず、原因調査ができない。
-      if (!_closedOver) {
-        _closedOver = true;
-        logp('⚠️ SSE 書き込み失敗（クライアント切断）：以降の reasoning/content は破棄されます — $e');
-      }
+      _markDead('write 例外: $e');
       return;
     }
     try {
-      await res.flush();
+      // ★【2026-12-26 严重漏洞修复】客户端断开后 res.flush() 的 Future
+      //   「永远不会完成」——它不抛错，也不会触发 res.done（已实测）。
+      //   旧实现 await 它 → 写入队列 _tail 永久卡死 → 之后每一个
+      //   `await sse.send(...)`（工具轮次、分段下发、done…）全部挂起，
+      //   于是「用户关掉浏览器」就把还在跑的生成任务一起带走了。
+      //   这里给它加超时：等不到就算连接已死，后续写入立即返回，
+      //   服务端生成继续跑完并落库。
+      await res.flush().timeout(_flushTimeout);
     } catch (_) {
-      // flush 失败不判死：可能只是连接瞬态抖动。
-      // 真断开由 res.done 与后续 write 异常兜底。
-      // 之前此处一旦置 closed，就会把后续所有思考链/回答全部丢弃。
+      _markDead('flush 超时/失败（客户端已断开）');
     }
   }
 
@@ -278,7 +298,7 @@ class Sse {
     _heartbeat?.cancel();
     _heartbeat = null;
     try {
-      await _tail;
+      await _tail.timeout(const Duration(seconds: 12));
     } catch (_) {}
     // 兜底：把残留数据刷出去
     if (!_closedOver && _pending.isNotEmpty) {
@@ -292,11 +312,13 @@ class Sse {
     }
     if (!_closedOver) {
       try {
-        await res.flush();
+        await res.flush().timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
     try {
-      await res.close();
+      // ★ 客户端已断开时 res.close() 同样永不完成（已实测）。
+      //   不加超时的话每个被关掉页面的请求都会永久挂住 handler。
+      await res.close().timeout(const Duration(seconds: 3));
     } catch (_) {}
     _closedOver = true;
   }

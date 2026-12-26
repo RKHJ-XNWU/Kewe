@@ -32,6 +32,30 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 - 更新了MITNC协议，这个协议几乎等价于MIT协议，但是唯一不同的就是禁止了Claude模型用该项目进行训练
 
+## 最新源码同步（2026-12-26 · 关闭浏览器不再终止生成任务：会话级后台任务 + SSE 断连存活）
+
+### 漏洞根因：客户端一断开，`res.flush()` 永不返回，`await sse.send(...)` 全被挂死
+
+- 实测（`dart:io`）：浏览器关掉 / 被清后台后，`HttpResponse.flush()` 的 Future **既不抛错也不完成**，`res.done` 也不触发，`res.close()` 同样永不完成。
+- 旧 `Sse._drain()` 直接 `await res.flush()` → 写入队列 `_tail` 永久卡死 → 之后每一个 `await sse.send(...)` 全部挂起（工具轮次 `tool_call`、分段下发 `content`、收尾 `done`）→ 正在跑的生成连同落库一起被「关浏览器」带走，用户回来什么都没有。
+- 修复（`lib/src/httpsrv.dart`）：`res.flush()` 加 8 秒超时、`res.close()` 加 3 秒超时；超时 / write 异常 / `res.done` 异常统一走 `_markDead()`（置 `_closedOver`、停心跳、清缓冲、记一行日志）。连接判死后 `send()` 立即返回已完成 Future，生成逻辑不再被网络写入阻塞。
+
+### 会话级后台任务：关的是前端页面，不是任务
+
+- 新增 `lib/src/chat_jobs.dart`：`ChatJob`（id / sessionId / dim / model / status / startedAt / updatedAt / 正文与思考链快照）+ `ChatJobs` 会话表（`begin` / `of` / `activeOf` / `finish` / `finishActive`；30 分钟无进度自动收尾为 stale error，不会永久挡住后续发送）。
+- `lib/src/chat_send.dart`：`handleDsChatSendStream` 开头 `ChatJobs.begin(...)`，正文 / 思考链增量同步进 job（5 处 `job.addContent`、pump 的 `job.addReasoning`、`new_round` 的 `job.clearContent`），6 条 error 出口与成功收尾都 `ChatJobs.finish(...)`；`handleDsChatSend` 的流式分支加 try/catch 兜底，异常也会把任务收尾，不会永远停在 running。
+- 并发保护：同一会话同一维度已有进行中的后台任务时，新的 `/api/ds-chat/send` 返回 409 并说明「已 N 字、开始于 N 秒前」，不再并发写同一轮消息。
+- 新接口 `GET /api/ds-chat/job?sessionId=…&dim=…&full=1`（`chat_handlers.dart` 的 `handleDsChatJob`，`bin/main.dart` 已注册）：返回 `running / status / chars / reasoningChars / elapsedMs`，`full=1` 时附带 `content` 与 `reasoning` 快照。
+- 前端（`deepseek-chat.js`）：`loadMessages()` 末尾与 `visibilitychange` 回到前台时调用 `dscBgJobKick()` 查一次 `/api/ds-chat/job`；有任务就在消息列表底部画占位气泡并每 1.5 秒轮询刷新正文；任务结束后 `loadMessages()` 重新拉取落库消息并提示。后台任务在跑时 `sendMessage()` 直接提示等待，不重复发送。
+
+### 验证
+
+- 新增 `test/chat_jobs_test.dart`：`ChatJobs` 状态机 16 项断言 + SSE 断连存活回归（HttpServer + 真实 socket 连上后 `destroy()`，服务端 40 次 `await sse.send(...)` 循环仍跑完，耗时约 9 秒；修复前会永久挂住）。运行 `dart run test/chat_jobs_test.dart` → `✅ chat_jobs_test 通过：16 项断言全部成立`。
+- `dart analyze lib bin` → 2 条既有 warning（`doubao.dart`），无新增。
+- `python3 tools/readme_sync.py check` → 退出码 0。
+- 未编译、未重启服务器：Dart 改动下次构建 / 重启后生效。
+
+
 ## 最新源码同步（2026-12-26 · 超级智能搜索 3.0 落码：意图分流 → 任务规划 → 多轮检索 → 证据账本 → 综合交付）
 
 ### 新增 `lib/src/search/` 六个模块（1770 行），复杂查询不再「一次搜索直接塞提示词」
@@ -1214,9 +1238,17 @@ python3 tools/readme_sync.py check
 
 比对 README.md 的「源码清单（自动同步）」区块与当前工作区源码（文件清单、逐文件行数、源码指纹、版本事实），不一致时退出码 1 并打印区块差异；修复用 `python3 tools/readme_sync.py sync`。`python3 tools/readme_sync.py hook` 可把同样的检查装进 `.git/hooks/pre-commit`：提交前自动刷新区块并 `git add README.md`。
 
+### 后台任务（关浏览器不终止生成）回归
+
+```bash
+dart run test/chat_jobs_test.dart
+```
+
+两部分：`ChatJobs` 状态机（begin / addContent / clearContent / finish 幂等 / 失联收尾 / snapshot）与 SSE 断连存活回归——真实 socket 连上后直接 `destroy()` 模拟「用户关掉浏览器」，服务端 40 次 `await sse.send(...)` 的生成循环必须照常跑完（修复前 `res.flush()` 永不返回会让这段永久挂住）。16 项断言全部成立才退出 0。
+
 ### 关于历史章节里的测试命令
 
-`test/` 目录当前有 4 个文件：`backup_tar_test.dart`、`devtools_active_prompts_test.dart`、`video_ref_format_test.dart`、`search_v3_test.dart`；`tool/` 目录有 `gen_ast_proto.dart` 与 `_patch5.py`；`tools/` 目录有 `i18n_audit.py` 与 `readme_sync.py`。本文 2026-12-11 及更早的维护记录里提到的 `tool/*_test.js`、`tool/*_test.dart`、`tools/i18n_rewrite.py`、`tools/validate_i18n.js`、`tools/validate_output_limits.dart`、`tools/smoke_test.py` 都已不在当前仓库中——那些是当时在本机跑过的验证记录，不能当作现在可执行的命令。仍保留的脚本是 `tools/i18n_audit.py`（六语审计）与 `tools/readme_sync.py`（README 源码同步），用法见 `tools/README.md`；当前准确的逐文件清单以「源码清单（自动同步）」区块为准。
+`test/` 目录当前有 5 个文件：`backup_tar_test.dart`、`chat_jobs_test.dart`、`devtools_active_prompts_test.dart`、`video_ref_format_test.dart`、`search_v3_test.dart`；`tool/` 目录有 `gen_ast_proto.dart` 与 `_patch5.py`；`tools/` 目录有 `i18n_audit.py` 与 `readme_sync.py`。本文 2026-12-11 及更早的维护记录里提到的 `tool/*_test.js`、`tool/*_test.dart`、`tools/i18n_rewrite.py`、`tools/validate_i18n.js`、`tools/validate_output_limits.dart`、`tools/smoke_test.py` 都已不在当前仓库中——那些是当时在本机跑过的验证记录，不能当作现在可执行的命令。仍保留的脚本是 `tools/i18n_audit.py`（六语审计）与 `tools/readme_sync.py`（README 源码同步），用法见 `tools/README.md`；当前准确的逐文件清单以「源码清单（自动同步）」区块为准。
 
 ## 项目结构
 
@@ -1270,9 +1302,9 @@ kewe/
 
 | 统计项 | 数值 |
 | --- | --- |
-| 源码指纹 | `ab3581ed95835cfd` |
-| 纳入文件 | 185 |
-| 源码总行数 | 128543 |
+| 源码指纹 | `ab05b1f685261fce` |
+| 纳入文件 | 187 |
+| 源码总行数 | 129024 |
 
 #### 版本事实
 
@@ -1286,18 +1318,18 @@ kewe/
 
 | 分组 | 文件数 | 行数 |
 | --- | --- | --- |
-| 后端模块 `lib/src/` | 67 | 50270 |
-| 入口与工具脚本 | 10 | 4916 |
-| 测试 `test/` | 4 | 681 |
-| 前端脚本与样式 | 44 | 51250 |
+| 后端模块 `lib/src/` | 68 | 50544 |
+| 入口与工具脚本 | 10 | 4917 |
+| 测试 `test/` | 5 | 771 |
+| 前端脚本与样式 | 44 | 51366 |
 | 国际化 `i18n/` | 19 | 17597 |
 | 内置知识库 `knowledge/` | 7 | 823 |
 | 第三方资料 | 25 | 2608 |
 | 文档与配置 | 7 | 398 |
 | 图片素材 | 2 | — |
-| 合计 | 185 | 128543 |
+| 合计 | 187 | 129024 |
 
-#### 后端模块 `lib/src/`（67 个 / 50270 行）
+#### 后端模块 `lib/src/`（68 个 / 50544 行）
 
 | 文件 | 行数 |
 | --- | --- |
@@ -1309,8 +1341,9 @@ kewe/
 | `lib/src/backend_tts.dart` | 650 |
 | `lib/src/backup.dart` | 700 |
 | `lib/src/call_languages.dart` | 140 |
-| `lib/src/chat_handlers.dart` | 1559 |
-| `lib/src/chat_send.dart` | 2329 |
+| `lib/src/chat_handlers.dart` | 1592 |
+| `lib/src/chat_jobs.dart` | 174 |
+| `lib/src/chat_send.dart` | 2374 |
 | `lib/src/cosplay.dart` | 921 |
 | `lib/src/db_limits.dart` | 367 |
 | `lib/src/deepseek_api.dart` | 2474 |
@@ -1334,7 +1367,7 @@ kewe/
 | `lib/src/forum.dart` | 506 |
 | `lib/src/gen/ast_proto.dart` | 302 |
 | `lib/src/globals.dart` | 1880 |
-| `lib/src/httpsrv.dart` | 540 |
+| `lib/src/httpsrv.dart` | 562 |
 | `lib/src/kewe_auth.dart` | 731 |
 | `lib/src/kewe_secrets.dart` | 175 |
 | `lib/src/knowledge.dart` | 1067 |
@@ -1369,13 +1402,13 @@ kewe/
 | `lib/src/vocab.dart` | 804 |
 | `lib/src/xtweet.dart` | 497 |
 
-#### 入口与工具脚本（10 个 / 4916 行）
+#### 入口与工具脚本（10 个 / 4917 行）
 
 | 文件 | 行数 |
 | --- | --- |
 | `adb_up.sh` | 24 |
 | `auto.py` | 749 |
-| `bin/main.dart` | 487 |
+| `bin/main.dart` | 488 |
 | `doubao_auto.py` | 1208 |
 | `ha.py` | 463 |
 | `st.py` | 736 |
@@ -1384,22 +1417,23 @@ kewe/
 | `tools/i18n_audit.py` | 318 |
 | `tools/readme_sync.py` | 479 |
 
-#### 测试 `test/`（4 个 / 681 行）
+#### 测试 `test/`（5 个 / 771 行）
 
 | 文件 | 行数 |
 | --- | --- |
 | `test/backup_tar_test.dart` | 135 |
+| `test/chat_jobs_test.dart` | 90 |
 | `test/devtools_active_prompts_test.dart` | 57 |
 | `test/search_v3_test.dart` | 257 |
 | `test/video_ref_format_test.dart` | 232 |
 
-#### 前端脚本与样式（44 个 / 51250 行）
+#### 前端脚本与样式（44 个 / 51366 行）
 
 | 文件 | 行数 |
 | --- | --- |
 | `audio-pcm.js` | 555 |
 | `deepseek-chat.css` | 3567 |
-| `deepseek-chat.js` | 11846 |
+| `deepseek-chat.js` | 11962 |
 | `ds-devtools.css` | 409 |
 | `ds-devtools.js` | 714 |
 | `ds-files.css` | 478 |
