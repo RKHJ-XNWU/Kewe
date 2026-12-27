@@ -1674,4 +1674,10 @@ I18N.add('fr',`
     60秒（1分）|60 s (1 min)
     120秒（2分）|120 s (2 min)
     生成開始|Lancer la génération
+    📖 小説創作|📖 Écriture de roman
+    分類：|Catégorie :
+    ストーリー設定：|Cadre de l'histoire :
+    📖 執筆済み {0} / {1} 字|📖 Écrit : {0} / {1} caractères
+    📖 執筆中：第 {0} 段落...|📖 Rédaction : partie {0}...
+    ✅ 小説を生成しました：{0} 字|✅ Roman généré : {0} caractères
 `);

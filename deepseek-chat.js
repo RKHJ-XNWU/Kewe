@@ -3573,7 +3573,7 @@
             updateTitle();
             dscSaveSessionsSnap();
             closeSidebar();
-        } catch (e) { toast('セッションの作成に失敗', 'error'); }
+        } catch (e) { toast(dscT('セッションの作成に失敗'), 'error'); }
     }
 
     async function selectSession(id) {
@@ -3759,6 +3759,11 @@
         var t = String(title == null ? '' : title).trim();
         if (!t) return dscT('無題');
         if (dscIsDefaultSessionTitle(t)) return dscT('新对话');
+        // 「小説創作」は小説モードが付ける既定タイトル。六語どれで保存されていても
+        // 現在の UI 言語に寄せて表示する（新对话 と同じ扱い）。
+        if (['小説創作', '小说创作', 'Novel writing', 'Écriture de roman', '소설 창작', 'Написание романа'].indexOf(t) >= 0) {
+            return dscT('小説創作');
+        }
         return t;
     }
 
@@ -4186,6 +4191,74 @@
         }
     }
 
+    // ============================================================
+    // ★ 小説モード「摘要カード」の六語本地化
+    //   ------------------------------------------------------------
+    //   「📖 小説創作 / 分類： / テーマ： / タグ： / 目標文字数： / ストーリー設定：」
+    //   はテンプレートが生成する固定フィールドで、ユーザーの自然言語ではない。
+    //   しかし .dsc-msg-bubble（i18n の SKIP 区）に描画されるため DOM 自動翻訳は
+    //   絶対に届かない。しかも保存データには旧フロントの日本語テンプレートと
+    //   バックエンドの中国語テンプレートが混在 → 中国語 UI に日本語、他言語 UI に
+    //   中国語が残る。ここで行単位にテンプレートを分解し、dscT で現在の UI 言語に
+    //   組み直す。ユーザーが入力した値（分類 / テーマ / タグ / 設定）は一切改変しない。
+    var DSC_NOVEL_SUM_LABELS = [
+        '分類', '分类', 'Category', 'Catégorie', '분류', 'Категория',
+        'テーマ', '主题', 'Theme', 'Thème', '테마', 'Тема',
+        'タグ', '标签', 'Tags', 'Étiquettes', '태그', 'Теги',
+        '目標文字数', '目标字数', 'Target characters', 'Target length',
+        'Nombre de caractères cible', 'Longueur cible',
+        'Целевое число символов', 'Целевой объём', '목표 글자 수',
+        'ストーリー設定', '故事设定', 'Story setting', "Cadre de l'histoire",
+        'Сюжет', '스토리 설정'
+    ];
+
+    // ラベルと値をくっつける：半角コロンで終わる訳語（en / ru）は値の前に空白を 1 つ
+    function dscNovelLbl(key) {
+        var lb = dscT(key);
+        if (lb.charAt(lb.length - 1) === ':') lb += ' ';
+        return lb;
+    }
+
+    function dscNovelSummaryLocalize(text) {
+        var s = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+        if (s.slice(0, 2) !== '📖') return null;
+        var lines = s.split('\n');
+        if (lines.length < 4) return null;
+        var vals = [];
+        for (var i = 1; i < lines.length; i++) {
+            var m = /^([^:：]{1,24})[:：]\s?([\s\S]*)$/.exec(lines[i]);
+            if (!m) {
+                if (!vals.length) return null;
+                vals[vals.length - 1] += '\n' + lines[i];
+                continue;
+            }
+            var lb = m[1].replace(/^\s+|\s+$/g, '');
+            if (i === 1 && DSC_NOVEL_SUM_LABELS.indexOf(lb) < 0) return null;
+            vals.push(m[2]);
+        }
+        if (vals.length < 4) return null;
+        var out = [
+            dscT('📖 小説創作'),
+            dscNovelLbl('分類：') + vals[0],
+            dscNovelLbl('テーマ：') + vals[1],
+            dscNovelLbl('タグ：') + vals[2],
+            dscNovelLbl('目標文字数：') + vals[3]
+        ];
+        if (vals.length > 4) out.push(dscNovelLbl('ストーリー設定：') + vals.slice(4).join('\n'));
+        return out.join('\n');
+    }
+
+    // メッセージ気泡に出すテキスト：小説摘要カードだけ UI 言語へ組み直す
+    function dscMsgBubbleText(m) {
+        if (!m) return '';
+        var c = m.content || '';
+        if (m.role === 'user') {
+            var loc = dscNovelSummaryLocalize(c);
+            if (loc != null) return loc;
+        }
+        return c;
+    }
+
     function createMsgEl(m, idx) {
         var wrap = document.createElement('div');
         wrap.className = 'dsc-msg ' + (m.role === 'user' ? 'user' : 'assistant');
@@ -4257,7 +4330,7 @@
             '<div class="dsc-msg-avatar">' + (isUser ? '🧑' : '🤖') + '</div>' +
             '<div class="dsc-msg-content">' +
             thinkHtml +
-            '<div class="dsc-msg-bubble">' + renderMarkdown(m.content) + attachHtml + '</div>' +
+            '<div class="dsc-msg-bubble">' + renderMarkdown(dscMsgBubbleText(m)) + attachHtml + '</div>' +
             dscInlinePicsHtml(m) +
             usageHtml +
             translationHtml +
@@ -6230,7 +6303,7 @@
             });
             toast('生成を停止しました（ローカルのみ保持、履歴未保存）', 'info');
         } else {
-            toast('生成を停止しました', 'info');
+            toast(dscT('生成を停止しました'), 'info');
         }
 
         // 統一再描画：state.messages と DOM の data-idx を一致させる（コピー/読み上げが誤った対象を指さないように）
@@ -6270,7 +6343,7 @@
 
     // 生成の継続：同じ回答をその場で書き継ぐ
     async function continueGeneration(idx) {
-        if (state.isSending) { toast('生成中です、少々お待ちください', 'info'); return; }
+        if (state.isSending) { toast(dscT('生成中です、少々お待ちください'), 'info'); return; }
         var m = state.messages[idx];
         if (!m || m.role !== 'assistant') return;
 
@@ -6404,7 +6477,7 @@
                 m.content = (rs && rs.aiMessage && rs.aiMessage.content) ? rs.aiMessage.content : merged;
                 renderMessages();
                 decorateContinueButton();
-                toast('生成を停止しました', 'info');
+                toast(dscT('生成を停止しました'), 'info');
             } else {
                 toast(dscErrText('生成の継続に失敗：', err.message), 'error');
                 renderMessages();
@@ -6595,7 +6668,7 @@
                 state.currentSessionId = data0.session.id;
                 renderSessions();
                 updateTitle();
-            } catch (e) { toast('セッションの作成に失敗', 'error'); return; }
+            } catch (e) { toast(dscT('セッションの作成に失敗'), 'error'); return; }
         }
 
         state.isSending = true;
@@ -6852,7 +6925,7 @@
     // 小説モード：ストリーミング
     // ============================================================
     async function startNovelGeneration() {
-        if (state.isSending) { toast('生成中です、少々お待ちください', 'info'); return; }
+        if (state.isSending) { toast(dscT('生成中です、少々お待ちください'), 'info'); return; }
 
         var theme = $('dscNovelTheme') ? $('dscNovelTheme').value.trim() : '';
         var tags = $('dscNovelTags') ? $('dscNovelTags').value.trim() : '';
@@ -6865,7 +6938,7 @@
         var genreLabelEl = $('dscNovelGenreLabel');
         if (genreLabelEl && genreLabelEl.textContent.trim()) genre = genreLabelEl.textContent.trim();
 
-        if (!theme && !story) { toast('テーマか物語設定を最低1つ入力してください', 'info'); return; }
+        if (!theme && !story) { toast(dscT('テーマか物語設定を最低1つ入力してください'), 'info'); return; }
 
         var overlay = $('dscNovelOverlay');
         if (overlay) overlay.classList.remove('open');
@@ -6875,14 +6948,14 @@
                 var res0 = await fetch('/api/ds-chat/sessions', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ title: '小説創作' })
+                    body: JSON.stringify({ title: dscT('小説創作') })
                 });
                 var data0 = await res0.json();
                 state.sessions.unshift(data0.session);
                 state.currentSessionId = data0.session.id;
                 renderSessions();
                 updateTitle();
-            } catch (e) { toast('セッションの作成に失敗', 'error'); return; }
+            } catch (e) { toast(dscT('セッションの作成に失敗'), 'error'); return; }
         }
 
         state.isSending = true;
@@ -6890,7 +6963,15 @@
         setSendBtnMode('sending');
 
         var nowIso = new Date().toISOString();
-        var content = '📖 小説創作\n分類：' + genre + '\nテーマ：' + (theme || '自由に') + '\nタグ：' + (tags || 'なし') + '\n目標文字数：' + chars;
+        // ★ 六语同步：这段摘要会作为「用户消息」落库并显示在 .dsc-msg-bubble（i18n 的
+        //   SKIP 区，DOM 自动翻译永远进不去），必须生成时就按当前 UI 语言拼好，
+        //   否则中文界面会残留「📖 小説創作 / 分類： / テーマ： / タグ： / 目標文字数：」。
+        var content = dscT('📖 小説創作') + '\n' +
+            dscNovelLbl('分類：') + genre + '\n' +
+            dscNovelLbl('テーマ：') + (theme || dscT('自由に')) + '\n' +
+            dscNovelLbl('タグ：') + (tags || dscT('なし')) + '\n' +
+            dscNovelLbl('目標文字数：') + chars;
+        if (story) content += '\n' + dscNovelLbl('ストーリー設定：') + story;
         var userMsg = {
             id: 'tmp_novel_' + Date.now(),
             sessionId: state.currentSessionId,
@@ -6928,7 +7009,7 @@
                     if (ev === 'novel_progress') {
                         tipEl.textContent = dscT('📖 執筆済み {0} / {1} 字', obj.done.toLocaleString(), obj.target.toLocaleString());
                     } else if (ev === 'novel_segment') {
-                        tipEl.textContent = '📖 執筆中：第 ' + obj.index + ' 段落...';
+                        tipEl.textContent = dscT('📖 執筆中：第 {0} 段落...', obj.index);
                     }
                 }
             });
@@ -6956,11 +7037,11 @@
                 renderSessions();
                 updateTitle();
             }
-            toast('✅ 小説を生成しました：' + ((dataStream && dataStream.charCount) || 0).toLocaleString() + ' 字', 'success');
+            toast(dscT('✅ 小説を生成しました：{0} 字', ((dataStream && dataStream.charCount) || 0).toLocaleString()), 'success');
         } catch (e) {
             if (tipEl && tipEl.parentNode) tipEl.remove();
             if (state.stopRequested || isStopAbort(e)) {
-                toast('生成を停止しました', 'info');
+                toast(dscT('生成を停止しました'), 'info');
             } else {
                 toast(dscErrText('生成に失敗: ', e.message), 'error');
                 var idx2 = state.messages.findIndex(function (m) { return m.id === userMsg.id; });
@@ -7818,7 +7899,7 @@
         btn.id = 'dscNovelModeBtn';
         btn.type = 'button';
         btn.className = 'dsc-novel-btn';
-        btn.title = '小説モード（最大 100 万字の小説を一括生成）';
+        btn.title = dscT('小説モード（最大 100 万字の小説を一括生成）');
         btn.innerHTML = '<span class="ic">📖</span>';
         if (panel) panel.appendChild(btn);
         else if (refNode && refNode.parentNode) refNode.parentNode.insertBefore(btn, refNode.nextSibling);
@@ -7832,29 +7913,29 @@
             overlay.className = 'dsc-novel-popup-overlay';
             overlay.innerHTML =
                 '<div class="dsc-modal">' +
-                '<div class="dsc-modal-title">📖 小説モード</div>' +
-                '<div class="dsc-modal-sub">完全な小説を一括生成 · 最大 100 万字/篇 · ストリーミング出力</div>' +
+                '<div class="dsc-modal-title">' + dscT('📖 小説モード') + '</div>' +
+                '<div class="dsc-modal-sub">' + dscT('完全な小説を一括生成 · 最大 100 万字/篇 · ストリーミング出力') + '</div>' +
                 '<div class="dsc-novel-grid">' +
-                '<div class="dsc-field"><label>テーマ</label><input id="dscNovelTheme" placeholder="例：恋愛小説"></div>' +
-                '<div class="dsc-field"><label>タグ</label><input id="dscNovelTags" placeholder="例：恋愛"></div>' +
-                '<div class="dsc-field"><label>分類</label>' +
+                '<div class="dsc-field"><label>' + dscT('テーマ') + '</label><input id="dscNovelTheme" placeholder="' + dscT('例：恋愛小説') + '"></div>' +
+                '<div class="dsc-field"><label>' + dscT('タグ') + '</label><input id="dscNovelTags" placeholder="' + dscT('例：恋愛') + '"></div>' +
+                '<div class="dsc-field"><label>' + dscT('分類') + '</label>' +
                 '<div class="dsc-custom-select">' +
                 '<button type="button" class="dsc-custom-select-btn" id="dscNovelGenreBtn">' +
-                '<span class="dsc-custom-select-label" id="dscNovelGenreLabel">都市</span>' +
+                '<span class="dsc-custom-select-label" id="dscNovelGenreLabel">' + dscT('都市') + '</span>' +
                 '<span class="dsc-custom-select-arrow">▾</span>' +
                 '</button>' +
                 '<div class="dsc-custom-select-menu" id="dscNovelGenreMenu">' +
                 ['玄幻','仙侠','都市','歴史','SF','ミステリー','言情','恋愛','百合','少女','短編','微ホラー','グロ','成人向け','激情恋愛','その他','爽文','女子同士','二人称','愛の言葉','テック','コーパス','学園','チュートリアル','教育','美女','生活','大学','単独','異世界','アニメ','ホラー','ダーク','軍事','ゲーム','その他']
                     .map(function (v) {
-                        return '<div class="dsc-custom-select-item' + (v === '都市' ? ' selected' : '') + '" data-value="' + v + '">' + v + '</div>';
+                        return '<div class="dsc-custom-select-item' + (v === '都市' ? ' selected' : '') + '" data-value="' + v + '">' + dscT(v) + '</div>';
                     }).join('') +
                 '</div></div></div>' +
-                '<div class="dsc-field"><label>目標文字数</label><input id="dscNovelChars" type="number" value="30000" min="5000" max="1000000" step="1000"></div>' +
-                '<div class="dsc-field full"><label>ストーリー設定</label><textarea id="dscNovelStory" rows="3" placeholder="' + dscT('物語の背景、主要人物、中心となる対立、望む結末などを詳しく記述') + '"></textarea></div>' +
+                '<div class="dsc-field"><label>' + dscT('目標文字数') + '</label><input id="dscNovelChars" type="number" value="30000" min="5000" max="1000000" step="1000"></div>' +
+                '<div class="dsc-field full"><label>' + dscT('ストーリー設定') + '</label><textarea id="dscNovelStory" rows="3" placeholder="' + dscT('物語の背景、主要人物、中心となる対立、望む結末などを詳しく記述') + '"></textarea></div>' +
                 '</div>' +
                 '<div class="dsc-modal-footer">' +
-                '<button class="dsc-btn ghost" id="dscNovelCancel">キャンセル</button>' +
-                '<button class="dsc-btn primary" id="dscNovelStart">🚀 執筆を開始</button>' +
+                '<button class="dsc-btn ghost" id="dscNovelCancel">' + dscT('キャンセル') + '</button>' +
+                '<button class="dsc-btn primary" id="dscNovelStart">' + dscT('🚀 執筆を開始') + '</button>' +
                 '</div></div>';
             document.body.appendChild(overlay);
 
@@ -7881,7 +7962,7 @@
                     e.stopPropagation();
                     genreMenu.querySelectorAll('.dsc-custom-select-item').forEach(function (el) { el.classList.remove('selected'); });
                     item.classList.add('selected');
-                    genreLabel.textContent = item.dataset.value;
+                    genreLabel.textContent = dscT(item.dataset.value);
                     genreMenu.classList.remove('open');
                 });
                 document.addEventListener('click', function (e) {
@@ -10821,7 +10902,7 @@
                     var idx = parseInt(copyBtn.dataset.idx, 10);
                     var m = state.messages[idx];
                     if (m) {
-                        copyToClipboard(m.content || '');
+                        copyToClipboard(dscMsgBubbleText(m));
                         var orig2 = copyBtn.textContent;
                         copyBtn.textContent = dscT('✅ コピーしました');
                         copyBtn.classList.add('copied');
