@@ -28,6 +28,26 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-27 · 图片加载失败占位：一行灰字 → 六语 × 明暗的占位图）
+
+### 正文图片挂掉时不再只显示「图片加载失败」文字，改由 `tools/gen_img_placeholder.py` 生成的 SVG 占位卡
+
+- 生成器 `tools/gen_img_placeholder.py`：写出 12 张 480×270 SVG —— `img/img-placeholder-<lang>.svg`（浅色）与 `img/img-placeholder-<lang>-dark.svg`（深色），`lang` 取 `zh / en / ja / ko / ru / fr`。卡片含相片图标 + 红色失败徽标 + 当前语种文案 + `IMAGE UNAVAILABLE` 副标；`--check` 校验磁盘文件与生成结果是否逐字节一致（退出码 1 表示不一致）。
+- 前端 `deepseek-chat.js`：新增 `dscImgPlaceholderSrc()`（按 `I18N.getLang()` 选语种，按 `matchMedia('(prefers-color-scheme: dark)')` 选明暗）；`dscImgFallback()` 在「直连原地址重试也失败」后不再插入 `.dsc-md-img-fail` 文字 span，而是把同一个 `<img>` 的 `src` 换成占位图，并清掉 `style` / `data-orig`、把 class 换成 `.dsc-md-img-ph`（脱离点击开灯箱的 `.dsc-md-img` 钩子，避免灯箱去加载已失效的原地址）。`data-ph="1"` 防递归；占位图自己也加载失败时才退回原来的文字 span。
+- 样式 `dsc-doubao.css`：`.dsc-md-img-fig` 旁新增 `.dsc-md-img-ph`（`width:100%; max-width:420px; height:auto; border-radius:14px; cursor:default`）。
+- 版本号：`index.html` 的 `deepseek-chat.js` → `?v=20261227-imgph1`、`dsc-doubao.css` → `?v=20261227-imgph1`。
+- 验证：`python3 tools/gen_img_placeholder.py --check` 通过；`node --check deepseek-chat.js` 通过；Node 假 DOM 行为测试 16 项全 PASS（首挂直连重试 → 再挂换占位图 → 占位图再挂退文字，含 ja/深色与未知语种回退）；Chromium 无头渲染 12 张全出图，文字实测宽度最大 ru 347.5px（画布 480px，未溢出）；`python3 tools/i18n_audit.py --quiet` 通过。未编译、未重启服务器。
+
+## 最新源码同步（2026-12-28 · 图片响应改为协商缓存，浏览器不再用 24 小时强缓存）
+
+### 清空缓存「删了还看得见」的原因：图片响应头 `Cache-Control: public, max-age=86400`
+
+- 原因：`handleDbSearchImage` 原来回 `Cache-Control: public, max-age=86400`（强缓存 24 小时）。图片 URL 是 `?h=<hash>`（hash 由原始地址的 sha256 前 16 位决定，永远不变），24 小时内浏览器对同一张图直接用自己的副本、一次请求都不发；服务端把 `search_image_cache` 删空，它也照样显示。
+- 后端 `lib/src/doubao_search.dart`：`Cache-Control` 改为 `private, no-cache, must-revalidate`；200 响应加 `ETag: "<hash>"`；新增 `_etagMatches()`（支持多值与 `W/` 弱校验前缀）解析 `If-None-Match`，命中回 304（不读盘、不出图）。
+- 前端 `deepseek-chat.js`：新增 `dscReloadRenderedSearchImages()`，清空成功后把页面上已渲染的 `img.dsc-md-img`（`/api/doubao/search/image` 开头）的 `src` 追加 `&v=<时间戳>` 重新请求 —— 服务端 `.url` 已删，新请求 400 → onerror → 显示「图片加载失败」，清空结果立即可见。
+- 版本号：`index.html` 四个资源引用 bump 到 `20261228-imgcache2`。
+- 验证：`dart analyze lib/src/doubao_search.dart` → No issues found!；`node --check deepseek-chat.js` 通过。未编译、未重启服务器。
+
 ## 最新源码同步（2026-12-28 · 设置 → 缓存：前端一键清空图片缓存）
 
 ### 「設定」对话框新增「キャッシュ」标签页，按钮「画像キャッシュを消去」调用同一清空接口

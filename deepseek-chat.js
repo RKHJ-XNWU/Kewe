@@ -2762,10 +2762,26 @@
         } catch (e) {}
         return '/api/doubao/search/image?u=' + encodeURIComponent(u);
     }
+    // 占位图（tools/gen_img_placeholder.py 生成，六语 × 明暗共 12 张 SVG）：
+    // 按当前界面语言 + 系统深浅色挑一张，失败时直接换 <img> 的 src。
+    function dscImgPlaceholderSrc() {
+        var lang = 'zh';
+        try {
+            if (window.I18N && typeof window.I18N.getLang === 'function') {
+                lang = window.I18N.getLang() || 'zh';
+            }
+        } catch (e) {}
+        if (['zh', 'en', 'ja', 'ko', 'ru', 'fr'].indexOf(lang) < 0) lang = 'zh';
+        var dark = false;
+        try {
+            dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch (e) {}
+        return '/img/img-placeholder-' + lang + (dark ? '-dark' : '') + '.svg';
+    }
     window.dscImgFallback = function (img) {
         try {
             // 代理失败先试一次直连原始地址（有的站只对代理出口防盗链）；
-            // 还是失败就换成“图片加载失败”占位。
+            // 还是失败就换成占位图（旧版是一行「图片加载失败」灰字，太单调）。
             // 旧版在这里放「查看原图」链接 —— 图搜临时直链失效后点开只会看到
             // 一段 404 的 JSON（Image not found），对用户毫无意义，已移除。
             var orig = img.getAttribute('data-orig') || '';
@@ -2775,18 +2791,31 @@
                 img.src = orig;
                 return;
             }
-            img.style.display = 'none';
-            var tip = document.createElement('span');
             var label = '图片加载失败';
             try {
                 if (window.I18N && typeof window.I18N.t === 'function') {
                     label = window.I18N.t('图片加载失败');
                 }
             } catch (e) {}
-            tip.className = 'dsc-md-img-fail';
-            tip.textContent = label;
-            tip.style.cssText = 'display:inline-block;padding:2px 8px;border:1px dashed rgba(255,255,255,.22);border-radius:8px;color:#94a3b8;font-size:12px';
-            if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
+            // 占位图自己也加载不出来（文件缺失等）：退回纯文字，且不再换图，避免死循环
+            if (img.getAttribute('data-ph') === '1') {
+                img.style.display = 'none';
+                var tip = document.createElement('span');
+                tip.className = 'dsc-md-img-fail';
+                tip.textContent = label;
+                tip.style.cssText = 'display:inline-block;padding:2px 8px;border:1px dashed rgba(255,255,255,.22);border-radius:8px;color:#94a3b8;font-size:12px';
+                if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
+                return;
+            }
+            img.setAttribute('data-ph', '1');
+            // 占位图不当正文图：去掉 .dsc-md-img（点击开灯箱的钩子），并清掉
+            // data-orig，免得灯箱去加载已经失效的原地址。
+            img.removeAttribute('style');
+            img.removeAttribute('data-orig');
+            img.className = 'dsc-md-img-ph';
+            img.alt = label;
+            img.title = label;
+            img.src = dscImgPlaceholderSrc();
         } catch (e) {}
     };
 
@@ -10544,6 +10573,21 @@
         $('dscImgCacheClearOk').onclick = dscRunImgCacheClear;
         ov.addEventListener('click', function (e) { if (e.target === ov) dscCloseImgCacheDialog(); });
     }
+    // 清空缓存后，页面上已渲染的搜索图片还握着浏览器的旧副本（DOM 已存在，
+    // 浏览器不会再发请求）。给它们换个带时间戳的地址重新请求一遍：服务端
+    // `.url` 已被删掉，新请求会 400 → onerror → 「图片加载失败」，用户马上
+    // 看到清空的结果，而不是等浏览器缓存自己过期。
+    function dscReloadRenderedSearchImages() {
+        try {
+            var imgs = document.querySelectorAll('img.dsc-md-img');
+            for (var i = 0; i < imgs.length; i++) {
+                var s = imgs[i].getAttribute('src') || '';
+                if (s.indexOf('/api/doubao/search/image') !== 0) continue;
+                var sep = s.indexOf('?') >= 0 ? '&' : '?';
+                imgs[i].src = s + sep + 'v=' + Date.now();
+            }
+        } catch (e) {}
+    }
     function dscRunImgCacheClear() {
         var okBtn = $('dscImgCacheClearOk');
         if (okBtn) {
@@ -10583,6 +10627,7 @@
                     toast(okMsg, 'success');
                     dscImgCacheStatus(okMsg, 'ok');
                 }
+                dscReloadRenderedSearchImages();
                 dscCloseImgCacheDialog();
             })
             .catch(function () {

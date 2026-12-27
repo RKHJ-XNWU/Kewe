@@ -42,3 +42,29 @@ python3 tools/i18n_audit.py --fix-hint # 缺口附带修补提示
 3. 跑一遍 `python3 tools/i18n_audit.py`，退出码为 0 再提交。
 
 含 `|` 或换行的原文无法用行格式表达，放进 `fixes.js` 的对象形式。
+
+## gen_img_placeholder.py —— 图片加载失败占位图生成
+
+聊天正文的 `<img>` 加载失败时，`deepseek-chat.js` 的 `dscImgFallback()` 会把 `src` 换成这里生成的占位图
+（`/img/img-placeholder-<lang>[-dark].svg`，浅色 6 张 + 深色 6 张）。
+
+### 产物
+
+| 文件 | 说明 |
+| --- | --- |
+| `img/img-placeholder-<lang>.svg` | 浅色占位卡（480×270） |
+| `img/img-placeholder-<lang>-dark.svg` | 深色占位卡（480×270） |
+
+`lang` ∈ `zh / en / ja / ko / ru / fr`，与 `i18n/locales/dsc-doubao.js` 的「图片加载失败」六语译文一致。
+卡片内容：相片图标 + 红色失败徽标 + 语种文案 + `IMAGE UNAVAILABLE` 副标；纯手工拼的 SVG，无外部依赖。
+
+### 用法
+
+```bash
+python3 tools/gen_img_placeholder.py            # 生成（覆盖）12 张到 <repo>/img/
+python3 tools/gen_img_placeholder.py --check    # 校验磁盘文件与生成结果逐字节一致（不一致退出码 1）
+python3 tools/gen_img_placeholder.py --out DIR  # 输出到别的目录
+```
+
+改文案 / 改配色只需改脚本里的 `LABELS` / `THEMES`，再跑一次生成器；**不要手改 `img/*.svg`**，
+否则 `--check` 会报不一致。

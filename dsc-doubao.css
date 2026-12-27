@@ -2523,6 +2523,19 @@
     margin: 8px 0;
 }
 .dsc-md-img { cursor: zoom-in; }
+/* 图片加载失败占位图：dscImgFallback 把 <img> 的 class 换成 .dsc-md-img-ph，
+   src 指向 /img/img-placeholder-<lang>[-dark].svg（tools/gen_img_placeholder.py 生成）。 */
+.dsc-md-img-ph {
+    display: block;
+    width: 100%;
+    max-width: 420px;
+    height: auto;
+    margin: 8px 0;
+    border-radius: 14px;
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+}
 
 /* 卡片内联媒体 */
 .dsc-src-media {

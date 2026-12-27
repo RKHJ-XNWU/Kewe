@@ -611,6 +611,16 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
   }
 }
 
+/// `If-None-Match` 里是否包含 [etag]（允许多个值、`W/` 弱校验前缀）。
+bool _etagMatches(String inm, String etag) {
+  for (final part in inm.split(',')) {
+    var p = part.trim();
+    if (p.startsWith('W/')) p = p.substring(2).trim();
+    if (p == etag || p == '*') return true;
+  }
+  return false;
+}
+
 /// GET /api/doubao/search/image?u=...
 /// 把搜索结果图片转成本机可显示的字节，解决防盗链/跨域/Content-Type 错误。
 Future<void> handleDbSearchImage(HttpRequest req) async {
@@ -626,6 +636,21 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
         hash.isNotEmpty ? '图片地址无效或已失效' : '缺少图片地址');
     return;
   }
+  // 浏览器缓存：这张图是「清空图片缓存」要删的用户数据，不能给
+  // max-age 强缓存 —— 那样浏览器 24 小时内根本不发请求，服务端把文件
+  // 删光了它也照样用本地副本。改成 no-cache 每次协商，未变化回 304。
+  final etag = '"${_searchImageHash(raw)}"';
+  final inm = req.headers.value('if-none-match');
+  if (inm != null && _etagMatches(inm, etag)) {
+    try {
+      req.response.statusCode = 304;
+      req.response.headers.set('ETag', etag);
+      req.response.headers
+          .set('Cache-Control', 'private, no-cache, must-revalidate');
+      await req.response.close();
+    } catch (_) {}
+    return;
+  }
   final (bytes, mime, err) = await _fetchSearchImage(raw);
   if (bytes == null) {
     await dsJSONErr(req.response, 404, err.isEmpty ? '图片不可查看' : err);
@@ -634,7 +659,9 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
   try {
     req.response.statusCode = 200;
     req.response.headers.contentType = ContentType.parse(mime);
-    req.response.headers.set('Cache-Control', 'public, max-age=86400');
+    req.response.headers.set('ETag', etag);
+    req.response.headers
+        .set('Cache-Control', 'private, no-cache, must-revalidate');
     req.response.headers.set('X-Content-Type-Options', 'nosniff');
     // 下载（灯箱里的「下载」按钮走 <a download>）要有个像样的文件名。
     req.response.headers.set(

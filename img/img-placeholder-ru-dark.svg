@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270" role="img" aria-label="Не удалось загрузить изображение">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <clipPath id="clip"><rect x="1.5" y="1.5" width="477" height="267" rx="16"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect x="1.5" y="1.5" width="477" height="267" fill="url(#bg)"/>
+    <circle cx="402" cy="42" r="62" fill="#312e81" opacity=".55"/>
+    <circle cx="70" cy="238" r="46" fill="#0c4a6e" opacity=".60"/>
+  </g>
+  <rect x="1.5" y="1.5" width="477" height="267" rx="16" fill="none" stroke="#334155" stroke-width="3" stroke-dasharray="10 8"/>
+  <g transform="translate(240 100)">
+    <rect x="-62" y="-46" width="124" height="92" rx="14" fill="#1e293b" stroke="#475569" stroke-width="3"/>
+    <circle cx="20" cy="-20" r="8" fill="#f59e0b"/>
+    <path d="M-48 34 L-14 -4 L8 20 L24 0 L48 34 Z" fill="#4f46e5"/>
+    <g transform="translate(54 -40)">
+      <circle r="16" fill="#7f1d1d" stroke="#b91c1c" stroke-width="3"/>
+      <path d="M0 -8 L0 1" stroke="#fca5a5" stroke-width="4" stroke-linecap="round"/>
+      <circle cy="8" r="2.6" fill="#fca5a5"/>
+    </g>
+  </g>
+  <text x="240" y="197" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, PingFang SC, Microsoft YaHei, system-ui, sans-serif" font-size="20" font-weight="700" fill="#cbd5e1">Не удалось загрузить изображение</text>
+  <text x="240" y="224" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, PingFang SC, Microsoft YaHei, system-ui, sans-serif" font-size="10" font-weight="600" letter-spacing="2.2" fill="#64748b">IMAGE UNAVAILABLE</text>
+</svg>
