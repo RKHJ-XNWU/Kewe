@@ -1580,7 +1580,12 @@ Future<List<WebSearchResult>> deepseekOfficialSearch(String apiKey,
 // 不需要 API Key、不计费，可直接写进前端 <img>（7 天有效，过期 410、失效 404）；
 // 链接是不透明字符串，原样使用，不要解析或改写。
 // ------------------------------------------------------------
-const int dsImageSearchCountDef = 10;
+/// 图片搜索默认条数：用户 2026-12-28 规定「命中结果越多越好，最多不超过 30 个」。
+/// DeepSeek Search API 的 count 上限按 30 封顶（见 deepseekOfficialImageSearch）。
+const int dsImageSearchCountDef = 30;
+
+/// 图片搜索条数硬上限：用户 2026-12-28 规定「最多不超过 30 个」。
+const int dsImageSearchCountMax = 30;
 
 class DeepSeekImageHit {
   final String title;
@@ -1686,7 +1691,7 @@ Future<DeepSeekImageSearchOutcome> deepseekOfficialImageSearch(
   if (type == 'text_to_image' && q.isEmpty) return fail('文搜图需要 query');
   var c = count;
   if (c <= 0) c = dsImageSearchCountDef;
-  if (c > 50) c = 50;
+  if (c > dsImageSearchCountMax) c = dsImageSearchCountMax;
 
   // ★ 图搜图（image_to_image）实测（2026-12-27，真实 API 复现）：
   //   DeepSeek 的 image_to_image 会把 query / ori_question 当成硬约束 ——
@@ -1822,7 +1827,7 @@ String deepseekImageSearchKindLabel(String searchType) =>
 /// DeepSeek 图片服务临时直链，前端会把外链图片走 `/api/doubao/search/image`
 /// 代理后直接 <img> 显示；模型只负责原样输出，不改写成文字链接。
 String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
-    {int maxHits = 8}) {
+    {int maxHits = dsImageSearchCountMax}) {
   if (!r.ok) return '';
   final sb = StringBuffer();
   sb.writeln('【DeepSeek 官方搜索 · ${deepseekImageSearchKindLabel(r.searchType)}】');
@@ -1834,6 +1839,8 @@ String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
     return sb.toString();
   }
   final n = r.hits.length > maxHits ? maxHits : r.hits.length;
+  // 图片总数封顶 30 张（用户 2026-12-28：命中越多越好，最多不超过 30 个）。
+  var shownImages = 0;
   for (var i = 0; i < n; i++) {
     final h = r.hits[i];
     sb.writeln('${i + 1}. ${h.title.isEmpty ? '(无标题)' : h.title}');
@@ -1845,11 +1852,15 @@ String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
           h.summary.length > 900 ? '${h.summary.substring(0, 900)}…' : h.summary;
       sb.writeln('   摘要: ${t.replaceAll('\n', ' ')}');
     }
-    if (h.imageUrl.isNotEmpty) {
+    if (h.imageUrl.isNotEmpty && shownImages < dsImageSearchCountMax) {
       sb.writeln('   图片: ![${h.alt}](${h.imageUrl})');
+      shownImages++;
     }
-    for (var j = 0; j < h.contentImages.length; j++) {
+    for (var j = 0;
+        j < h.contentImages.length && shownImages < dsImageSearchCountMax;
+        j++) {
       sb.writeln('   正文图: ![${h.alt}](${h.contentImages[j]})');
+      shownImages++;
     }
   }
   sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'

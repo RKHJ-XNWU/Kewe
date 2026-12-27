@@ -151,38 +151,31 @@ bool dbIsImageGenIntent(String q) {
 ///   visual（图搜图，仅当本轮带图且要求找相似/识别）、image（文搜图）、web。
 /// [hasImage] 由调用方传入「本轮是否带图片附件」。
 String dbSearchModeOfQuery(String q, {bool hasImage = false}) {
+  // ★ 用户硬规则（2026-12-28）：带图就无条件图搜图（visual），
+  //   不再看文字里有没有「相似 / 同款 / 这是哪」这类信号。
+  if (hasImage) return 'visual';
   if (dbIsImageGenIntent(q)) return 'web';
   final s = q.toLowerCase();
-  // 带图 + “找相似 / 同款 / 这是哪 / 这是什么” → 图搜图。
-  // 这条以前不存在：带图说“帮我找相似的图片”会被当成普通文字搜索，
-  // 模型只能凭记忆编，拿不到真正的相似图。
-  if (hasImage && _visualQueryRe.hasMatch(s)) return 'visual';
-  // 带图 + “这张图 / 图里 / 图中” → 用户在问这张图本身，走图搜图。
-  if (hasImage &&
-      RegExp(r'这张图|这个图|这幅图|这张照片|这个照片|图里|图中|上图|下图|'
-              r'this\s+(?:image|photo|picture)|in\s+the\s+(?:image|photo)')
-          .hasMatch(s)) {
-    return 'visual';
-  }
   for (final w in _imageQueryWords) {
     if (s.contains(w)) return 'image';
   }
+  // 单字「图」也算提到图片（排除 试图 / 意图 / 地图 / 构图 这类非图片词）。
+  if (_mentionsImageCharDb(q)) return 'image';
   return 'web';
 }
 
-/// 带图时的“识别 / 找相似”信号（六语）。
-final RegExp _visualQueryRe = RegExp(
-  r'相似|同款|类似|同类型|差不多的|像这个|像这张|一样的|'
-  r'这是哪|这是哪里|什么地方|哪个地方|什么地点|哪座城市|哪国|'
-  r'什么植物|什么动物|什么花|什么鸟|什么虫|什么品种|什么型号|什么牌子|什么品牌|'
-  r'什么东西|这是什么|这叫什么|认一下|识别一下|识别下|看看这是什么|'
-  r'similar|same\s+as|where\s+is\s+this|what\s+is\s+this|identify|'
-  r'似ている|どこ|何の|同じ|'
-  r'비슷한|같은|어디|무엇|'
-  r'похож|такой\s+же|где\s+это|что\s+это|'
-  r"similaire|même|où\s+est|qu'est-ce",
+/// 单字「图」的误判词：这些词里的「图」不是“要图片”。
+final RegExp _imageCharNoiseDbRe = RegExp(
+  r'试图|意图|贪图|妄图|地图|蓝图|版图|构图|图书|图表|图谱|图解|绘图|制图|图谋|'
+  r'\bmap\b|\bchart\b|\bdiagram\b',
   caseSensitive: false,
 );
+
+/// 文本里是否真的提到了「图」（删掉非图片词后仍有「图」）。
+bool _mentionsImageCharDb(String q) {
+  if (!q.contains('图')) return false;
+  return q.replaceAll(_imageCharNoiseDbRe, '').contains('图');
+}
 
 /// 文搜图的图片词（六语）。
 const List<String> _imageQueryWords = <String>[
@@ -544,7 +537,8 @@ Future<DbSearchResult> dbGlobalSearch({
   if (type == 'web') {
     body['MaxImageCountPerDoc'] = 3;
   } else if (type == 'image') {
-    body['MaxImageCountPerDoc'] = 5;
+    // 文搜图：单条结果最多取 10 张图（官方上限 10，默认 3）。
+    body['MaxImageCountPerDoc'] = 10;
     // 过滤掉 1x1 统计图、超小图标和极端长宽比，避免“点开只有一个图标”。
     body['ImageFilter'] = <String, dynamic>{
       'ShortEdgePixelMin': 256,
@@ -804,6 +798,9 @@ String dbSearchContext(DbSearchResult r, {int maxDocs = 8}) {
     return sb.toString();
   }
   final n = r.docs.length > maxDocs ? maxDocs : r.docs.length;
+  final isImageKind = r.searchType == 'image' || r.searchType == 'visual';
+  // 图片类检索：总图数封顶 30 张（用户 2026-12-28：越多越好，最多不超过 30 个）。
+  var shownImages = 0;
   for (var i = 0; i < n; i++) {
     final d = r.docs[i];
     sb.writeln('${i + 1}. ${d.title.isEmpty ? '(无标题)' : d.title}');
@@ -815,11 +812,15 @@ String dbSearchContext(DbSearchResult r, {int maxDocs = 8}) {
       sb.writeln('   摘要: ${t.replaceAll('\n', ' ')}');
     }
     final imgs = d.images;
-    for (var j = 0; j < imgs.length && j < 4; j++) {
+    final perDocLimit = isImageKind ? 10 : 4;
+    for (var j = 0; j < imgs.length && j < perDocLimit; j++) {
+      if (isImageKind && shownImages >= 30) break;
       // 直接给模型 Markdown 图片语法，避免它把图片改写成“查看原图”文字链接。
       final alt = d.title.isEmpty ? '搜索结果图片' : d.title;
       sb.writeln('   图片: ![$alt](${imgs[j]})');
+      shownImages++;
     }
+    if (isImageKind && shownImages >= 30) break;
   }
   sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'
       '让前端直接显示图片；禁止把图片改写成“查看原图”或其他文字链接。');
@@ -832,7 +833,10 @@ String dbSearchToolText(DbSearchResult r) {
   final sb = StringBuffer('✅ 豆包搜索 Global 版（${_searchTypeLabel(r.searchType)}）'
       '返回 ${r.docs.length}/${r.total} 条：\n');
   var imgCount = 0;
-  for (var i = 0; i < r.docs.length && i < 12; i++) {
+  final isImageKind = r.searchType == 'image' || r.searchType == 'visual';
+  final docLimit = isImageKind ? 20 : 12;
+  final imgLimit = isImageKind ? 10 : 5;
+  for (var i = 0; i < r.docs.length && i < docLimit; i++) {
     final d = r.docs[i];
     sb.writeln('${i + 1}. ${d.title}');
     if (d.url.isNotEmpty) sb.writeln('   链接：${d.url}');
@@ -841,7 +845,7 @@ String dbSearchToolText(DbSearchResult r) {
       final t = d.text.length > 1200 ? '${d.text.substring(0, 1200)}…' : d.text;
       sb.writeln('   摘要：${t.replaceAll('\n', ' ')}');
     }
-    for (final u in d.images.take(5)) {
+    for (final u in d.images.take(imgLimit)) {
       final alt = d.title.isEmpty ? '搜索结果图片' : d.title;
       sb.writeln('   图片：![$alt]($u)');
       imgCount++;
@@ -876,7 +880,6 @@ Future<void> handleDbSearch(HttpRequest req) async {
       : mStr(body, 'apiKey').trim();
   final q = mStr(body, 'query').trim();
   var mode = mStr(body, 'mode').trim().toLowerCase();
-  if (mode.isEmpty) mode = dbSearchModeOfQuery(q);
   Uint8List? bytes;
   final b64 = mStr(body, 'imageBase64').trim();
   if (b64.isNotEmpty) {
@@ -887,12 +890,16 @@ Future<void> handleDbSearch(HttpRequest req) async {
       return;
     }
   }
+  final imgUrlArg = mStr(body, 'imageUrl').trim();
+  // 带了图片（Base64 或 URL）却没声明 mode → 一律按图搜图（visual）处理。
+  final dbHasImageArg = bytes != null || imgUrlArg.isNotEmpty;
+  if (mode.isEmpty) mode = dbSearchModeOfQuery(q, hasImage: dbHasImageArg);
   final r = await dbGlobalSearch(
     apiKey: key,
     query: q,
     searchType: mode,
     imageBytes: bytes,
-    imageUrl: mStr(body, 'imageUrl').trim(),
+    imageUrl: imgUrlArg,
     docCount: int.tryParse('${body['docCount'] ?? ''}') ?? 10,
     maxSnippetLength: int.tryParse('${body['maxSnippetLength'] ?? ''}') ?? 800,
   );

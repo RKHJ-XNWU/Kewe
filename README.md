@@ -28,6 +28,27 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-28 · 上传图片即图搜图 / 提到图片即文搜图 / 图搜上限 30）
+
+### 只要上传了图片就无条件图搜图；只要话里提到图就走文搜图；命中尽量多但不超过 30
+
+- 规则（用户 2026-12-28 明确）：① 本轮只要上传了图片（任何格式、任何大小、任何类型），必须触发图搜图并返回结果；② 只要用户话里提到图 / 图片（含「帮我找找图片」「再找一下」这类上下文续问），必须触发文搜图。
+- 后端（`lib/src/search_intent.dart`）：
+  - `dbSearchModeIntent()` 在 `forced` 之后、**负向门控之前**新增硬分支：`hasImage == true` → 直接 `need=true / mode='visual' / intent='visual_request'`。原来只有命中「相似 / 同款 / 这是哪 / 这张图」或「找一下」才走 visual，带图说「这个角色是谁」会被判成不需要检索。
+  - `_imageModeOf()` 改为：`hasImage` 无条件 `visual`；无图时命中 `_imageWords` 或文本里出现单字「图」→ `image`（新增 `_mentionsImageChar()`，先剔掉 试图 / 意图 / 地图 / 蓝图 / 构图 / 图表 / 绘图 / map / chart / diagram 等非图片词）。旧的 `_visualRe` / `_thisImageRe` 门槛正则删除（被硬规则取代）。
+  - `SearchContext` 新增 `previousSearchMode`、`previousHadImage`；`dbSearchModeIntent()` 新增 3.5 步上下文续查：上一轮是 image / visual 或上一轮上传过图片时，「再找一下 / 还有吗 / 再来几张 / 换一批」→ `image`。该分支排在「明确要求去找」之前（否则「帮我再找一下」先被 `_searchVerbRe` 的「找一下」判成 web）。
+- 后端（`lib/src/chat_send.dart`）：
+  - `effectiveWebSearch` 新增 `imageForcedSearch = hasImageAttachment && searchIntent.mode == 'visual'`：上传图片即强制检索，**不再要求「联网搜索」按钮打开**（`webSearch`）。
+  - 检索上下文里补 `previousSearchMode` / `previousHadImage`（读上一轮 user 消息的 attachments，用 `dsHasImageAttachment` 判图）。
+  - 豆包分支：visual 但拿不到图片字节（读取/压缩失败）→ 退回 `image` 文搜图，不再让整轮空搜；图片检出数取满豆包上限 20 条（`DocCount` 最大 20，已核对官方文档），文本保持 10；`dbSearchContext(sr, maxDocs: 20)`。
+  - DeepSeek 分支：图片检索 `count = dsImageSearchCountDef`（30）。
+  - 【本轮附带图片】系统提示：本轮图搜已自动执行（`imageSearchInjected`）时改为「结果已附在用户消息，直接作答，别再调 web_search / fetch」。
+- 后端（`lib/src/deepseek_api.dart`）：`dsImageSearchCountDef` 10 → 30，新增 `dsImageSearchCountMax = 30` 并把 `count` 封顶从 50 改为 30；`deepseekImageSearchContext()` 的 `maxHits` 默认 8 → 30；上下文里图片总数封顶 30 张。
+- 后端（`lib/src/doubao_search.dart`）：`dbSearchModeOfQuery()` 带图即 `visual`；无图时新增单字「图」判定（`_mentionsImageCharDb()`）→ `image`；`/api/doubao/search` 带图没传 mode 时按 `visual`；文搜图 `MaxImageCountPerDoc` 5 → 10（官方上限 10）；`dbSearchContext()` 图片类检索最多展开 20 条、图片总数封顶 30；`dbSearchToolText()` 图片类最多 20 条 / 每条第 10 张图。
+- 后端（`lib/src/tools.dart`）：`web_search` 的 `count` 未指定时按类型取默认 —— `image` / `visual` → 20（豆包）/ 30（DeepSeek），`web` → 10。
+- 后端（`lib/src/files.dart`）：`dsIsImageMeta()` 扩展名判定扩到 jfif / apng / tif / tiff / svg / ico / jxl / tga / psd / ppm / hdr / exr / dng / cr2 / cr3 / nef / arw / raf / rw2 / orf / raw 等（「任何格式」都算图片）；`dsSniffImageMime()` 补 BMP（`BM`）与 TIFF（`II*\0` / `MM\0*`）字节嗅探。
+- 验证：`dart analyze lib/src/search_intent.dart lib/src/chat_send.dart lib/src/deepseek_api.dart lib/src/doubao_search.dart lib/src/tools.dart lib/src/files.dart` → `No issues found!`；`dart analyze lib` 只剩 `lib/src/doubao.dart` 两条与本次无关的历史告警（`deprecated_export_use`、`_parsePodcastSse` 未引用）。未编译、未重启服务器（按项目铁律，源码改动待下次构建/重启生效）。
+
 ## 2026年12月26日协议更新
 
 - 更新了MITNC协议，这个协议几乎等价于MIT协议，但是唯一不同的就是禁止了Claude模型用该项目进行训练

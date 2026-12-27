@@ -1291,6 +1291,22 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       break;
     }
   }
+  // 上一轮用户消息带的附件（图片文件 id）：用来做「上一轮上传过图片」的上下文推断。
+  var prevUserAttachments = '';
+  for (final m in ctxMessages.reversed) {
+    if (m.role == 'user' && m.attachments.trim().isNotEmpty) {
+      prevUserAttachments = m.attachments.trim();
+      break;
+    }
+  }
+  final prevUserImageIds = prevUserAttachments
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+  final prevHadImage = dsHasImageAttachment(prevUserImageIds);
+  final prevIntent =
+      dbSearchModeIntent(prevUserText, hasImage: prevHadImage);
   final searchContext = prevUserText.isEmpty
       ? null
       : SearchContext(
@@ -1298,8 +1314,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
           previousSearchQuery:
               dbExtractSearchTopic(dbParseIntent(prevUserText).cleaned),
           previousSearched: prevSearched,
-          previousIntentId:
-              dbSearchModeIntent(prevUserText, hasImage: false).intent,
+          previousIntentId: prevIntent.intent,
+          previousSearchMode: prevIntent.mode,
+          previousHadImage: prevHadImage,
         );
   final searchIntent = dbSearchModeIntent(content,
       forced: forcedSources.isNotEmpty,
@@ -1308,9 +1325,17 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // 插件信源本身只是“可用信源”，不等于每条消息都必须检索。
   // 只有显式前缀/按钮（forcedSources）才无条件强制；普通消息仍由意图判定，
   // 否则用户一旦启用百科插件，所有闲聊都会烧搜索额度。
+  // ★ 用户硬规则（2026-12-28）：本轮上传了图片 → 无条件触发图搜图，
+  //   不再要求「联网搜索」按钮打开（webSearch）—— 上传即搜。
+  final imageForcedSearch =
+      hasImageAttachment && searchIntent.mode == 'visual';
   final effectiveWebSearch = (content.isNotEmpty || fileIDs.isNotEmpty) &&
       (forcedSources.isNotEmpty ||
+          imageForcedSearch ||
           (searchIntent.need && (webSearch || dbWikiSourcesNow.isNotEmpty)));
+  if (imageForcedSearch) {
+    logp('🖼️ 上传图片即图搜图：本轮强制检索（webSearch=$webSearch）');
+  }
   if (effectiveWebSearch && dbWikiSourcesNow.isNotEmpty) {
     logp('🧭 超级智能搜索：抖音百科插件启用，按指定信源检索'
         '（信源=${dbWikiSourcesNow.join(",")}）');
@@ -1530,6 +1555,8 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     logp('🔍 超级智能搜索：联网内容插件 + 工具模式并存');
   }
   var superSearchHandled = false;
+  // 本轮是否真的把图搜图（visual）/ 文搜图（image）结果注入进了提示词。
+  var imageSearchInjected = false;
   // 结合上一轮的检索主题，避免“还有呢/多少钱/在哪”只拿几个字去搜。
   final contextualSearchQuery =
       dbBuildSearchQuery(content, searchContext).trim();
@@ -1577,9 +1604,13 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     superSearchHandled = true;
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
     final queryImage = dbQueryImage;
+    // ★ 意图是 visual 却拿不到图片字节（读取/压缩失败）→ 退回文搜图，
+    //   否则豆包会直接返回「以图搜图需要图片」，整轮变成空搜。
+    final dbModeNow =
+        (dbSearchMode == 'visual' && queryImage == null) ? 'image' : dbSearchMode;
     final searchType = superSearchTypeForDimension(
       doubaoDimension: true,
-      mode: queryImage != null ? 'visual' : dbSearchMode,
+      mode: queryImage != null ? 'visual' : dbModeNow,
     );
     final searchQuery = contextualSearchQuery.isEmpty
         ? (searchType == 'visual'
@@ -1592,12 +1623,16 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       userPrompt += '\n\n【超级智能搜索未执行：豆包搜索 API Key 未配置。'
           '请明确告知用户本次未能联网核对，不要虚构搜索结果。】';
     } else {
+      // ★ 图片检索（文搜图 / 图搜图）取满豆包上限 20 条（官方 DocCount 最大 20），
+      //   文本检索维持 10 条。
+      final dbDocCount =
+          (searchType == 'image' || searchType == 'visual') ? 20 : 10;
       final sr = await dbGlobalSearch(
         apiKey: searchKey,
         query: searchQuery,
         searchType: searchType,
         imageBytes: queryImage,
-        docCount: 10,
+        docCount: dbDocCount,
         maxSnippetLength: 800,
       );
       if (!sr.ok) {
@@ -1606,9 +1641,10 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         userPrompt += '\n\n【本轮联网检索失败：${sr.error}。'
             '请用已有知识回答，并明确告知用户本次未能联网核对。】';
       } else {
-        final searchCtx = dbSearchContext(sr);
+        final searchCtx = dbSearchContext(sr, maxDocs: dbDocCount);
         if (searchCtx.trim().isNotEmpty) userPrompt += '\n\n$searchCtx';
         if (searchType == 'image' || searchType == 'visual') {
+          imageSearchInjected = true;
           userPrompt += '\n\n【已附豆包原生图搜结果】上述图片来自豆包搜索 Global 版'
               '（${searchType == 'visual' ? '图搜图' : '文搜图'}）。'
               '请直接基于这些图片作答；不要再用 fetch 抓网页找图。';
@@ -1660,6 +1696,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       } else {
         final ctx = deepseekImageSearchContext(sr);
         if (ctx.isNotEmpty) userPrompt += '\n\n$ctx';
+        imageSearchInjected = true;
         logp('🔍 DeepSeek 官方图片搜索（$dsImageType）：'
             'hits=${sr.hits.length}，原始意图=$dbSearchMode');
       }
@@ -2010,11 +2047,18 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     // 真机复盘：模型只拿到文字描述时，会回「我没有图片 URL / Base64」直接放弃
     // 以图搜图。这里明确告知：本轮上传的原图已绑定在服务端，web_search
     // 只要声明 search_type=visual，系统会自动把原图送出去检索。
-    sysParts.add('【本轮附带图片】用户本轮上传了 ${fileCtx.imageFileIds.length} 张图片。'
-        '需要以图搜图 / 找相似 / 找同款 / 查图片出处时，直接调用 '
-        'web_search(search_type=visual)，image_url 与 image_base64 都留空即可——'
-        '系统会自动使用本轮上传的原图。禁止声称“没有图片 URL/Base64”“只有文字描述”'
-        '而放弃图搜图。');
+    // ★ 2026-12-28：上传图片即无条件图搜图，判定后系统已自动完成检索，
+    //   把提示语改成“结果已附上、直接作答”，避免再让模型重复调 web_search。
+    sysParts.add(imageSearchInjected
+        ? '【本轮附带图片】用户本轮上传了 ${fileCtx.imageFileIds.length} 张图片，'
+            '系统已自动完成以图搜图，真实检索结果附在用户消息中。'
+            '请直接基于这些结果作答；禁止声称“没有图片 URL/Base64”“只有文字描述”，'
+            '禁止用 fetch 抓网页来找图。'
+        : '【本轮附带图片】用户本轮上传了 ${fileCtx.imageFileIds.length} 张图片。'
+            '需要以图搜图 / 找相似 / 找同款 / 查图片出处时，直接调用 '
+            'web_search(search_type=visual)，image_url 与 image_base64 都留空即可——'
+            '系统会自动使用本轮上传的原图。禁止声称“没有图片 URL/Base64”“只有文字描述”'
+            '而放弃图搜图。');
   }
   sysParts.addAll(injected);
   final cp = renderActiveCosplayPersona();

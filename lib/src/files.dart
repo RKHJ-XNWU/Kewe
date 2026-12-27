@@ -252,7 +252,12 @@ bool dsIsImageMeta(DsFileMeta m) {
   final mt = m.mimeType.toLowerCase().trim();
   if (mt.startsWith('image/')) return true;
   if (m.category.toLowerCase().trim() == 'image') return true;
-  return RegExp(r'\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$')
+  // ★ 用户 2026-12-28：不管什么格式的图片都必须触发图搜图，
+  //   把常见「非常规」图片扩展名一并纳入（TIFF / SVG / ICO / JXL / 相机 RAW …）。
+  return RegExp(
+          r'\.(jpe?g|jfif|png|apng|webp|gif|bmp|dib|heic|heif|heics|heifs|avif|'
+          r'tiff?|svg|ico|jxl|tga|psd|ppm|pgm|pbm|pnm|hdr|exr|'
+          r'dng|cr2|cr3|nef|arw|raf|rw2|orf|raw)$')
       .hasMatch(m.name.toLowerCase());
 }
 
@@ -288,6 +293,16 @@ String dsSniffImageMime(Uint8List b) {
       b[6] == 0x79 &&
       b[7] == 0x70) {
     return 'image/avif';
+  }
+  // BMP：「BM」+ 长度字段
+  if (b.length >= 14 && b[0] == 0x42 && b[1] == 0x4D) {
+    return 'image/bmp';
+  }
+  // TIFF：II*\0（小端）或 MM\0*（大端）
+  if (b.length >= 4 &&
+      ((b[0] == 0x49 && b[1] == 0x49 && b[2] == 0x2A && b[3] == 0x00) ||
+          (b[0] == 0x4D && b[1] == 0x4D && b[2] == 0x00 && b[3] == 0x2A))) {
+    return 'image/tiff';
   }
   return '';
 }

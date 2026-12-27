@@ -2608,7 +2608,8 @@ Future<String> execToolTermuxDownload(Map<String, dynamic> args) async {
 // ------------------------------------------------------------
 Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   final query = mStr(args, 'query').trim();
-  final count = intArgDefault(args, 'count', 10);
+  // 0 = 未指定：按检索类型取默认（图片检索取满上限，文本检索 10 条）。
+  final countArg = intArgDefault(args, 'count', 0);
   final needContent = mBool(args, 'need_content');
   final imageUrlRaw = mStr(args, 'image_url').trim();
   // image_url 必须是真正可访问的 http(s) 地址；模型有时会写字面量
@@ -2668,6 +2669,10 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
       // 声明图搜图却没给图 → 降级为文搜图，避免直接报错浪费一轮。
       type = 'image';
     }
+    // 图片检索（文搜图 / 图搜图）默认取满豆包上限 20 条，文本检索默认 10 条。
+    final count = countArg > 0
+        ? countArg
+        : ((type == 'image' || type == 'visual') ? 20 : 10);
     final r = await dbGlobalSearch(
       apiKey: key,
       query: query.isEmpty ? '相似图片' : query,
@@ -2693,19 +2698,22 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   if (dsType == 'image' || dsType == 'visual') {
     final bytes = decodedB64 ?? boundImageBytes;
     final useI2I = dsType == 'visual' && (bytes != null || imageUrl.isNotEmpty);
+    // 图片检索默认取满 30 条（用户 2026-12-28：越多越好，最多不超过 30 个）。
+    final imgCount = countArg > 0 ? countArg : dsImageSearchCountDef;
     final sr = await deepseekOfficialImageSearch(
       cfg.apiKey,
       searchType: useI2I ? 'image_to_image' : 'text_to_image',
       query: query,
       imageBytes: useI2I ? bytes : null,
       imageUrl: useI2I ? imageUrl : '',
-      count: count,
+      count: imgCount,
       needContent: needContent,
       oriQuestion: query,
     );
     if (!sr.ok) return 'DeepSeek 图片搜索失败: ${sr.error}';
-    return deepseekImageSearchContext(sr, maxHits: count <= 0 ? 8 : count);
+    return deepseekImageSearchContext(sr, maxHits: imgCount);
   }
+  final count = countArg > 0 ? countArg : 10;
   try {
     final results =
         await deepseekOfficialSearch(cfg.apiKey, query, count, needContent, query);
@@ -2798,7 +2806,7 @@ Future<String> execToolFetch(Map<String, dynamic> args) async {
         query: '以图搜图',
         searchType: 'visual',
         imageUrl: url,
-        docCount: 10,
+        docCount: 20,
         maxSnippetLength: 1000,
       );
       return '【未配置 DeepSeek API Key，已改用豆包原生图搜图】\n'
