@@ -2751,7 +2751,7 @@
     }
 
     // 搜索结果里的外链图片统一走本机代理：很多 CDN 有防盗链，
-    // 浏览器直接加载会显示破图；代理失败时退化成“查看原图”链接。
+    // 浏览器直接加载会显示破图；代理失败时先试一次直连，再失败显示占位。
     function dscImageProxyUrl(u) {
         u = String(u || '').trim();
         if (!u) return u;
@@ -2764,22 +2764,29 @@
     }
     window.dscImgFallback = function (img) {
         try {
-            var src = img.getAttribute('data-orig') || img.src || '';
+            // 代理失败先试一次直连原始地址（有的站只对代理出口防盗链）；
+            // 还是失败就换成“图片加载失败”占位。
+            // 旧版在这里放「查看原图」链接 —— 图搜临时直链失效后点开只会看到
+            // 一段 404 的 JSON（Image not found），对用户毫无意义，已移除。
+            var orig = img.getAttribute('data-orig') || '';
+            if (!img.getAttribute('data-retried') && /^https?:\/\//i.test(orig)
+                && img.src && img.src.indexOf('/api/') >= 0) {
+                img.setAttribute('data-retried', '1');
+                img.src = orig;
+                return;
+            }
             img.style.display = 'none';
-            var a = document.createElement('a');
-            a.href = src;
-            a.target = '_blank';
-            a.rel = 'noopener';
-            var label = '查看原图';
+            var tip = document.createElement('span');
+            var label = '图片加载失败';
             try {
                 if (window.I18N && typeof window.I18N.t === 'function') {
-                    label = window.I18N.t('查看原图');
+                    label = window.I18N.t('图片加载失败');
                 }
             } catch (e) {}
-            a.textContent = label;
-            a.title = src;
-            a.style.cssText = 'display:inline-block;padding:2px 7px;border:1px solid rgba(255,255,255,.18);border-radius:8px;color:#a5b4fc;text-decoration:none;font-size:12px';
-            if (img.parentNode) img.parentNode.insertBefore(a, img.nextSibling);
+            tip.className = 'dsc-md-img-fail';
+            tip.textContent = label;
+            tip.style.cssText = 'display:inline-block;padding:2px 8px;border:1px dashed rgba(255,255,255,.22);border-radius:8px;color:#94a3b8;font-size:12px';
+            if (img.parentNode) img.parentNode.insertBefore(tip, img.nextSibling);
         } catch (e) {}
     };
 
@@ -2804,6 +2811,13 @@
         if (!s) return '';
         var pm = /^\/api\/doubao\/search\/image\?u=([^&]+)/i.exec(s);
         if (pm) { try { s = decodeURIComponent(pm[1]); } catch (e) { s = pm[1]; } }
+        else {
+            // ?h=<hash> 是本地稳定地址：hash 本身就是这张图的指纹。
+            // 不能像 ?u= 那样把查询串裁掉，否则所有图会得到同一个指纹，
+            // 同一条消息里的多张图会被误判成重复只剩第一张。
+            var ph = /^\/api\/doubao\/search\/image\?h=([0-9a-f]+)/i.exec(s);
+            if (ph) return 'imghash:' + ph[1].toLowerCase();
+        }
         s = s.toLowerCase();
         var q = s.indexOf('?'); if (q >= 0) s = s.slice(0, q);
         var h = s.indexOf('#'); if (h >= 0) s = s.slice(0, h);
@@ -10502,7 +10516,85 @@
         requestAnimationFrame(function () { ov.classList.add('open'); });
     }
 
+    // ================= 検索画像キャッシュ：ワンクリック消去 =================
+    function dscCloseImgCacheDialog() {
+        var ov = $('dscImgCacheClearOverlay');
+        if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+    }
+    function dscImgCacheStatus(text, cls) {
+        var el = $('dscImgCacheStatus');
+        if (!el) return;
+        el.textContent = text || '';
+        el.className = 'dsc-cache-status' + (cls ? ' ' + cls : '');
+    }
+    function dscOpenImgCacheDialog() {
+        if ($('dscImgCacheClearOverlay')) return;
+        var ov = document.createElement('div');
+        ov.className = 'dsc-modal-overlay open';
+        ov.id = 'dscImgCacheClearOverlay';
+        ov.innerHTML = '<div class="dsc-modal" role="dialog" aria-modal="true" style="max-width:420px;">' +
+            '<div class="dsc-modal-title">🧹 ' + dscT('画像キャッシュを消去') + '</div>' +
+            '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('検索画像のローカルキャッシュをすべて削除します。過去のメッセージに残っている画像は再読み込みできなくなります。この操作は取り消せません。') + '</div>' +
+            '<div class="dsc-modal-footer">' +
+            '<button type="button" class="dsc-btn ghost" id="dscImgCacheClearCancel">' + dscT('キャンセル') + '</button>' +
+            '<button type="button" class="dsc-btn primary" id="dscImgCacheClearOk">' + dscT('消去する') + '</button>' +
+            '</div></div>';
+        document.body.appendChild(ov);
+        $('dscImgCacheClearCancel').onclick = dscCloseImgCacheDialog;
+        $('dscImgCacheClearOk').onclick = dscRunImgCacheClear;
+        ov.addEventListener('click', function (e) { if (e.target === ov) dscCloseImgCacheDialog(); });
+    }
+    function dscRunImgCacheClear() {
+        var okBtn = $('dscImgCacheClearOk');
+        if (okBtn) {
+            if (okBtn.disabled) return;
+            okBtn.disabled = true;
+            okBtn.textContent = dscT('消去中…');
+        }
+        fetch('/api/doubao/search/image/clear', { method: 'POST', credentials: 'same-origin' })
+            .then(function (res) {
+                return res.text().then(function (txt) {
+                    var data = null;
+                    try { data = JSON.parse(txt); } catch (e) {}
+                    return { status: res.status, data: data || {} };
+                });
+            })
+            .then(function (r) {
+                var d = r.data || {};
+                if (r.status !== 200 || d.ok !== true) {
+                    var failed = Number(d.failed) || 0;
+                    var msg = failed > 0
+                        ? dscT('⚠️ 一部のファイルを削除できませんでした（{0} 件）', failed)
+                        : dscT('⚠️ 画像キャッシュを消去できませんでした（HTTP {0}）', r.status);
+                    toast(msg, 'error');
+                    dscImgCacheStatus(msg, 'err');
+                    dscCloseImgCacheDialog();
+                    return;
+                }
+                var rm = d.removed || {};
+                var total = Number(rm.total) || 0;
+                if (total === 0) {
+                    var empty = dscT('画像キャッシュは空です');
+                    toast(empty, 'info');
+                    dscImgCacheStatus(empty, '');
+                } else {
+                    var okMsg = dscT('✅ 画像キャッシュを消去しました：画像 {0} 枚、登録 {1} 件、{2} 解放',
+                        Number(rm.images) || 0, Number(rm.urls) || 0, dscFmtBytes(d.freedBytes || 0));
+                    toast(okMsg, 'success');
+                    dscImgCacheStatus(okMsg, 'ok');
+                }
+                dscCloseImgCacheDialog();
+            })
+            .catch(function () {
+                var errMsg = dscT('⚠️ 画像キャッシュを消去できませんでした（HTTP {0}）', 0);
+                toast(errMsg, 'error');
+                dscImgCacheStatus(errMsg, 'err');
+                dscCloseImgCacheDialog();
+            });
+    }
+
         bind('dscBackupBtn', 'click', openBackupDialog);
+        bind('dscImgCacheClearBtn', 'click', dscOpenImgCacheDialog);
         bind('dscSidebarToggle', 'click', toggleSidebar);
         bind('dscSidebarOverlay', 'click', closeSidebar);
 

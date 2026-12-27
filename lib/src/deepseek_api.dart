@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'db_limits.dart';
 import 'doubao.dart';
+import 'doubao_search.dart';
 import 'ds_crypto.dart';
 import 'ds_usage.dart';
 import 'files.dart';
@@ -1823,9 +1824,11 @@ String deepseekImageSearchKindLabel(String searchType) =>
 
 /// 把 DeepSeek 官方图片搜索结果整理成模型上下文。
 ///
-/// 每条结果直接给出 Markdown 图片语法（`![alt](image.url)`）：图片链接是
-/// DeepSeek 图片服务临时直链，前端会把外链图片走 `/api/doubao/search/image`
-/// 代理后直接 <img> 显示；模型只负责原样输出，不改写成文字链接。
+/// 每条结果直接给出 Markdown 图片语法（`![alt](本地地址)`）：image.url 是
+/// DeepSeek 图片服务的临时直链（7 天过期 / 被改写即 404），这里先用
+/// `dbSearchImageStablePath` 登记成本机短地址 `/api/doubao/search/image?h=…`
+/// 再交给模型 —— 短地址既不容易被抄错，上游过期后也能从本机缓存继续显示；
+/// 模型只负责原样输出，不改写成文字链接。
 String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
     {int maxHits = dsImageSearchCountMax}) {
   if (!r.ok) return '';
@@ -1853,19 +1856,25 @@ String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
       sb.writeln('   摘要: ${t.replaceAll('\n', ' ')}');
     }
     if (h.imageUrl.isNotEmpty && shownImages < dsImageSearchCountMax) {
-      sb.writeln('   图片: ![${h.alt}](${h.imageUrl})');
+      final local = dbSearchImageStablePath(h.imageUrl);
+      sb.writeln(
+          '   图片: ![${h.alt}](${local.isEmpty ? h.imageUrl : local})');
       shownImages++;
     }
     for (var j = 0;
         j < h.contentImages.length && shownImages < dsImageSearchCountMax;
         j++) {
-      sb.writeln('   正文图: ![${h.alt}](${h.contentImages[j]})');
+      final local = dbSearchImageStablePath(h.contentImages[j]);
+      sb.writeln('   正文图: ![${h.alt}](${local.isEmpty
+          ? h.contentImages[j]
+          : local})');
       shownImages++;
     }
   }
   sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'
       '让前端直接显示图片；禁止把图片改写成“查看原图”或其他文字链接，'
-      '禁止改写、截断或重新拼接图片 URL。');
+      '禁止改写、截断或重新拼接图片 URL（上面的图片地址已换成本机同源短地址 '
+      '/api/…，原样照抄即可）。');
   if (r.hits.length > n) sb.writeln('……另有 ${r.hits.length - n} 条结果未展开。');
   return sb.toString();
 }

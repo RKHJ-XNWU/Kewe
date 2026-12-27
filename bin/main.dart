@@ -134,6 +134,8 @@ void registerRoutes() {
   _register('/api/doubao/models', handleDbModels);
   _register('/api/doubao/search', handleDbSearch);
   _register('/api/doubao/search/image', handleDbSearchImage);
+  _register('/api/doubao/search/image/clear',
+      handleDbSearchImageCacheClear);
   // ★ 统一媒体代理 / 下载：卡片里的视频、音频、文档直接播放与下载，
   //   支持 Range（视频可拖动）、强制文件名、SSRF 防护。
   _register('/api/dl', handleDl);

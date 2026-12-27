@@ -2835,6 +2835,7 @@ label[for],
 #dscSettingsOverlay .dsc-settings-body[data-tab-active="ds"] > [data-tab-key="ds"],
 #dscSettingsOverlay .dsc-settings-body[data-tab-active="db"] > [data-tab-key="db"],
 #dscSettingsOverlay .dsc-settings-body[data-tab-active="mr"] > [data-tab-key="mr"],
+#dscSettingsOverlay .dsc-settings-body[data-tab-active="cache"] > [data-tab-key="cache"],
 #dscSettingsOverlay .dsc-settings-body[data-tab-active="st"] > [data-tab-key="st"] { display: block; }
 
 #dscSettingsOverlay .dsc-tabs {
@@ -2880,6 +2881,23 @@ label[for],
 
 /* ---- タブ内の縦密度を詰める（一画面に収めるため） ---- */
 #dscSettingsOverlay .dsc-settings-body > [data-tab-key] > .dsc-field:first-of-type { margin-top: 0; }
+/* ---- 画像キャッシュ（キャッシュタブ） ---- */
+#dscSettingsOverlay .dsc-cache-note {
+    font-size: 0.78rem;
+    line-height: 1.6;
+    color: #6b7280;
+    margin-bottom: 12px;
+}
+#dscSettingsOverlay .dsc-cache-status {
+    margin-top: 10px;
+    font-size: 0.76rem;
+    line-height: 1.5;
+    color: #6b7280;
+    min-height: 1.1em;
+    overflow-wrap: anywhere;
+}
+#dscSettingsOverlay .dsc-cache-status.ok { color: #047857; }
+#dscSettingsOverlay .dsc-cache-status.err { color: #b91c1c; }
 #dscSettingsOverlay .dsc-tab-panel-pad { padding: 0; }
 #dscSettingsOverlay .dsc-settings-sec { padding: 12px 16px 2px; }
 #dscSettingsOverlay .dsc-settings-body .dsc-field { margin-bottom: 10px; }

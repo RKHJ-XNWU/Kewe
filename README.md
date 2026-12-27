@@ -28,6 +28,18 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-28 · 设置 → 缓存：前端一键清空图片缓存）
+
+### 「設定」对话框新增「キャッシュ」标签页，按钮「画像キャッシュを消去」调用同一清空接口
+
+- 前端 `index.html`：設定对话框的 `.dsc-settings-body` 末尾新增 `#dscCacheSec` 区块（`data-acc="cache"`）—— 标题「画像キャッシュ」、说明文字、`#dscImgCacheClearBtn`（画像キャッシュを消去）、状态行 `#dscImgCacheStatus`。
+- 前端 `dsc-settings-acc.js`：`TABS` 增加 `{ key: 'cache', src: 'キャッシュ' }`（排在「自動ルーティング」之后、「リレー」之前）；`panelOf('cache')` → `#dscCacheSec`。
+- 前端 `deepseek-chat.js`：`dscOpenImgCacheDialog()` 弹二次确认（取消 / 消去する），`dscRunImgCacheClear()` `POST /api/doubao/search/image/clear`（`credentials: same-origin`）；成功 / 空 / 失败三类 toast 与状态行（`.dsc-cache-status ok|err`）。
+- 样式 `deepseek-chat.css`：`[data-tab-active="cache"] > [data-tab-key="cache"] { display: block; }`，新增 `.dsc-cache-note` / `.dsc-cache-status`。
+- 六语文案（`i18n/locales/dsc-doubao.js`）：`キャッシュ` / `画像キャッシュ` / `画像キャッシュを消去` / 说明 / 确认正文 / `消去する` / 成功・空・失败提示，共 10 个键，六语齐全；`python3 tools/i18n_audit.py --quiet` 全部通过（0 项失败）。
+- 验证：chromium 无头 + 本地静态服务器实测（`zh/en/ja/ko/ru/fr`）六语下 tab、标题、说明、按钮文案正确；点 tab 切换 `data-tab-active="cache"` 生效，五个 tab 单行排布；按钮弹确认框并发出 POST（静态服务器返回 501 → 界面显示「⚠️ 清空图片缓存失败（HTTP 501）」，流程走通）。
+- 版本号：`index.html` 里 `deepseek-chat.css` / `deepseek-chat.js` / `dsc-settings-acc.js` / `i18n/locales/dsc-doubao.js` 均 bump 到 `20261228-imgcache1`。未编译、未重启服务器（按项目铁律，接口需重建后生效；前端刷新即见入口）。
+
 ## 最新源码同步（2026-12-28 · 上传图片即图搜图 / 提到图片即文搜图 / 图搜上限 30）
 
 ### 只要上传了图片就无条件图搜图；只要话里提到图就走文搜图；命中尽量多但不超过 30
@@ -48,6 +60,24 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 - 后端（`lib/src/tools.dart`）：`web_search` 的 `count` 未指定时按类型取默认 —— `image` / `visual` → 20（豆包）/ 30（DeepSeek），`web` → 10。
 - 后端（`lib/src/files.dart`）：`dsIsImageMeta()` 扩展名判定扩到 jfif / apng / tif / tiff / svg / ico / jxl / tga / psd / ppm / hdr / exr / dng / cr2 / cr3 / nef / arw / raf / rw2 / orf / raw 等（「任何格式」都算图片）；`dsSniffImageMime()` 补 BMP（`BM`）与 TIFF（`II*\0` / `MM\0*`）字节嗅探。
 - 验证：`dart analyze lib/src/search_intent.dart lib/src/chat_send.dart lib/src/deepseek_api.dart lib/src/doubao_search.dart lib/src/tools.dart lib/src/files.dart` → `No issues found!`；`dart analyze lib` 只剩 `lib/src/doubao.dart` 两条与本次无关的历史告警（`deprecated_export_use`、`_parsePodcastSse` 未引用）。未编译、未重启服务器（按项目铁律，源码改动待下次构建/重启生效）。
+
+## 最新源码同步（2026-12-27 · 搜索图片缓存清空 API）
+
+### `POST /api/doubao/search/image/clear`：登录后 curl 一键清空本账号的 `search_image_cache`
+
+- 作用：删除 `data/users/<uid>/search_image_cache/` 下的 `<hash>.bin`（图片字节）与 `<hash>.url`（`?h=` 短地址反查原始地址的登记表），并同步踢掉进程内存里对应的缓存条目，避免刚清完又被内存命中返回旧图；目录本身保留为空目录。
+- 鉴权：路由挂在 `/api/` 下，走 `dispatch` 的统一门槛 —— 未登录请求返回 404 且响应头带 `X-Kewe-Auth: required`（与其余 `/api/*` 一致），未登录用户清不到任何账号的缓存；已登录请求由 `runWithUserScope` 把 `DATA_DIR` 指向调用者自己的账号目录，A 账号调用只清得到 A 账号自己的缓存，碰不到 B 账号。
+- 方法：只接受 `POST`，其余方法返回 405，避免被浏览器预取或 `<img src>` 误触。
+- 返回：`{"ok":true,"removed":{"images":N,"urls":M,"other":O,"total":K},"freedBytes":X,"memoryEvicted":Y,"failed":0,"remaining":0}`；有文件删不掉时 `ok=false`、HTTP 500，并带上 `failed` 计数与 `🗑️ 清空搜索图片缓存…` 服务端日志。
+- 调用示例（Cookie 从浏览器开发者工具复制，也可先 `POST /api/auth/login` 用 `-c` 存下 `Set-Cookie`）：
+
+```bash
+curl -sS -X POST -b "kewe_session=<会话 Cookie>" \
+  http://127.0.0.1:9999/api/doubao/search/image/clear
+```
+
+- 后端：`lib/src/doubao_search.dart` 新增 `handleDbSearchImageCacheClear()`；`bin/main.dart` 注册 `/api/doubao/search/image/clear`。
+- 验证：`dart analyze lib/src/doubao_search.dart bin/main.dart` → `No issues found!`；未登录实测 `curl -i http://127.0.0.1:9999/api/doubao/search/image?h=39b9f16197d78eab` 返回 `404` + `x-kewe-auth: required`，确认新路由所依赖的鉴权门槛对 `/api/*` 生效。未编译、未重启服务器（按项目铁律，源码改动待下次构建 / 重启后生效）。
 
 ## 2026年12月26日协议更新
 

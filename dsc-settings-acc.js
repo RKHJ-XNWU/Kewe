@@ -26,6 +26,7 @@
         { key: 'ds', src: 'DeepSeek' },
         { key: 'db', src: '豆包' },
         { key: 'mr', src: '自動ルーティング' },
+        { key: 'cache', src: 'キャッシュ' },
         { key: 'st', src: 'リレー' }
     ];
 
@@ -62,6 +63,7 @@
         }
         if (key === 'db') return document.getElementById('dscDbCard');
         if (key === 'mr') return document.getElementById('dscMrCard');
+        if (key === 'cache') return document.getElementById('dscCacheSec');
         return null;
     }
 
