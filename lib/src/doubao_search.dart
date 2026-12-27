@@ -756,7 +756,7 @@ Future<DbSearchResult> _filterUnviewableImages(DbSearchResult r) async {
       snippets: snippets,
     ));
   }
-  return DbSearchResult(
+  final out = DbSearchResult(
     ok: r.ok,
     searchType: r.searchType,
     query: r.query,
@@ -766,6 +766,17 @@ Future<DbSearchResult> _filterUnviewableImages(DbSearchResult r) async {
     error: r.error,
     httpStatus: r.httpStatus,
   );
+  // ★ 兜底：预取校验把整批结果都剔光时（图床临时 403/超时/限流），
+  //   宁可把未经校验的原始结果交回去（模型至少能拿到标题/来源页/文本），
+  //   也不能让模型与用户看到“一张图都没搜到”。前端的同源代理还会再取一次，
+  //   换条网络路径往往就通了。
+  if ((r.searchType == 'image' || r.searchType == 'visual') &&
+      out.docs.isEmpty &&
+      r.docs.isNotEmpty) {
+    logp('⚠️ 图片预取全部失败（${r.docs.length} 条）：退回未经校验的原始搜索结果');
+    return r;
+  }
+  return out;
 }
 
 String _searchTypeLabel(String type) {

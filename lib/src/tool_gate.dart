@@ -93,6 +93,13 @@ class DsToolGate {
   static bool _activeSearchOn = false;
   /// 本请求所属维度（db / ds / st）。web_search 据此选择豆包搜索或 DeepSeek。
   static String _activeDim = '';
+
+  /// 本轮用户消息附带的图片文件 id（按请求作用域绑定）。
+  ///
+  /// 模型（尤其是纯文本通道）拿不到图片字节，不可能把 base64 填回工具参数；
+  /// 所以 web_search(search_type=visual) 在没收到 image_url / image_base64 时，
+  /// 直接从「本轮上传的图片」取原图 —— 与聊天自动图搜图同一条数据源。
+  static List<String> _activeImageFileIds = const <String>[];
   static int _activeSeq = 0;
   static const int _defaultLeaseMs = 30 * 24 * 60 * 60 * 1000;
   /// web_search 受「联网搜索」开关约束；fetch 属于工具模式自带抓取能力，
@@ -140,12 +147,15 @@ class DsToolGate {
   static int beginRequest(String sessionId, bool toolsOn,
       {int ttlMs = _defaultLeaseMs,
       bool searchOn = false,
-      String dim = ''}) {
+      String dim = '',
+      List<String> imageFileIds = const <String>[]}) {
     _activeSeq++;
     _activeSession = sessionId;
     _activeToolsOn = toolsOn;
     _activeSearchOn = searchOn;
     _activeDim = dim.trim().toLowerCase();
+    _activeImageFileIds = List<String>.from(
+        imageFileIds.where((e) => e.trim().isNotEmpty));
     _activeUntilMs = DateTime.now().millisecondsSinceEpoch + ttlMs;
     logp('🔓 [TOOL-GATE] 请求开始: session=$sessionId '
         'tools=${toolsOn ? "ON" : "OFF"} search=${searchOn ? "ON" : "OFF"} '
@@ -162,6 +172,7 @@ class DsToolGate {
     _activeToolsOn = false;
     _activeSearchOn = false;
     _activeDim = '';
+    _activeImageFileIds = const <String>[];
     logp('🔒 [TOOL-GATE] 请求结束（此后工具执行一律拒绝）');
   }
 
@@ -173,6 +184,10 @@ class DsToolGate {
 
   /// 当前请求维度（db / ds / st）。空串表示未知。
   static String get activeDim => hasActiveRequest ? _activeDim : '';
+
+  /// 本轮请求附带的图片文件 id（无活动请求时恒为空）。
+  static List<String> get activeImageFileIds =>
+      hasActiveRequest ? _activeImageFileIds : const <String>[];
 
   /// 续租：长时间工具调用期间保持租约有效。
   static void touchRequest() {

@@ -1688,82 +1688,129 @@ Future<DeepSeekImageSearchOutcome> deepseekOfficialImageSearch(
   if (c <= 0) c = dsImageSearchCountDef;
   if (c > 50) c = 50;
 
-  final payload = <String, dynamic>{
-    'type': type,
-    'count': c,
-    'need_content': needContent,
-  };
-  if (q.isNotEmpty) payload['query'] = q;
+  // ★ 图搜图（image_to_image）实测（2026-12-27，真实 API 复现）：
+  //   DeepSeek 的 image_to_image 会把 query / ori_question 当成硬约束 ——
+  //   传整句用户指令（如「帮我找找这个图片在哪个平台发过」「这张图片出自哪里」）
+  //   时接口照样 HTTP 200，但 results 恒为空；同一张图换成短词（同款/相似图）
+  //   或干脆不传 query 就能拿到结果。旧实现把用户原话整段塞进 query 与
+  //   ori_question，这就是「以图搜图有时候搜不到」的根因。
+  //   现在：图搜图第一轮不带 ori_question、只用短查询；空结果自动用「纯图片
+  //   （不带任何文字约束）」再试一次，拿不到才如实返回空。
+  Map<String, dynamic>? imgPayload;
   if (type == 'image_to_image') {
     final b64 = imageBytes == null ? '' : base64Encode(imageBytes).trim();
     final u = imageUrl.trim();
     if (b64.isNotEmpty) {
-      payload['image'] = <String, dynamic>{'base64': b64};
+      imgPayload = <String, dynamic>{'base64': b64};
     } else if (u.isNotEmpty) {
-      payload['image'] = <String, dynamic>{'url': u};
+      imgPayload = <String, dynamic>{'url': u};
     } else {
       return fail('图搜图需要 image.base64 或 image.url（二选一）');
     }
   }
-  final oq = truncateSearchQuery(oriQuestion.trim());
-  if (oq.isNotEmpty) payload['ori_question'] = oq;
 
-  List<int> body;
-  try {
-    body = await dsOfficialHTTPPost(deepseekSearchURL, key, payload);
-  } catch (e) {
-    final text = '$e';
-    final m = RegExp(r'HTTP (\d{3})').firstMatch(text);
-    final status = m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
-    return fail(text, status);
-  }
+  Map<String, dynamic> basePayload() => <String, dynamic>{
+        'type': type,
+        'count': c,
+        'need_content': needContent,
+      };
 
-  Map<String, dynamic> resp;
-  try {
-    resp = asMap(jsonDecode(utf8.decode(body, allowMalformed: true)));
-  } catch (e) {
-    return fail('响应不是合法 JSON：$e');
-  }
-
-  final hits = <DeepSeekImageHit>[];
-  for (final item in asList(resp['results'])) {
-    final m = asMap(item);
-    final img = asMap(m['image']);
-    final u = mStr(img, 'url').trim();
-    final th = mStr(img, 'thumbnail_url').trim();
-    final origin = mStr(img, 'originurl').trim();
-    final main = u.isNotEmpty ? u : (th.isNotEmpty ? th : origin);
-    final title = mStr(m, 'title').trim();
-    final alt = _dsImageAlt(mStr(img, 'image_alt'), title);
-    final imgs = <String>[];
-    for (final part in asList(m['content'])) {
-      final pm = asMap(part);
-      if (mStr(pm, 'type') != 'image') continue;
-      final iu = mStr(pm, 'img_url').trim();
-      if (iu.isEmpty || iu == main || imgs.contains(iu)) continue;
-      if (imgs.length >= 2) break;
-      imgs.add(iu);
+  final attempts = <Map<String, dynamic>>[];
+  if (type == 'image_to_image') {
+    // 短查询才有意义；长句会被当成约束直接归零（实测）。
+    final shortQ = (q.isNotEmpty && q.runes.length <= 24) ? q : '';
+    if (shortQ.isNotEmpty) {
+      attempts.add(<String, dynamic>{
+        ...basePayload(),
+        'query': shortQ,
+        'image': imgPayload,
+      });
     }
-    var summary = mStr(m, 'summary').trim();
-    if (summary.isEmpty) summary = mStr(m, 'snippet').trim();
-    hits.add(DeepSeekImageHit(
-      title: title,
-      pageUrl: mStr(m, 'url').trim(),
-      siteName: mStr(m, 'site_name').trim(),
-      imageUrl: main,
-      thumbnailUrl: th,
-      originUrl: origin,
-      alt: alt,
-      snippet: mStr(m, 'snippet').trim(),
-      summary: summary,
-      contentImages: imgs,
-      rerankScore: _dsNumOf(m['rerank_score']),
-      date: mStr(m, 'date').trim(),
-      authority: _dsIntOf(m['authority']),
-    ));
+    // 纯图片兜底：不带任何文字约束（实测能稳定拿到相似图）。
+    attempts.add(<String, dynamic>{
+      ...basePayload(),
+      'image': imgPayload,
+    });
+  } else {
+    final p0 = basePayload();
+    if (q.isNotEmpty) p0['query'] = q;
+    final oq = truncateSearchQuery(oriQuestion.trim());
+    if (oq.isNotEmpty) p0['ori_question'] = oq;
+    attempts.add(p0);
   }
-  return DeepSeekImageSearchOutcome(
-      ok: true, searchType: type, query: q, hits: hits);
+
+  DeepSeekImageSearchOutcome? lastEmpty;
+  for (var ai = 0; ai < attempts.length; ai++) {
+    final payload = attempts[ai];
+    List<int> body;
+    try {
+      body = await dsOfficialHTTPPost(deepseekSearchURL, key, payload);
+    } catch (e) {
+      final text = '$e';
+      final m = RegExp(r'HTTP (\d{3})').firstMatch(text);
+      final status = m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
+      return fail(text, status);
+    }
+
+    Map<String, dynamic> resp;
+    try {
+      resp = asMap(jsonDecode(utf8.decode(body, allowMalformed: true)));
+    } catch (e) {
+      return fail('响应不是合法 JSON：$e');
+    }
+
+    final hits = <DeepSeekImageHit>[];
+    for (final item in asList(resp['results'])) {
+      final m = asMap(item);
+      final img = asMap(m['image']);
+      final u = mStr(img, 'url').trim();
+      final th = mStr(img, 'thumbnail_url').trim();
+      final origin = mStr(img, 'originurl').trim();
+      final main = u.isNotEmpty ? u : (th.isNotEmpty ? th : origin);
+      final title = mStr(m, 'title').trim();
+      final alt = _dsImageAlt(mStr(img, 'image_alt'), title);
+      final imgs = <String>[];
+      for (final part in asList(m['content'])) {
+        final pm = asMap(part);
+        if (mStr(pm, 'type') != 'image') continue;
+        final iu = mStr(pm, 'img_url').trim();
+        if (iu.isEmpty || iu == main || imgs.contains(iu)) continue;
+        if (imgs.length >= 2) break;
+        imgs.add(iu);
+      }
+      var summary = mStr(m, 'summary').trim();
+      if (summary.isEmpty) summary = mStr(m, 'snippet').trim();
+      hits.add(DeepSeekImageHit(
+        title: title,
+        pageUrl: mStr(m, 'url').trim(),
+        siteName: mStr(m, 'site_name').trim(),
+        imageUrl: main,
+        thumbnailUrl: th,
+        originUrl: origin,
+        alt: alt,
+        snippet: mStr(m, 'snippet').trim(),
+        summary: summary,
+        contentImages: imgs,
+        rerankScore: _dsNumOf(m['rerank_score']),
+        date: mStr(m, 'date').trim(),
+        authority: _dsIntOf(m['authority']),
+      ));
+    }
+    final out = DeepSeekImageSearchOutcome(
+        ok: true,
+        searchType: type,
+        query: (payload['query'] ?? '').toString(),
+        hits: hits);
+    if (hits.isNotEmpty) return out;
+    lastEmpty = out;
+    if (ai + 1 < attempts.length) {
+      logp('⚠️ DeepSeek 图片搜索空结果（attempt ${ai + 1}/${attempts.length}，'
+          'query=${(payload['query'] ?? '').toString().isEmpty ? '（纯图）' : (payload['query'] ?? '')}）'
+          '→ 换纯图片重试');
+    }
+  }
+  return lastEmpty ??
+      DeepSeekImageSearchOutcome(ok: true, searchType: type, query: q);
 }
 
 String deepseekImageSearchKindLabel(String searchType) =>
@@ -2104,7 +2151,8 @@ FileContext buildFileContext(List<String> fileIDs) {
       otherFiles.add('$fid (文件不存在)');
       continue;
     }
-    if (meta.mimeType.startsWith('image/')) {
+    // 与意图判定（dsHasImageAttachment）同一口径：MIME / 分类 / 扩展名任一中即算图片。
+    if (dsIsImageMeta(meta)) {
       imageFileIDs.add(fid);
       continue;
     }

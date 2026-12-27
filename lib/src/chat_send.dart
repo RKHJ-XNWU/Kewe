@@ -1448,7 +1448,9 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   //   searchOn 对豆包同样放行：豆包工具模式的 web_search 走豆包搜索 Global，
   //   fetch 仍走 DeepSeek 官方抓取；搜索按钮与工具按钮可以同时打开。
   DsToolGate.beginRequest(sessionID, enableTools,
-      searchOn: effectiveWebSearch, dim: chatDim);
+      searchOn: effectiveWebSearch,
+      dim: chatDim,
+      imageFileIds: fileCtx.imageFileIds);
   DsToolGate.syncMode(sessionID, enableTools);
 
   // ========== 豆包通道：音频 / 视频理解能力校验 ==========
@@ -1547,18 +1549,15 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       chatDim == DS_DIM_DB &&
       searchIntent.mode == 'visual' &&
       fileCtx.imageFileIds.isNotEmpty) {
-    final meta = getDsFileMeta(fileCtx.imageFileIds.first);
-    if (meta != null && meta.relPath.isNotEmpty) {
-      try {
-        final f = File('$DSFilesBlobDir/${meta.relPath}');
-        if (f.existsSync()) {
-          final bytes = await f.readAsBytes();
-          // 官方限制图片 Base64 体积；超过 8MB 时不硬塞，退化为文搜。
-          if (bytes.length <= 8 * 1024 * 1024) dbQueryImage = bytes;
-        }
-      } catch (e) {
-        logp('⚠️ 豆包图搜读取图片失败: $e');
-      }
+    // 官方限制图片 Base64 体积（8MB）。旧实现超限就把图丢掉 → 图搜图直接失败
+    // （手机拍的 JPEG 常见 5~12MB，这就是“有时候搜不出来”的主因之一）。
+    // 现在交给 dsLoadImageBytesFit：超限/非常见格式时用 ffmpeg 等比压缩到限内。
+    final fit = await dsLoadImageBytesFit(fileCtx.imageFileIds.first,
+        maxBytes: 8 * 1024 * 1024);
+    if (fit != null && fit.isNotEmpty) {
+      dbQueryImage = fit;
+    } else {
+      logp('⚠️ 豆包图搜：查询图片读取/压缩失败（file=${fileCtx.imageFileIds.first}）');
     }
   }
   // 三种意图统一来自超级智能搜索判定，不再另跑一套关键词规则。
@@ -1567,7 +1566,14 @@ Future<void> handleDsChatSend(HttpRequest req) async {
   // ★★ 超级智能搜索：两个维度共用意图，只按意图触发一次。
   //   两个维度都支持 web / image / visual：豆包走豆包搜索 Global 版，
   //   DeepSeek 走官方 Search API（text / text_to_image / image_to_image）。
-  if (effectiveWebSearch && chatDim == DS_DIM_DB && !dbWikiPluginUsableNow) {
+  // ★ KI-003：联网内容插件（抖音百科）走的是方舟 Responses API，它能带图让
+  //   模型看，但没有「以图搜图」检索能力；插件开着时旧代码把整个豆包搜索分支
+  //   跳过了 → 图搜图直接失效。现在图搜图/文搜图意图照走豆包搜索 Global，
+  //   不因插件开着而漏掉图片检索。
+  final dbImageIntent = dbSearchMode == 'image' || dbSearchMode == 'visual';
+  if (effectiveWebSearch &&
+      chatDim == DS_DIM_DB &&
+      (!dbWikiPluginUsableNow || dbImageIntent)) {
     superSearchHandled = true;
     final searchKey = dbCfg.doubaoSearchApiKey.trim();
     final queryImage = dbQueryImage;
@@ -1627,23 +1633,14 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       //   读图失败 / 超过 32MiB → 退回 text_to_image，绝不静默变成网页搜索。
       Uint8List? dsQueryImage;
       if (searchType == 'visual' && fileCtx.imageFileIds.isNotEmpty) {
-        final meta = getDsFileMeta(fileCtx.imageFileIds.first);
-        if (meta != null && meta.relPath.isNotEmpty) {
-          try {
-            final f = File('$DSFilesBlobDir/${meta.relPath}');
-            if (f.existsSync()) {
-              final bytes = await f.readAsBytes();
-              if (bytes.isEmpty) {
-                logp('⚠️ DeepSeek 图搜图：查询图片为空，退回文搜图');
-              } else if (bytes.length > 32 * 1024 * 1024) {
-                logp('⚠️ DeepSeek 图搜图：图片 ${bytes.length} 字节超过 32MiB 上限，退回文搜图');
-              } else {
-                dsQueryImage = bytes;
-              }
-            }
-          } catch (e) {
-            logp('⚠️ DeepSeek 图搜图读取图片失败: $e');
-          }
+        // 超过 32MiB / heic·gif·bmp 等上游不收的格式统一交给 ffmpeg 压成 JPEG，
+        // 不再直接把查询图片丢掉（丢掉就等于图搜图失败）。
+        final fit = await dsLoadImageBytesFit(fileCtx.imageFileIds.first,
+            maxBytes: 24 * 1024 * 1024);
+        if (fit == null || fit.isEmpty) {
+          logp('⚠️ DeepSeek 图搜图：查询图片读取/压缩失败，退回文搜图');
+        } else {
+          dsQueryImage = fit;
         }
       }
       final dsImageType =
@@ -1685,39 +1682,67 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         '''\n\n【重要指令 · 超长文模式】\n请原样输出完整长文。目标字数为 $target 字（约 $target 字相当）。\n要求:\n1. 不写"接下来..."、"以下是..."、"总结"之类的前言或结语\n2. 从正文直接开始，章节划分清晰，内容充实\n3. 不以长度限制为由提前结束，尽可能写完\n4. 保持内容质量，避免重复注水''';
   }
 
-  // 图片内容提取（仅 DeepSeek 通道需要：先让视觉模型转述，再交给文本模型）
-  // 豆包通道不转述：原图直接交给模型本人看，由它自己回答并思考。
+  // 图片交给模型：原图直送，模型自己看 —— 不再一律「先转述再作答」。
+  //   · 豆包通道：媒体片段在下面 dbMediaParts 里（image_url 直传原图）。
+  //   · DeepSeek 通道：主模型本身能看图（deepseek-flash 等视觉型号）→ 同样把
+  //     原图以 image_url 多模态片段提交，模型直接看原图并作答；
+  //     只有主模型是纯文本型号（收不了图片）时，才退回「视觉模型转述」。
+  final dsImageParts = <Map<String, dynamic>>[];
   if (!useDoubao && fileCtx.imageFileIds.isNotEmpty) {
-    final visionDescs = <String>[];
-    for (var i = 0; i < fileCtx.imageFileIds.length; i++) {
-      final imgID = fileCtx.imageFileIds[i];
-      final b64 = dsFileToBase64(imgID);
-      if (b64.error == null && b64.b64.isNotEmpty) {
-        logp('🖼️ 检测到第 ${i + 1}/${fileCtx.imageFileIds.length} 张图片。提取内容中...');
-        final visionPrompt = '请详细说明第 ${i + 1} 张图片的内容，提取其中包含的所有文字，并归纳要点。';
-        try {
-          final desc = await callDsVisionAPI(
-              callKey, visionPrompt, b64.b64, b64.mime, 4096, 1.0,
-              model: route.visionModel, apiUrl: callUrl);
-          if (desc.trim().isNotEmpty) {
-            visionDescs.add('【第 ${i + 1} 张图片内容提取结果】\n$desc');
-            logp('✅ 第 ${i + 1} 张图片内容提取成功');
-          } else {
-            visionDescs.add('【第 ${i + 1} 张图片内容提取结果为空】');
-          }
-        } catch (e) {
-          logp('⚠️ 第 ${i + 1} 张图片提取失败: $e');
-          visionDescs.add('【第 ${i + 1} 张图片内容提取失败】');
+    final seesImages = modelSupportsVision(model, settings: routeSettings);
+    if (seesImages) {
+      for (final imgID in fileCtx.imageFileIds) {
+        final fit =
+            await dsLoadImageBytesFit(imgID, maxBytes: 24 * 1024 * 1024);
+        final meta = getDsFileMeta(imgID);
+        if (fit == null || fit.isEmpty) {
+          logp('⚠️ 图片读取/压缩失败（不发送给模型）: $imgID');
+          continue;
         }
-      } else {
-        logp('⚠️ 第 ${i + 1} 张图片读取失败: ${b64.error}');
-        visionDescs.add('【第 ${i + 1} 张图片无法读取】');
+        final mime = meta == null ? 'image/jpeg' : dsImageMimeOf(meta, fit);
+        dsImageParts.add(dbImagePart(mime, base64Encode(fit)));
+      }
+      if (dsImageParts.isNotEmpty) {
+        logp('🖼️ 原图直送模型：${dsImageParts.length} 张'
+            '（$model 支持图片输入，跳过“先转述再作答”）');
       }
     }
-    if (visionDescs.isNotEmpty) {
-      userPrompt += '\n\n【图片内容的提取结果（视觉模型生成）】\n'
-          '${visionDescs.join('\n\n')}';
-      logp('✅ 所有图片内容提取完成，已合并到提示词');
+    if (dsImageParts.isEmpty) {
+      // 主模型收不了图片（纯文本型号）：只能由视觉模型转述，并如实标注是转述内容。
+      final visionDescs = <String>[];
+      for (var i = 0; i < fileCtx.imageFileIds.length; i++) {
+        final imgID = fileCtx.imageFileIds[i];
+        final fit =
+            await dsLoadImageBytesFit(imgID, maxBytes: 24 * 1024 * 1024);
+        if (fit != null && fit.isNotEmpty) {
+          final meta = getDsFileMeta(imgID);
+          final mime = meta == null ? 'image/jpeg' : dsImageMimeOf(meta, fit);
+          logp('🖼️ 检测到第 ${i + 1}/${fileCtx.imageFileIds.length} 张图片。提取内容中...');
+          final visionPrompt = '请详细说明第 ${i + 1} 张图片的内容，提取其中包含的所有文字，并归纳要点。';
+          try {
+            final desc = await callDsVisionAPI(
+                callKey, visionPrompt, base64Encode(fit), mime, 4096, 1.0,
+                model: route.visionModel, apiUrl: callUrl);
+            if (desc.trim().isNotEmpty) {
+              visionDescs.add('【第 ${i + 1} 张图片内容提取结果】\n$desc');
+              logp('✅ 第 ${i + 1} 张图片内容提取成功');
+            } else {
+              visionDescs.add('【第 ${i + 1} 张图片内容提取结果为空】');
+            }
+          } catch (e) {
+            logp('⚠️ 第 ${i + 1} 张图片提取失败: $e');
+            visionDescs.add('【第 ${i + 1} 张图片内容提取失败】');
+          }
+        } else {
+          logp('⚠️ 第 ${i + 1} 张图片读取失败: $imgID');
+          visionDescs.add('【第 ${i + 1} 张图片无法读取】');
+        }
+      }
+      if (visionDescs.isNotEmpty) {
+        userPrompt += '\n\n【图片内容的提取结果（视觉模型生成）】\n'
+            '${visionDescs.join('\n\n')}';
+        logp('✅ 所有图片内容提取完成，已合并到提示词');
+      }
     }
   }
 
@@ -1778,6 +1803,15 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       final b64 = dsFileToBase64(id);
       if (b64.error == null && b64.b64.isNotEmpty) {
         dbMediaParts.add(dbImagePart(b64.mime, b64.b64));
+        continue;
+      }
+      // >32MiB 等读不动的图片：压成 JPEG 再送，别让模型“看不见图”。
+      final fit = await dsLoadImageBytesFit(id, maxBytes: 24 * 1024 * 1024);
+      if (fit != null && fit.isNotEmpty) {
+        final meta = getDsFileMeta(id);
+        final mime = meta == null ? 'image/jpeg' : dsImageMimeOf(meta, fit);
+        dbMediaParts.add(dbImagePart(mime, base64Encode(fit)));
+        logp('🖼️ 大图已压缩后发送给豆包（${fit.length} 字节）');
       } else {
         logp('⚠️ 图片读取失败（不发送给豆包）: ${b64.error}');
       }
@@ -1972,6 +2006,16 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         '<details><summary>展开查看</summary>…</details> 折叠，绝不直接裸露 Markdown 标记。');
   }
 
+  if (fileCtx.imageFileIds.isNotEmpty) {
+    // 真机复盘：模型只拿到文字描述时，会回「我没有图片 URL / Base64」直接放弃
+    // 以图搜图。这里明确告知：本轮上传的原图已绑定在服务端，web_search
+    // 只要声明 search_type=visual，系统会自动把原图送出去检索。
+    sysParts.add('【本轮附带图片】用户本轮上传了 ${fileCtx.imageFileIds.length} 张图片。'
+        '需要以图搜图 / 找相似 / 找同款 / 查图片出处时，直接调用 '
+        'web_search(search_type=visual)，image_url 与 image_base64 都留空即可——'
+        '系统会自动使用本轮上传的原图。禁止声称“没有图片 URL/Base64”“只有文字描述”'
+        '而放弃图搜图。');
+  }
   sysParts.addAll(injected);
   final cp = renderActiveCosplayPersona();
   if (cp.isNotEmpty) {
@@ -2010,6 +2054,15 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       'content': <Map<String, dynamic>>[
         {'type': 'text', 'text': userPrompt},
         ...dbMediaParts,
+      ],
+    });
+  } else if (dsImageParts.isNotEmpty) {
+    // DeepSeek 通道：原图以 image_url 片段直送（模型自己看图，不是转述文本）。
+    apiMessages.add({
+      'role': 'user',
+      'content': <Map<String, dynamic>>[
+        {'type': 'text', 'text': userPrompt},
+        ...dsImageParts,
       ],
     });
   } else {

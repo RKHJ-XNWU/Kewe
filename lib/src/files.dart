@@ -237,15 +237,189 @@ bool dsHasImageAttachment(List<String> ids) {
     if (id.trim().isEmpty) continue;
     final m = getDsFileMeta(id);
     if (m == null) continue;
-    final mt = m.mimeType.toLowerCase().trim();
-    if (mt.startsWith('image/')) return true;
-    if (m.category.toLowerCase().trim() == 'image') return true;
-    if (RegExp(r'\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$')
-        .hasMatch(m.name.toLowerCase())) {
-      return true;
-    }
+    if (dsIsImageMeta(m)) return true;
   }
   return false;
+}
+
+/// 图片文件判定：MIME / 分类 / 扩展名 任一命中即算图片。
+///
+/// 旧实现两边口径不一致：意图判定（dsHasImageAttachment）认扩展名与分类，
+/// buildFileContext 却只看 mimeType.startsWith('image/') —— 上传路径里
+/// MIME 缺失/写成 octet-stream 的图片会被判成「本轮带图」却进不了
+/// imageFileIds，于是以图搜图拿不到查询图片，直接失败。现在统一用这里。
+bool dsIsImageMeta(DsFileMeta m) {
+  final mt = m.mimeType.toLowerCase().trim();
+  if (mt.startsWith('image/')) return true;
+  if (m.category.toLowerCase().trim() == 'image') return true;
+  return RegExp(r'\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$')
+      .hasMatch(m.name.toLowerCase());
+}
+
+/// 只看字节的图片类型嗅探（不信文件名与 Content-Type）。
+String dsSniffImageMime(Uint8List b) {
+  if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+  if (b.length >= 8 &&
+      b[0] == 0x89 &&
+      b[1] == 0x50 &&
+      b[2] == 0x4E &&
+      b[3] == 0x47) {
+    return 'image/png';
+  }
+  if (b.length >= 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+    return 'image/gif';
+  }
+  if (b.length >= 12 &&
+      b[0] == 0x52 &&
+      b[1] == 0x49 &&
+      b[2] == 0x46 &&
+      b[3] == 0x46 &&
+      b[8] == 0x57 &&
+      b[9] == 0x45 &&
+      b[10] == 0x42 &&
+      b[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (b.length >= 12 &&
+      b[4] == 0x66 &&
+      b[5] == 0x74 &&
+      b[6] == 0x79 &&
+      b[7] == 0x70) {
+    return 'image/avif';
+  }
+  return '';
+}
+
+/// 图片 MIME：字节嗅探优先 → 元数据 MIME → 扩展名 → 兜底 jpeg。
+String dsImageMimeOf(DsFileMeta m, Uint8List bytes) {
+  final sniffed = dsSniffImageMime(bytes);
+  if (sniffed.isNotEmpty) return sniffed;
+  final mt = m.mimeType.trim();
+  if (mt.toLowerCase().startsWith('image/')) return mt;
+  final byExt = mimeByExt(m.name);
+  if (byExt.toLowerCase().startsWith('image/')) return byExt;
+  return 'image/jpeg';
+}
+
+/// 解析 ffmpeg 可执行文件（图片压缩用）。
+/// 与 realtime_screen.dart 同一套探测顺序：显式覆盖 → Termux 绝对路径 →
+/// PATH 目录 → 裸名。
+String _resolveFfmpegForImage() {
+  final override = (getEnv('KEWE_FFMPEG_BIN') ?? '').trim();
+  if (override.isNotEmpty && File(override).existsSync()) return override;
+  final prefix = (getEnv('PREFIX') ?? '').trim();
+  final candidates = <String>[
+    if (prefix.isNotEmpty) '$prefix/bin/ffmpeg',
+    '/data/data/com.termux/files/usr/bin/ffmpeg',
+    '/usr/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+  ];
+  for (final p in candidates) {
+    if (p.isNotEmpty && File(p).existsSync()) return p;
+  }
+  final path = (getEnv('PATH') ?? Platform.environment['PATH'] ?? '').trim();
+  for (final dir in path.split(':')) {
+    final d = dir.trim();
+    if (d.isEmpty) continue;
+    final p = '$d/ffmpeg';
+    if (File(p).existsSync()) return p;
+  }
+  return 'ffmpeg';
+}
+
+/// 把图片压到 [maxBytes] 以内（逐级降分辨率 + 提高 JPEG 压缩）。
+/// 返回 null 表示 ffmpeg 缺失或全部档位都压不下去，由调用方决定怎么报错。
+Future<Uint8List?> _ffmpegShrinkImage(
+    Uint8List raw, String name, int maxBytes) async {
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  final tmpDir = Directory('$DSFilesDir/tmp_imgfit_$stamp');
+  try {
+    tmpDir.createSync(recursive: true);
+  } catch (_) {
+    return null;
+  }
+  try {
+    var ext = '';
+    final dot = name.lastIndexOf('.');
+    if (dot > 0 && dot < name.length - 1) {
+      final e = name.substring(dot + 1).toLowerCase();
+      if (RegExp(r'^[a-z0-9]{2,5}$').hasMatch(e)) ext = '.$e';
+    }
+    final src = File('${tmpDir.path}/in$ext');
+    src.writeAsBytesSync(raw);
+    final bin = _resolveFfmpegForImage();
+    // 逐级：长边 1600 → 640，JPEG 质量 4 → 12（q 越大压缩越狠）。
+    const plan = <List<int>>[
+      <int>[1600, 4],
+      <int>[1280, 6],
+      <int>[1024, 8],
+      <int>[800, 10],
+      <int>[640, 12],
+    ];
+    for (final p in plan) {
+      final side = p[0];
+      final q = p[1];
+      final out = File('${tmpDir.path}/out_${side}_$q.jpg');
+      try {
+        final r = await Process.run(bin, <String>[
+          '-y',
+          '-v',
+          'error',
+          '-i',
+          src.path,
+          '-vf',
+          'scale=$side:$side:force_original_aspect_ratio=decrease',
+          '-frames:v',
+          '1',
+          '-q:v',
+          '$q',
+          out.path,
+        ]).timeout(const Duration(seconds: 30));
+        if (r.exitCode != 0 || !out.existsSync()) continue;
+        final b = out.readAsBytesSync();
+        if (b.isNotEmpty && b.length <= maxBytes) return b;
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  } finally {
+    try {
+      tmpDir.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+}
+
+/// 读取图片字节用于「以图搜图」，必要时自动压缩到 [maxBytes] 以内。
+///
+/// 以图搜图失败的真实路径：手机拍的 JPEG 常见 5~12MB，超过豆包搜索 8MB
+/// 的 Base64 限制后旧代码直接把图丢掉 → 图搜图必然报「以图搜图需要图片」。
+/// 这里超限或格式非 jpeg/png/webp（heic/gif/bmp/avif）时用 ffmpeg 转成
+/// JPEG 并逐级压低，保证原图能送出去。返回 null 表示读不到/压不下来。
+Future<Uint8List?> dsLoadImageBytesFit(String fileID,
+    {int maxBytes = 8 * 1024 * 1024}) async {
+  final meta = getDsFileMeta(fileID);
+  if (meta == null || meta.relPath.isEmpty) return null;
+  final absPath = '$DSFilesBlobDir/${meta.relPath}';
+  if (!File(absPath).existsSync()) return null;
+  // 压缩必须拿完整字节（截断的 JPEG 解不开），所以这里按“整个文件”读；
+  // 超过 96MB 的图片直接放弃，避免把主 isolate 内存打爆。
+  if (meta.size > 96 * 1024 * 1024) return null;
+  Uint8List raw;
+  try {
+    raw = dsReadPlainFileBytes(absPath, maxBytes: 96 * 1024 * 1024);
+  } catch (_) {
+    return null;
+  }
+  if (raw.isEmpty) return null;
+  final mime = dsSniffImageMime(raw);
+  final common = mime == 'image/jpeg' || mime == 'image/png' || mime == 'image/webp';
+  if (common && raw.length <= maxBytes) return raw;
+  final shrunk = await _ffmpegShrinkImage(raw, meta.name, maxBytes);
+  if (shrunk != null) return shrunk;
+  return raw.length <= maxBytes ? raw : null;
 }
 
 DsFileMeta? getDsFileMeta(String id) {
@@ -1054,6 +1228,8 @@ Future<void> serveEncryptedDsFile(
   if (data.length > 32 * 1024 * 1024) {
     return (b64: '', mime: '', error: '图片超过 32MiB 上限（DeepSeek API 的限制）');
   }
-  final mime = meta.mimeType.isEmpty ? 'image/jpeg' : meta.mimeType;
+  // MIME 不能只看元数据：上传时缺失或写成 application/octet-stream 的图片
+  // 若原样塞进 data: URL，视觉模型会当成未知二进制拒收。以字节为准。
+  final mime = dsImageMimeOf(meta, data);
   return (b64: base64.encode(data), mime: mime, error: null);
 }

@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'cosplay.dart';
 import 'ds_crypto.dart';
 import 'doubao.dart';
+import 'files.dart';
 import 'doubao_search.dart';
 import 'net.dart';
 import 'deepseek_api.dart';
@@ -1305,6 +1306,9 @@ List<Map<String, dynamic>> buildDsTools() {
         '“长什么样”“来点图”“搜几张”时，必须传 search_type=image（文搜图）；'
         '用户给了图片（URL/Base64）要找相似图或识别图中内容时，必须传 '
         'search_type=visual（图搜图）+ image_url/image_base64。'
+        '【图搜图免传图】用户本轮上传了图片时，直接传 search_type=visual 即可，'
+        'image_url / image_base64 可以留空 —— 系统会自动使用本轮上传的原图；'
+        '不要因为“没有图片 URL/Base64”而放弃图搜图。'
         '禁止用 fetch 抓图片网站来替代原生图搜。',
         objSchema({
           'query': str('搜索关键词（1～128 字）。图搜图时可留空或作为补充描述。'),
@@ -1316,8 +1320,8 @@ List<Map<String, dynamic>> buildDsTools() {
                 'visual=图搜图（需配 image_url 或 image_base64）',
             'enum': ['web', 'image', 'visual'],
           },
-          'image_url': str('图搜图/看图时的图片 URL（search_type=visual 用）'),
-          'image_base64': str('图搜图时的图片 Base64（与 image_url 二选一）'),
+          'image_url': str('图搜图/看图时的图片 URL（search_type=visual 用；可省略，省略时自动取本轮上传的图片）'),
+          'image_base64': str('图搜图时的图片 Base64（与 image_url 二选一；可省略，省略时自动取本轮上传的图片）'),
         }, [
           'query'
         ])),
@@ -2606,12 +2610,44 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   final query = mStr(args, 'query').trim();
   final count = intArgDefault(args, 'count', 10);
   final needContent = mBool(args, 'need_content');
-  final imageUrl = mStr(args, 'image_url').trim();
+  final imageUrlRaw = mStr(args, 'image_url').trim();
+  // image_url 必须是真正可访问的 http(s) 地址；模型有时会写字面量
+  // （如“用户上传的图片”）塞进来，那种不算给了图，改走下面的自动绑定。
+  final imageUrl =
+      (imageUrlRaw.startsWith('http://') || imageUrlRaw.startsWith('https://'))
+          ? imageUrlRaw
+          : '';
   final imageB64 = mStr(args, 'image_base64').trim();
+  final decodedB64 = imageB64.isEmpty ? null : _tryB64(imageB64);
+  if (imageB64.isNotEmpty && decodedB64 == null) {
+    logp('⚠️ web_search: image_base64 不是合法 Base64，已忽略');
+  }
   final wantType = mStr(args, 'search_type').trim().toLowerCase();
 
-  // 图搜图只要给了图就不需要关键词。
-  final hasImage = imageUrl.isNotEmpty || imageB64.isNotEmpty;
+  // 图搜图只要给了（有效的）图就不需要关键词。
+  var hasImage = imageUrl.isNotEmpty || decodedB64 != null;
+
+  // ★ 图搜图服务端绑定（修复「以图搜图有时失败」的主因）：
+  //   模型看不到图片字节，没法把原图 base64 填回工具参数 —— 真机日志里模型
+  //   直接回「我没有图片 URL / Base64」就放弃了图搜图。这里改为：模型只要声明
+  //   search_type=visual，且没给 image_url / image_base64，就自动使用「用户本轮
+  //   上传的图片」原图（与聊天自动图搜图同一条数据源，必要时自动压缩）。
+  Uint8List? boundImageBytes;
+  if (wantType == 'visual' && !hasImage) {
+    final ids = DsToolGate.activeImageFileIds;
+    if (ids.isNotEmpty) {
+      final maxBytes =
+          DsToolGate.activeDim == 'db' ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+      boundImageBytes = await dsLoadImageBytesFit(ids.first, maxBytes: maxBytes);
+      if (boundImageBytes != null && boundImageBytes.isNotEmpty) {
+        hasImage = true;
+        logp('🖼️ web_search(visual)：自动绑定本轮上传的图片'
+            '（${boundImageBytes.length} 字节，file=${ids.first}）');
+      } else {
+        logp('⚠️ web_search(visual)：本轮上传的图片读取/压缩失败，无法自动绑定');
+      }
+    }
+  }
   if (query.isEmpty && !hasImage) return 'query 为必填项';
 
   // ★ 维度硬隔离：豆包维度只允许豆包搜索；DeepSeek 维度才走官方搜索。
@@ -2637,7 +2673,7 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
       query: query.isEmpty ? '相似图片' : query,
       searchType: type,
       imageUrl: imageUrl,
-      imageBytes: imageB64.isEmpty ? null : _tryB64(imageB64),
+      imageBytes: decodedB64 ?? boundImageBytes,
       docCount: count,
       maxSnippetLength: needContent ? 3000 : 1000,
     );
@@ -2655,7 +2691,7 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   }
   if (dsType == 'visual' && !hasImage) dsType = 'image';
   if (dsType == 'image' || dsType == 'visual') {
-    final bytes = imageB64.isEmpty ? null : _tryB64(imageB64);
+    final bytes = decodedB64 ?? boundImageBytes;
     final useI2I = dsType == 'visual' && (bytes != null || imageUrl.isNotEmpty);
     final sr = await deepseekOfficialImageSearch(
       cfg.apiKey,
@@ -2692,6 +2728,12 @@ Uint8List? _tryB64(String raw) {
   final comma = s.indexOf(',');
   if (s.startsWith('data:') && comma > 0) s = s.substring(comma + 1);
   s = s.replaceAll(RegExp(r'\s+'), '');
+  if (s.isEmpty) return null;
+  // 模型/前端可能给出 URL-safe Base64 或省略了 '=' 填充，先归一化再解码。
+  s = s.replaceAll('-', '+').replaceAll('_', '/');
+  while (s.length % 4 != 0) {
+    s += '=';
+  }
   try {
     return base64Decode(s);
   } catch (_) {
