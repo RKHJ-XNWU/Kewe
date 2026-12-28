@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:kewe/src/android_aaudio.dart';
+import 'package:kewe/src/anthropic_gate.dart';
 import 'package:kewe/src/announcements.dart';
 import 'package:kewe/src/displaymodels.dart';
 import 'package:kewe/src/backup.dart';
@@ -308,6 +309,19 @@ Future<void> _dispatchAuthed(HttpRequest req) async {
 Future<void> dispatch(HttpRequest req) async {
   final path = req.uri.path;
   rememberResponseLang(req);
+
+  // ★ Anthropic / Claude 门禁（MITNC-1.0 第 2 条）：排在一切鉴权与路由之前。
+  //   UA 命中 Anthropic 系标记（或带 x-anthropic / x-claude 头）→ 403，
+  //   页面、接口、数据一概不给。
+  if (isAnthropicRequest(req)) {
+    await loggerMiddleware(corsMiddleware(replyAnthropicBlocked))(req);
+    return;
+  }
+  // robots.txt：对 Anthropic 系爬虫全量 Disallow；不登录也可见（爬虫才读得到）。
+  if (path == '/robots.txt') {
+    await loggerMiddleware(corsMiddleware(handleRobotsTxt))(req);
+    return;
+  }
 
   // 登录 / 注册 / 状态本身就是公开入口，但仍走统一的日志 + CORS 中间件。
   if (path == '/api/auth' || path.startsWith('/api/auth/')) {

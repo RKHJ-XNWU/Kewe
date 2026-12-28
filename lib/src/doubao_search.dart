@@ -222,7 +222,7 @@ String dbSearchImageProxyPath(String raw) {
 }
 
 // ------------------------------------------------------------
-// 搜索结果图片 · 本地稳定地址 + 磁盘缓存
+// 搜索结果图片 · 短链登记表（只登记地址，不落盘图片字节）
 //
 // 图搜返回的图片是「临时直链」：官方文档写明 7 天过期（410），链接被改写
 // 或失效返回 404（body 是 {"error":{"message":"Image not found", ...}}）。
@@ -230,8 +230,18 @@ String dbSearchImageProxyPath(String raw) {
 // 容易错一个字符，浏览器只会看到一段 404 JSON。
 //
 // 做法：把「原始地址 → 16 位 hash」登记一次，聊天正文只写短地址
-// `/api/doubao/search/image?h=<hash>`；真正取到字节后落盘 `<hash>.bin`，
-// 之后上游过期也能从本机取。旧的 `?u=<原始地址>` 形式继续兼容。
+// `/api/doubao/search/image?h=<hash>`。
+//
+// 双向映射（查表）：
+//   · hash → 原始地址：`<hash>.url` 文件（一个 hash 一个文件，内容一行 URL）
+//   · 原始地址 → hash：`_searchImageHash(url)` —— sha256 前 8 字节的纯函数
+//   两个方向互为反函数：同一地址永远同一个 hash，同一 hash 永远同一地址。
+//
+// ★ 不把图片字节下载到本地（不写 `<hash>.bin`）：浏览器来取图时现场回源
+//   取一次，只在进程内存里短期留一份转发；旧版本遗留的 `.bin` 在第一次
+//   访问时全部清掉。清掉登记条目后 `?h=` 短链立即失效（查表查不到 → 400），
+//   重新搜到同一张图会重新登记，短链又能用。旧的 `?u=<原始地址>` 形式
+//   继续兼容。
 // ------------------------------------------------------------
 String get _searchImageCacheDir => '$DATA_DIR/search_image_cache';
 
@@ -246,19 +256,86 @@ String _searchImageHash(String url) {
 
 bool _isSearchImageHash(String s) => RegExp(r'^[0-9a-f]{16}$').hasMatch(s);
 
-String _searchImageDiskFile(String hash) => '$_searchImageCacheDir/$hash.bin';
 String _searchImageUrlFile(String hash) => '$_searchImageCacheDir/$hash.url';
+
+/// 旧版本把图片字节落盘在 `<hash>.bin`（上限 400 张 / 300MB）。
+/// 现在不落盘字节：每个目录第一次被访问到时，把遗留 `.bin` 全部删掉。
+/// 记录已清过的目录，后续请求不再扫目录。
+final Set<String> _legacyBinPurgedDirs = <String>{};
+
+void _purgeLegacyImageBins() {
+  final dirPath = _searchImageCacheDir;
+  if (_legacyBinPurgedDirs.contains(dirPath)) return;
+  _legacyBinPurgedDirs.add(dirPath);
+  try {
+    final dir = Directory(dirPath);
+    if (!dir.existsSync()) return;
+    var n = 0;
+    var freed = 0;
+    for (final e in dir.listSync()) {
+      if (e is! File || !e.path.endsWith('.bin')) continue;
+      try {
+        freed += e.lengthSync();
+        e.deleteSync();
+        n++;
+      } catch (_) {}
+    }
+    if (n > 0) {
+      logp('🧹 清理旧版图片字节缓存：$n 个 .bin，释放 $freed 字节（新方案不落盘字节）');
+    }
+  } catch (_) {}
+}
+
+DateTime _lastRegistryPruneAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+/// 登记表上限 4000 条；超出时按 mtime 从旧到新删到 2000 条（10 分钟最多扫一次）。
+void _maybePruneSearchImageRegistry() {
+  final now = DateTime.now();
+  if (now.difference(_lastRegistryPruneAt) < const Duration(minutes: 10)) {
+    return;
+  }
+  _lastRegistryPruneAt = now;
+  try {
+    final dir = Directory(_searchImageCacheDir);
+    if (!dir.existsSync()) return;
+    final urls = <File>[];
+    for (final e in dir.listSync()) {
+      if (e is File && e.path.endsWith('.url')) urls.add(e);
+    }
+    if (urls.length <= 4000) return;
+    urls.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
+    var left = urls.length;
+    for (final f in urls) {
+      if (left <= 2000) break;
+      try {
+        f.deleteSync();
+        left--;
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+/// 每次有浏览器来取这张图，就刷新登记条目的 mtime —— 百分比清理按 mtime
+/// 从旧到新删（最久没人看的先删）。
+void _touchSearchImageEntry(String hash) {
+  try {
+    final f = File(_searchImageUrlFile(hash));
+    if (f.existsSync()) f.setLastModifiedSync(DateTime.now());
+  } catch (_) {}
+}
 
 /// 把外部图片地址登记成本地稳定地址 `/api/doubao/search/image?h=<hash>`。
 ///
 /// 同一地址重复登记结果不变（hash 由地址决定）；登记表只存一行原始地址，
-/// 图片字节在第一次成功取到时才写入磁盘。
+/// 不落盘任何图片字节。
 String dbSearchImageStablePath(String raw) {
   final u = raw.trim();
   if (u.isEmpty) return '';
   if (u.startsWith('/api/doubao/search/image')) return u;
   if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(u)) return u;
   final hash = _searchImageHash(u);
+  _purgeLegacyImageBins();
+  _maybePruneSearchImageRegistry();
   try {
     ensureDir(_searchImageCacheDir);
     final f = File(_searchImageUrlFile(hash));
@@ -285,86 +362,6 @@ String _searchImageUrlOfHash(String hash) {
   } catch (_) {
     return '';
   }
-}
-
-(Uint8List, String)? _readSearchImageDisk(String rawUrl) {
-  try {
-    final f = File(_searchImageDiskFile(_searchImageHash(rawUrl)));
-    if (!f.existsSync()) return null;
-    final b = f.readAsBytesSync();
-    if (b.length < 16) return null;
-    final mime = _imageMimeOf(b, '');
-    if (mime.isEmpty) return null;
-    return (b, mime);
-  } catch (_) {
-    return null;
-  }
-}
-
-void _writeSearchImageDisk(String rawUrl, Uint8List bytes) {
-  try {
-    ensureDir(_searchImageCacheDir);
-    File(_searchImageDiskFile(_searchImageHash(rawUrl)))
-        .writeAsBytesSync(bytes, flush: false);
-    _pruneSearchImageDisk();
-  } catch (_) {}
-}
-
-/// 磁盘缓存上限：最多 400 张 / 300MB；超出时按修改时间从旧到新删。
-///
-/// 只删图片字节（`.bin`）。`<hash>.url` 登记表要留着 —— `?h=` 短地址靠它
-/// 反查原始地址，字节被清掉后上游若还能访问就能重新取图；登记表自己另有
-/// 4000 条上限（每条约 360 字节），不会无限膨胀。
-void _pruneSearchImageDisk() {
-  try {
-    final dir = Directory(_searchImageCacheDir);
-    if (!dir.existsSync()) return;
-    final bins = <File>[];
-    final urls = <File>[];
-    var total = 0;
-    for (final e in dir.listSync()) {
-      if (e is! File) continue;
-      if (e.path.endsWith('.bin')) {
-        bins.add(e);
-        total += e.lengthSync();
-      } else if (e.path.endsWith('.url')) {
-        urls.add(e);
-      }
-    }
-    if (bins.length > 400 || total > 300 * 1024 * 1024) {
-      bins.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
-      var i = 0;
-      while (i < bins.length &&
-          (bins.length - i > 300 || total > 240 * 1024 * 1024)) {
-        final f = bins[i++];
-        total -= f.lengthSync();
-        try {
-          f.deleteSync();
-        } catch (_) {}
-      }
-    }
-    if (urls.length > 4000) {
-      // 还留着字节的图，其登记一条都不动。
-      final alive = <String>{};
-      for (final e in dir.listSync()) {
-        if (e is! File || !e.path.endsWith('.bin')) continue;
-        final n = e.uri.pathSegments.last;
-        alive.add(n.substring(0, n.length - 4));
-      }
-      urls.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
-      var removed = 0;
-      for (final f in urls) {
-        if (urls.length - removed <= 2000) break;
-        final n = f.uri.pathSegments.last;
-        if (n.length <= 4) continue;
-        if (alive.contains(n.substring(0, n.length - 4))) continue;
-        try {
-          f.deleteSync();
-          removed++;
-        } catch (_) {}
-      }
-    }
-  } catch (_) {}
 }
 
 String _imageExtOf(String mime) {
@@ -527,14 +524,9 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
         DateTime.now().difference(cached.at) < const Duration(hours: 6);
     if (fresh) return (cached.bytes, cached.mime, '');
   }
-  // 磁盘缓存：曾经成功取到过的图永久留在本机 —— 上游临时直链过期
-  // （7 天）或失效后，聊天记录里的图片仍可显示。
-  final onDisk = _readSearchImageDisk(rawUrl);
-  if (onDisk != null) {
-    _imageCache[rawUrl] =
-        _ImageCacheEntry(onDisk.$1, onDisk.$2, DateTime.now());
-    return (onDisk.$1, onDisk.$2, '');
-  }
+  // ★ 不落盘图片字节：本机只留登记表（hash ↔ 原始地址）。上面这层内存
+  //   缓存（64 条 / 48MB / 6 小时）只用于同一次页面加载不重复回源，
+  //   进程重启即清空。
 
   var lastErr = '图片不可查看';
   // ★ 网络路径顺序很关键：豆包图片搜索的签名 CDN 把 URL 绑定到「发起
@@ -598,7 +590,6 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
             _imageCache.clear();
           }
           _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
-          _writeSearchImageDisk(rawUrl, bytes);
           return (bytes, mime, '');
         } catch (e) {
           lastErr = '拉取图片失败：$e';
@@ -628,6 +619,7 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
     await dsJSONErr(req.response, 405, 'Method not allowed');
     return;
   }
+  _purgeLegacyImageBins();
   var raw = qp(req, 'u').trim();
   final hash = qp(req, 'h').trim();
   if (raw.isEmpty && hash.isNotEmpty) raw = _searchImageUrlOfHash(hash);
@@ -637,12 +629,13 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
     return;
   }
   // 浏览器缓存：这张图是「清空图片缓存」要删的用户数据，不能给
-  // max-age 强缓存 —— 那样浏览器 24 小时内根本不发请求，服务端把文件
+  // max-age 强缓存 —— 那样浏览器 24 小时内根本不发请求，服务端把登记
   // 删光了它也照样用本地副本。改成 no-cache 每次协商，未变化回 304。
   final etag = '"${_searchImageHash(raw)}"';
   final inm = req.headers.value('if-none-match');
   if (inm != null && _etagMatches(inm, etag)) {
     try {
+      _touchSearchImageEntry(_searchImageHash(raw));
       req.response.statusCode = 304;
       req.response.headers.set('ETag', etag);
       req.response.headers
@@ -657,6 +650,7 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
     return;
   }
   try {
+    _touchSearchImageEntry(_searchImageHash(raw));
     req.response.statusCode = 200;
     req.response.headers.contentType = ContentType.parse(mime);
     req.response.headers.set('ETag', etag);
@@ -673,60 +667,89 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
   } catch (_) {}
 }
 
-/// POST /api/doubao/search/image/clear —— 清空当前账号的搜索图片缓存。
+/// POST /api/doubao/search/image/clear —— 按百分比清理当前账号的搜索图片登记表。
 ///
-/// 删除 `$DATA_DIR/search_image_cache` 目录下的全部文件：
-///   · `<hash>.bin` —— 图片字节（真正占空间的部分）
-///   · `<hash>.url` —— `?h=` 短地址用来反查原始地址的登记表
-/// 同时把进程内存里属于这些 hash 的条目一并踢掉，否则刚清完还会被内存
-/// 命中返回旧图。
+/// 参数 `percent`（query `?percent=20` 或 JSON body `{"percent":20}`），
+/// 1~100 的整数，省略默认 100（= 全删）。
+///
+/// 清的是 `search_image_cache/<hash>.url` 登记条目（不存图片字节）：
+/// 按 mtime 从旧到新（最久没人看的最先）删掉 ceil(条目数 × percent / 100) 条。
+/// 被删条目的 `?h=` 短链立刻查不到 → 400「图片地址无效或已失效」；
+/// 重新搜到同一张图会重新登记（同一个 hash），短链又能用。
 ///
 /// 权限：路由挂在 `/api/` 下，未登录请求在 dispatch 层就返回 404
 /// （响应头 `X-Kewe-Auth: required`）；已登录请求由 runWithUserScope 把
-/// DATA_DIR 指到调用者自己的账号目录，A 账号只能清到 A 自己的缓存。
+/// DATA_DIR 指到调用者自己的账号目录，A 账号只能清到 A 自己的登记表。
 Future<void> handleDbSearchImageCacheClear(HttpRequest req) async {
   if (req.method != 'POST') {
     await dsJSONErr(req.response, 405, 'Method not allowed');
     return;
   }
+  // percent：query 优先，其次 JSON body；都没有 = 100。
+  var percent = 100;
+  final qPercent = qp(req, 'percent').trim();
+  if (qPercent.isNotEmpty) {
+    final p = int.tryParse(qPercent);
+    if (p == null || p < 1 || p > 100) {
+      await dsJSONErr(req.response, 400, 'percent 必须是 1~100 的整数');
+      return;
+    }
+    percent = p;
+  } else {
+    try {
+      final body = await readJsonBody(req, limit: 4096);
+      if (body['percent'] != null) {
+        final p = int.tryParse('${body['percent']}');
+        if (p == null || p < 1 || p > 100) {
+          await dsJSONErr(req.response, 400, 'percent 必须是 1~100 的整数');
+          return;
+        }
+        percent = p;
+      }
+    } catch (_) {
+      // 请求体不是 JSON：当没传 percent，按 100% 处理。
+    }
+  }
+
+  _purgeLegacyImageBins();
   final dir = Directory(_searchImageCacheDir);
-  var images = 0;
-  var urls = 0;
-  var other = 0;
+  final entries = <File>[];
+  if (dir.existsSync()) {
+    try {
+      for (final e in dir.listSync()) {
+        if (e is File && e.path.endsWith('.url')) entries.add(e);
+      }
+    } catch (_) {}
+  }
+  entries.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
+  final total = entries.length;
+  final target = total == 0 ? 0 : ((total * percent) / 100).ceil();
+  var removedEntries = 0;
   var freed = 0;
   var failed = 0;
   final removedHashes = <String>{};
-  if (dir.existsSync()) {
+  for (var i = 0; i < target && i < entries.length; i++) {
+    final f = entries[i];
+    final name = f.uri.pathSegments.last;
+    if (name.length <= 4) continue;
+    final hash = name.substring(0, name.length - 4);
+    var size = 0;
     try {
-      for (final f in dir.listSync().whereType<File>()) {
-        final name = f.uri.pathSegments.last;
-        var size = 0;
-        try {
-          size = f.lengthSync();
-        } catch (_) {}
-        try {
-          f.deleteSync();
-        } catch (e) {
-          failed++;
-          logp('⚠️ 搜索图片缓存删除失败: ${f.path}（$e）');
-          continue;
-        }
-        freed += size;
-        if (name.endsWith('.bin')) {
-          images++;
-          removedHashes.add(name.substring(0, name.length - 4));
-        } else if (name.endsWith('.url')) {
-          urls++;
-        } else {
-          other++;
-        }
-      }
+      size = f.lengthSync();
+    } catch (_) {}
+    try {
+      f.deleteSync();
     } catch (e) {
-      logp('⚠️ 清空搜索图片缓存失败: $e');
+      failed++;
+      logp('⚠️ 搜索图片登记删除失败: ${f.path}（$e）');
+      continue;
     }
+    freed += size;
+    removedEntries++;
+    removedHashes.add(hash);
   }
-  // 内存缓存的 key 是原始地址，换成 hash 再比对；只踢本次删掉的那几张，
-  // 别的图留在内存里的条目不连坐。
+  // 内存缓存的 key 是原始地址，换成 hash 再比对；只踢本次删掉的那些，
+  // 没删到的图留在内存里的条目不连坐。
   var memoryEvicted = 0;
   for (final k in _imageCache.keys.toList()) {
     if (removedHashes.contains(_searchImageHash(k))) {
@@ -736,22 +759,30 @@ Future<void> handleDbSearchImageCacheClear(HttpRequest req) async {
   }
   var remaining = 0;
   try {
-    if (dir.existsSync()) remaining = dir.listSync().whereType<File>().length;
+    if (dir.existsSync()) {
+      for (final e in dir.listSync()) {
+        if (e is File && e.path.endsWith('.url')) remaining++;
+      }
+    }
   } catch (_) {}
-  logp('🗑️ 清空搜索图片缓存：图片 $images 张、登记 $urls 条、其他 $other 个、'
-      '释放 $freed 字节、内存踢出 $memoryEvicted 条、剩余 $remaining 个文件');
+  logp('🗑️ 清理搜索图片登记表 $percent%：删除 $removedEntries/$total 条、'
+      '释放 $freed 字节、内存踢出 $memoryEvicted 条、剩余 $remaining 条');
   await jsonResponse(req.response, failed == 0 ? 200 : 500, <String, dynamic>{
     'ok': failed == 0,
+    'percent': percent,
+    'entryTotal': total,
     'removed': <String, dynamic>{
-      'images': images,
-      'urls': urls,
-      'other': other,
-      'total': images + urls + other,
+      'entries': removedEntries,
+      'images': 0,
+      'urls': removedEntries,
+      'other': 0,
+      'total': removedEntries,
     },
     'freedBytes': freed,
     'memoryEvicted': memoryEvicted,
     'failed': failed,
     'remaining': remaining,
+    'remainingEntries': remaining,
   });
 }
 

@@ -2898,6 +2898,35 @@ label[for],
 }
 #dscSettingsOverlay .dsc-cache-status.ok { color: #047857; }
 #dscSettingsOverlay .dsc-cache-status.err { color: #b91c1c; }
+/* ---- 画像キャッシュ：割合消去ダイアログ ---- */
+.dsc-imgcache-pcts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 2px 0 10px;
+}
+.dsc-imgcache-pcts .dsc-btn {
+    flex: 1 1 64px;
+    min-width: 64px;
+    padding: 8px 6px;
+    font-size: 0.84rem;
+}
+.dsc-imgcache-custom {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+}
+.dsc-imgcache-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    background: #fff;
+    color: #111827;
+}
 #dscSettingsOverlay .dsc-tab-panel-pad { padding: 0; }
 #dscSettingsOverlay .dsc-settings-sec { padding: 12px 16px 2px; }
 #dscSettingsOverlay .dsc-settings-body .dsc-field { margin-bottom: 10px; }

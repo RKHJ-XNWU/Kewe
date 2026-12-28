@@ -28,6 +28,40 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-28 · 搜索图片：不落盘字节的短链登记表 + 百分比清理 + Anthropic 门禁）
+
+### 1. 不再把图片字节下载到本地：只留「短链哈希 ↔ 原始 URL」登记表
+
+- 后端 `lib/src/doubao_search.dart`：删除 `_writeSearchImageDisk()` / `_readSearchImageDisk()` / `_pruneSearchImageDisk()` 三个函数与 `_searchImageDiskFile()`；`_fetchSearchImage()` 不再读、不再写 `<hash>.bin`（原先 400 张 / 300MB 的磁盘字节缓存整套取消）。留着的是进程内存里 64 条 / 48MB / 6 小时的短期缓存（只防同一次页面加载重复回源，进程重启即清空）。
+- 新增 `_purgeLegacyImageBins()`：某个账号目录第一次被访问时（`dbSearchImageStablePath()` 登记、`handleDbSearchImage()` 取图、`handleDbSearchImageCacheClear()` 清理三处入口都会调），把旧版本遗留的 `<hash>.bin` 全部删掉并打日志；`_legacyBinPurgedDirs` 记住已扫过的目录，后续请求不再扫目录。
+- 双向映射（查表）：hash → 原始地址 = `<hash>.url` 文件内容（一行 URL，一个 hash 一个文件）；原始地址 → hash = `_searchImageHash(url)`（sha256 前 8 字节 = 16 位 hex，纯函数）。两个方向互为反函数：同一地址永远同一个 hash，同一 hash 永远同一个地址。
+- 新增 `_touchSearchImageEntry(hash)`：每次 304 / 200 出图都刷新 `<hash>.url` 的 mtime —— 百分比清理按 mtime 从旧到新删（最久没人看的最先删）。
+- 新增 `_maybePruneSearchImageRegistry()`：登记条目超过 4000 条时按 mtime 从旧到新删到 2000 条（10 分钟最多扫一次；沿用旧版 4000 条上限）。
+
+### 2. `POST /api/doubao/search/image/clear` 支持按百分比清理
+
+- 参数 `percent`：query `?percent=20` 优先，其次 JSON body `{"percent":20}`，1~100 整数；省略 = 100（= 全删，与旧行为一致）。非法值 → 400「percent 必须是 1~100 的整数」。
+- 语义：把 `search_image_cache/<hash>.url` 按 mtime 从旧到新排序，删掉 `ceil(条目数 × percent / 100)` 条。被删条目的 `?h=` 短链立刻查到不到 → 400「图片地址无效或已失效」；重新搜到同一张图会重新登记（同一个 hash），短链又能用。同时把进程内存里对应 hash 的条目踢掉。
+- 返回：`{"ok":true,"percent":20,"entryTotal":N,"removed":{"entries":n,"images":0,"urls":n,"other":0,"total":n},"freedBytes":X,"memoryEvicted":Y,"failed":0,"remaining":R,"remainingEntries":R}`（`entryTotal` = 清理前条目数，`remaining` = 清理后剩余条目数）。
+- 前端 `deepseek-chat.js`：`dscOpenImgCacheDialog()` 改成百分比弹窗 —— 10% / 20% / 50% / 75% / 100% 五个按钮 + 自定义输入（1~100 整数）+「割合で消去」；`dscRunImgCacheClear(percent)` 改为 `POST` JSON body `{"percent":N}`，成功提示「✅ 画像キャッシュを消去しました：{0}% → 登録 {1}/{2} 件を削除」；非法输入 toast「割合は 1〜100 の整数で入力してください」。
+- 样式 `deepseek-chat.css`：新增 `.dsc-imgcache-pcts` / `.dsc-imgcache-custom` / `.dsc-imgcache-input`。
+- 六语文案 `i18n/locales/dsc-doubao.js`：说明文案改为「登记表、不保存图片本身」，新增 5 个键（弹窗说明 / 割合（1〜100）/ 割合で消去 / 非法输入 / 成功提示），六语齐全。
+- `index.html`：`#dscImgCacheNote` 文案同步改为登记表说明；`deepseek-chat.css` / `deepseek-chat.js` / `i18n/locales/dsc-doubao.js` / `dsc-settings-acc.js` 版本号 bump 到 `20261228-imgcache3`。
+
+### 3. Anthropic 门禁（MITNC-1.0 第 2 条的技术落地）
+
+- 新文件 `lib/src/anthropic_gate.dart`：`kAnthropicUaMarkers`（anthropic / claude / claudebot / claude-web / claude-user / claude-searchbot / claude-code / anthropic-ai）+ `isAnthropicRequest()`（UA 小写包含判定，另认 `x-anthropic*` / `x-claude*` 自报家门头）→ `replyAnthropicBlocked()` 回 403 JSON；`kRobotsTxt` + `handleRobotsTxt()`：ClaudeBot / Claude-Web / Claude-User / Claude-SearchBot / Claude-Code / anthropic-ai 全部 `Disallow: /`，其余爬虫 `Allow: /`。
+- `bin/main.dart`：`dispatch()` 最前面（在一切鉴权与路由之前）加门禁 —— 命中 Anthropic 系 → 403；`/robots.txt` 免登录可读。
+- `lib/src/httpsrv.dart`：`corsMiddleware` 统一加响应头 `X-Robots-Tag: noai, noimageai`。
+
+### 4. 验证
+
+- `dart analyze bin/main.dart lib/src/httpsrv.dart lib/src/anthropic_gate.dart lib/src/doubao_search.dart` → `No issues found!`
+- `node --check deepseek-chat.js`、`node --check i18n/locales/dsc-doubao.js` 通过。
+- `python3 tools/i18n_audit.py --quiet` → 全部通过（0 项失败，232 个字面量键 0 缺口）。
+- Node 假 DOM 行为测试 13 项全 PASS（弹窗 5 个百分比按钮 + 自定义输入；点 20% → `POST /api/doubao/search/image/clear` body `{"percent":20}` → success toast；自定义 150 / 1.5 / 空 → error；自定义 37 → body `{"percent":37}`）。
+- 未编译、未重启服务器（按项目铁律，源码改动待下次构建 / 重启后生效）。
+
 ## 最新源码同步（2026-12-27 · 图片加载失败占位：一行灰字 → 六语 × 明暗的占位图）
 
 ### 正文图片挂掉时不再只显示「图片加载失败」文字，改由 `tools/gen_img_placeholder.py` 生成的 SVG 占位卡

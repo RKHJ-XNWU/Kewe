@@ -10637,21 +10637,48 @@
         el.textContent = text || '';
         el.className = 'dsc-cache-status' + (cls ? ' ' + cls : '');
     }
+    // 検索画像「短链登记表」の割合消去：10 / 20 / 50 / 75 / 100 % のワンタップ
+    // と、1〜100 の任意割合（custom）。消えるのは `?h=<hash>` の登記条目だけで、
+    // 画像バイトはローカルに落とさない。
     function dscOpenImgCacheDialog() {
         if ($('dscImgCacheClearOverlay')) return;
+        var pcts = [10, 20, 50, 75, 100];
+        var btns = '';
+        for (var i = 0; i < pcts.length; i++) {
+            btns += '<button type="button" class="dsc-btn ghost dsc-imgcache-pct" data-pct="' + pcts[i] + '">' + pcts[i] + '%</button>';
+        }
         var ov = document.createElement('div');
         ov.className = 'dsc-modal-overlay open';
         ov.id = 'dscImgCacheClearOverlay';
-        ov.innerHTML = '<div class="dsc-modal" role="dialog" aria-modal="true" style="max-width:420px;">' +
+        ov.innerHTML = '<div class="dsc-modal" role="dialog" aria-modal="true" style="max-width:460px;">' +
             '<div class="dsc-modal-title">🧹 ' + dscT('画像キャッシュを消去') + '</div>' +
-            '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('検索画像のローカルキャッシュをすべて削除します。過去のメッセージに残っている画像は再読み込みできなくなります。この操作は取り消せません。') + '</div>' +
+            '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('登録済みの画像リンク（短縮ハッシュ）を割合で消去します。消した短縮リンクは無効になり、画像は再読み込みできなくなります。画像そのものはローカルに保存されません。') + '</div>' +
+            '<div class="dsc-imgcache-pcts">' + btns + '</div>' +
+            '<div class="dsc-imgcache-custom">' +
+            '<input type="number" min="1" max="100" step="1" class="dsc-imgcache-input" id="dscImgCachePctInput" placeholder="' + dscT('割合（1〜100）') + '">' +
+            '<button type="button" class="dsc-btn primary" id="dscImgCacheCustomOk">' + dscT('割合で消去') + '</button>' +
+            '</div>' +
             '<div class="dsc-modal-footer">' +
             '<button type="button" class="dsc-btn ghost" id="dscImgCacheClearCancel">' + dscT('キャンセル') + '</button>' +
-            '<button type="button" class="dsc-btn primary" id="dscImgCacheClearOk">' + dscT('消去する') + '</button>' +
             '</div></div>';
         document.body.appendChild(ov);
         $('dscImgCacheClearCancel').onclick = dscCloseImgCacheDialog;
-        $('dscImgCacheClearOk').onclick = dscRunImgCacheClear;
+        var pctBtns = ov.querySelectorAll('.dsc-imgcache-pct');
+        for (var j = 0; j < pctBtns.length; j++) {
+            (function (btn) {
+                btn.onclick = function () { dscRunImgCacheClear(Number(btn.getAttribute('data-pct')) || 100); };
+            })(pctBtns[j]);
+        }
+        $('dscImgCacheCustomOk').onclick = function () {
+            var el = $('dscImgCachePctInput');
+            var raw = el ? String(el.value || '').trim() : '';
+            var v = Number(raw);
+            if (!/^\d+$/.test(raw) || v < 1 || v > 100) {
+                toast(dscT('割合は 1〜100 の整数で入力してください'), 'error');
+                return;
+            }
+            dscRunImgCacheClear(v);
+        };
         ov.addEventListener('click', function (e) { if (e.target === ov) dscCloseImgCacheDialog(); });
     }
     // 清空缓存后，页面上已渲染的搜索图片还握着浏览器的旧副本（DOM 已存在，
@@ -10669,14 +10696,20 @@
             }
         } catch (e) {}
     }
-    function dscRunImgCacheClear() {
-        var okBtn = $('dscImgCacheClearOk');
-        if (okBtn) {
-            if (okBtn.disabled) return;
-            okBtn.disabled = true;
-            okBtn.textContent = dscT('消去中…');
-        }
-        fetch('/api/doubao/search/image/clear', { method: 'POST', credentials: 'same-origin' })
+    function dscRunImgCacheClear(percent) {
+        percent = Math.floor(Number(percent) || 100);
+        if (percent < 1) percent = 1;
+        if (percent > 100) percent = 100;
+        var ov = $('dscImgCacheClearOverlay');
+        if (ov && ov.getAttribute('data-running') === '1') return;
+        if (ov) ov.setAttribute('data-running', '1');
+        dscImgCacheStatus(dscT('消去中…') + ' ' + percent + '%', '');
+        fetch('/api/doubao/search/image/clear', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ percent: percent })
+        })
             .then(function (res) {
                 return res.text().then(function (txt) {
                     var data = null;
@@ -10697,14 +10730,15 @@
                     return;
                 }
                 var rm = d.removed || {};
-                var total = Number(rm.total) || 0;
-                if (total === 0) {
+                var removed = Number(rm.entries != null ? rm.entries : rm.total) || 0;
+                var totalBefore = Number(d.entryTotal);
+                if (!isFinite(totalBefore)) totalBefore = removed;
+                if (totalBefore === 0) {
                     var empty = dscT('画像キャッシュは空です');
                     toast(empty, 'info');
                     dscImgCacheStatus(empty, '');
                 } else {
-                    var okMsg = dscT('✅ 画像キャッシュを消去しました：画像 {0} 枚、登録 {1} 件、{2} 解放',
-                        Number(rm.images) || 0, Number(rm.urls) || 0, dscFmtBytes(d.freedBytes || 0));
+                    var okMsg = dscT('✅ 画像キャッシュを消去しました：{0}% → 登録 {1}/{2} 件を削除', Number(d.percent) || percent, removed, totalBefore);
                     toast(okMsg, 'success');
                     dscImgCacheStatus(okMsg, 'ok');
                 }
