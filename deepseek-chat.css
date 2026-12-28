@@ -2899,27 +2899,73 @@ label[for],
 #dscSettingsOverlay .dsc-cache-status.ok { color: #047857; }
 #dscSettingsOverlay .dsc-cache-status.err { color: #b91c1c; }
 /* ---- 画像キャッシュ：割合消去ダイアログ ---- */
+/* 5 个割合ボタンは 1 行の等幅グリッド（100% だけが 2 行目に落ちて孤立しない）。
+   全部が枠＋塗りの「ボタン」で、塗りは --fill の割合ぶんだけ左から伸びる
+   （10% はうっすら → 100% は赤）。数字だけの素っ気ない文字列にしない。 */
 .dsc-imgcache-pcts {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
-    margin: 2px 0 10px;
+    margin: 4px 0 12px;
 }
-.dsc-imgcache-pcts .dsc-btn {
-    flex: 1 1 64px;
-    min-width: 64px;
-    padding: 8px 6px;
-    font-size: 0.84rem;
+.dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct {
+    min-width: 0;
+    padding: 10px 2px;
+    border-radius: 12px;
+    border: 1px solid #c7d2fe;
+    background-color: #eef2ff;
+    background-image: linear-gradient(to right,
+        rgba(79, 70, 229, 0.30) 0,
+        rgba(79, 70, 229, 0.30) var(--fill, 10%),
+        rgba(79, 70, 229, 0) var(--fill, 10%));
+    color: #3730a3;
+    font-size: 0.86rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    transition: transform 0.12s, border-color 0.18s, box-shadow 0.18s, background-color 0.18s;
+}
+.dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct:hover {
+    border-color: #6366f1;
+    background-color: #e0e7ff;
+    color: #312e81;
+    box-shadow: 0 2px 10px rgba(79, 70, 229, 0.18);
+}
+.dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct:active { transform: scale(0.96); }
+.dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct.is-all {
+    border-color: #fca5a5;
+    background-color: #fef2f2;
+    background-image: linear-gradient(to right,
+        rgba(239, 68, 68, 0.26) 0,
+        rgba(239, 68, 68, 0.26) var(--fill, 100%),
+        rgba(239, 68, 68, 0) var(--fill, 100%));
+    color: #b91c1c;
+}
+.dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct.is-all:hover {
+    border-color: #f87171;
+    background-color: #fee2e2;
+    color: #991b1b;
+}
+@media (max-width: 380px) {
+    .dsc-imgcache-pcts { gap: 6px; }
+    .dsc-imgcache-pcts .dsc-btn.dsc-imgcache-pct {
+        font-size: 0.78rem;
+        padding: 9px 1px;
+        border-radius: 10px;
+    }
 }
 .dsc-imgcache-custom {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     margin-bottom: 12px;
 }
+.dsc-imgcache-custom .dsc-btn { flex: 0 0 auto; max-width: 100%; }
 .dsc-imgcache-input {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 1 110px;
+    min-width: 96px;
     padding: 8px 10px;
     border: 1px solid #d1d5db;
     border-radius: 10px;

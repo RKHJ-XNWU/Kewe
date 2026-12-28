@@ -3882,7 +3882,7 @@
             var bubble = el.querySelector('#dscBgJobBubble');
             var meta = el.querySelector('#dscBgJobMeta');
             if (bubble) bubble.innerHTML = renderMarkdown(String(j.content || ''));
-            if (meta) meta.textContent = '🧵 バックグラウンド生成中… ' + (j.chars || 0) + ' 字（画面を閉じても続きます）';
+            if (meta) meta.textContent = dscT('🧵 バックグラウンド生成中… {0} 字（画面を閉じても続きます）', j.chars || 0);
             var host = $('dscMessages');
             if (host && typeof isNearBottom === 'function' && isNearBottom(host, NEAR_BOTTOM_THRESHOLD)) {
                 host.scrollTop = host.scrollHeight;
@@ -10640,12 +10640,21 @@
     // 検索画像「短链登记表」の割合消去：10 / 20 / 50 / 75 / 100 % のワンタップ
     // と、1〜100 の任意割合（custom）。消えるのは `?h=<hash>` の登記条目だけで、
     // 画像バイトはローカルに落とさない。
+    // ★ 割合ボタンは 5 個を 1 行の等幅グリッドに並べる（100% だけが 2 行目に
+    //   落ちて孤立するのを防ぐ）。ボタンは枠＋塗りで「押せるボタン」に見せ、
+    //   中の塗りは --fill の割合ぶんだけ左から伸びる（10% はうっすら →
+    //   100% は赤）。数字だけの素っ気ない文字列にしない。
     function dscOpenImgCacheDialog() {
         if ($('dscImgCacheClearOverlay')) return;
         var pcts = [10, 20, 50, 75, 100];
+        var pctClearLbl = dscT('割合で消去');
         var btns = '';
         for (var i = 0; i < pcts.length; i++) {
-            btns += '<button type="button" class="dsc-btn ghost dsc-imgcache-pct" data-pct="' + pcts[i] + '">' + pcts[i] + '%</button>';
+            var pv = pcts[i];
+            btns += '<button type="button" class="dsc-btn dsc-imgcache-pct' + (pv >= 100 ? ' is-all' : '') + '"' +
+                ' data-pct="' + pv + '" style="--fill:' + pv + '%"' +
+                ' title="' + pv + '% · ' + pctClearLbl + '"' +
+                ' aria-label="' + pv + '% · ' + pctClearLbl + '">' + pv + '%</button>';
         }
         var ov = document.createElement('div');
         ov.className = 'dsc-modal-overlay open';
@@ -10653,7 +10662,7 @@
         ov.innerHTML = '<div class="dsc-modal" role="dialog" aria-modal="true" style="max-width:460px;">' +
             '<div class="dsc-modal-title">🧹 ' + dscT('画像キャッシュを消去') + '</div>' +
             '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('登録済みの画像リンク（短縮ハッシュ）を割合で消去します。消した短縮リンクは無効になり、画像は再読み込みできなくなります。画像そのものはローカルに保存されません。') + '</div>' +
-            '<div class="dsc-imgcache-pcts">' + btns + '</div>' +
+            '<div class="dsc-imgcache-pcts" role="group" aria-label="' + pctClearLbl + '">' + btns + '</div>' +
             '<div class="dsc-imgcache-custom">' +
             '<input type="number" min="1" max="100" step="1" class="dsc-imgcache-input" id="dscImgCachePctInput" placeholder="' + dscT('割合（1〜100）') + '">' +
             '<button type="button" class="dsc-btn primary" id="dscImgCacheCustomOk">' + dscT('割合で消去') + '</button>' +

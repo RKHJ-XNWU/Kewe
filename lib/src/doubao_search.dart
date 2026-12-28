@@ -259,8 +259,10 @@ bool _isSearchImageHash(String s) => RegExp(r'^[0-9a-f]{16}$').hasMatch(s);
 String _searchImageUrlFile(String hash) => '$_searchImageCacheDir/$hash.url';
 
 /// 旧版本把图片字节落盘在 `<hash>.bin`（上限 400 张 / 300MB）。
-/// 现在不落盘字节：每个目录第一次被访问到时，把遗留 `.bin` 全部删掉。
-/// 记录已清过的目录，后续请求不再扫目录。
+/// 现在不落盘字节：遗留 `.bin` 只在用户手动点「按比例清除」时由
+/// `handleDbSearchImageCacheClear()` 顺手清掉（自动清理已关闭：
+/// 打开图片 / 登记地址都不会再自动删任何文件）。记录已清过的目录，
+/// 后续不再扫目录。
 final Set<String> _legacyBinPurgedDirs = <String>{};
 
 void _purgeLegacyImageBins() {
@@ -286,34 +288,11 @@ void _purgeLegacyImageBins() {
   } catch (_) {}
 }
 
-DateTime _lastRegistryPruneAt = DateTime.fromMillisecondsSinceEpoch(0);
-
-/// 登记表上限 4000 条；超出时按 mtime 从旧到新删到 2000 条（10 分钟最多扫一次）。
-void _maybePruneSearchImageRegistry() {
-  final now = DateTime.now();
-  if (now.difference(_lastRegistryPruneAt) < const Duration(minutes: 10)) {
-    return;
-  }
-  _lastRegistryPruneAt = now;
-  try {
-    final dir = Directory(_searchImageCacheDir);
-    if (!dir.existsSync()) return;
-    final urls = <File>[];
-    for (final e in dir.listSync()) {
-      if (e is File && e.path.endsWith('.url')) urls.add(e);
-    }
-    if (urls.length <= 4000) return;
-    urls.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
-    var left = urls.length;
-    for (final f in urls) {
-      if (left <= 2000) break;
-      try {
-        f.deleteSync();
-        left--;
-      } catch (_) {}
-    }
-  } catch (_) {}
-}
+// ★ 自動削除はしない（用户 2026-12-28 裁定：自动清理缓存/自动清理图片缓存机制不用了）。
+//   旧版这里有个「登记超过 4000 条按 mtime 删到 2000 条」的自动清理
+//   `_maybePruneSearchImageRegistry()`，已整段删除：登记条目只在用户
+//   手动按百分比清理（POST /api/doubao/search/image/clear）时才减少，
+//   永不自动删除（登记表无上限，条目每行只有一条 URL 文本）。
 
 /// 每次有浏览器来取这张图，就刷新登记条目的 mtime —— 百分比清理按 mtime
 /// 从旧到新删（最久没人看的先删）。
@@ -334,8 +313,6 @@ String dbSearchImageStablePath(String raw) {
   if (u.startsWith('/api/doubao/search/image')) return u;
   if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(u)) return u;
   final hash = _searchImageHash(u);
-  _purgeLegacyImageBins();
-  _maybePruneSearchImageRegistry();
   try {
     ensureDir(_searchImageCacheDir);
     final f = File(_searchImageUrlFile(hash));
@@ -583,13 +560,20 @@ Future<(Uint8List?, String, String)> _fetchSearchImage(String rawUrl) async {
             lastErr = '返回内容不是可识别图片';
             continue;
           }
-          if (_imageCache.length >= _imageCacheMaxEntries ||
-              _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length) +
-                      bytes.length >
-                  _imageCacheMaxBytes) {
-            _imageCache.clear();
+          // ★ 永不清理：以前超过上限（64 条 / 48MB）会把整张表 _imageCache.clear()，
+          //   属 «自动清理缓存» 行为，已按用户裁定取消。现在到上限就不再新增，
+          //   已有条目原样保留（不再整表清空）；内存缓存本就只在进程内存里，
+          //   进程重启即空，磁盘上的登记表一条也不会被自动删掉。
+          final usedBytes =
+              _imageCache.values.fold<int>(0, (a, e) => a + e.bytes.length);
+          if (!_imageCache.containsKey(rawUrl) &&
+              (_imageCache.length >= _imageCacheMaxEntries ||
+                  usedBytes + bytes.length > _imageCacheMaxBytes)) {
+            logp('📦 图片内存缓存已满（${_imageCache.length} 条 / $usedBytes 字节），'
+                '本次不缓存（自动清理已关闭）');
+          } else {
+            _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
           }
-          _imageCache[rawUrl] = _ImageCacheEntry(bytes, mime, DateTime.now());
           return (bytes, mime, '');
         } catch (e) {
           lastErr = '拉取图片失败：$e';
@@ -619,7 +603,6 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
     await dsJSONErr(req.response, 405, 'Method not allowed');
     return;
   }
-  _purgeLegacyImageBins();
   var raw = qp(req, 'u').trim();
   final hash = qp(req, 'h').trim();
   if (raw.isEmpty && hash.isNotEmpty) raw = _searchImageUrlOfHash(hash);

@@ -28,6 +28,37 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-28 · 后台生成文案六语同步 + 永不自动清理 + 百分比按钮重做）
+
+### 1. 「バックグラウンド生成がまだ実行中です。完了をお待ちください」等 4 条 UI 文案补齐六语
+
+- 现象（用户指出）：中文界面仍弹日语「🧵 バックグラウンド生成がまだ実行中です。完了をお待ちください」。根因：`deepseek-chat.js` 的 3 条后台生成文案在六语词典里一条都没有（`toast()` 自己会走 `dscT()`，但查不到整句就落到片段替换，输出中英日混排）。
+- 新增 `i18n/locales/dsc-bgjob.js`（六语 × 4 条），`index.html` 加 `<script src="i18n/locales/dsc-bgjob.js?v=20261228-bgjob1"></script>`：
+  - `🧵 バックグラウンド生成がまだ実行中です。完了をお待ちください`
+  - `✅ バックグラウンド生成が完了しました：# 字`（`#` 数字归一化键，对应 `deepseek-chat.js:3871` 的字符串拼接 toast）
+  - `🧵 バックグラウンド生成中… {0} 字（画面を閉じても続きます）`（`deepseek-chat.js:3885` 改成 `dscT(..., j.chars || 0)`，数字交给 `{0}` 插值）
+  - `動画は最大 2GB までアップロードできます`（`ds-files.js:291` 漏译，一并补）
+- 词典 `i18n/locales/dsc-doubao.js` 与 `index.html` 的 `#dscImgCacheNote` 同步改写成「不会自动清理（只有按按钮才删）」，六语各 1 条。
+- 校验：`python3 tools/i18n_audit.py` 0 失败（233 个字面量键 0 缺口）；Chromium 无头 6 语 × 412 / 360px 实测：4 条 `I18N.t` 输出全译、弹窗标题 / 说明 / 按钮 / 占位符 / `#dscImgCacheNote` 在 zh/en/ko/ru/fr 下无假名残留，所有元素 `scrollWidth <= clientWidth`（无截断），5 个百分比按钮 `rows=1`。
+
+### 2. 自动清理缓存 → 永不清理
+
+- `lib/src/doubao_search.dart`：整段删除 `_maybePruneSearchImageRegistry()`（原逻辑：登记超过 4000 条时按 mtime 从旧到新删到 2000 条）与 `_lastRegistryPruneAt`；`dbSearchImageStablePath()` / `handleDbSearchImage()` 里的调用一并去掉 —— 登记表无上限，只有用户手动 `POST /api/doubao/search/image/clear` 才会减少。
+- `_purgeLegacyImageBins()` 只在手动清理路径（`handleDbSearchImageCacheClear()`）里跑：登记地址、取图不再自动删任何 `.bin`。
+- 内存缓存 `_imageCache` 到 64 条 / 48MB 不再 `_imageCache.clear()`（整表清空 = 自动清理）；改成「满了不新增、已有条目原样保留」，并打日志 `📦 图片内存缓存已满…`。`_imageCache` 只在进程内存里，进程重启即空；磁盘登记表一条都不会被自动删。
+
+### 3. 百分比清理弹窗：5 个百分比都做成按钮，一行排满，带比例填充
+
+- `deepseek-chat.js` `dscOpenImgCacheDialog()`（10647 行起）：5 个按钮由 `dsc-btn ghost`（透明字，看着像纯文本）改成 `dsc-btn dsc-imgcache-pct`，100% 加 `is-all`，每个按钮带 `style="--fill:10%"…`、`title` / `aria-label`（`10% · 割合で消去`），外层 `role="group"`。
+- `deepseek-chat.css`：`.dsc-imgcache-pcts` 由 `flex-wrap` 改 `grid-template-columns: repeat(5, minmax(0, 1fr))` —— 5 个按钮一整行等宽，100% 不再掉到第二行孤零零；按钮有边框 + 底色，`linear-gradient(..., var(--fill) ...)` 让填充按比例从左往右长（10% 淡靛蓝 → 100% 红）；`:hover` / `:active` 有反馈；`@media (max-width: 380px)` 缩字号与内距。
+- `.dsc-imgcache-custom` 加 `flex-wrap: wrap`、输入框 `flex: 1 1 110px; min-width: 96px`（强语种按钮变宽时换行，360px 下输入框不再被压成 66px）；按钮 `flex: 0 0 auto; max-width: 100%`。
+- 实测（Chromium 412 / 360 × 6 语）：5 个按钮同一行（y 相同），每个按钮 / 提交按钮 / 说明文字均不溢出；360px 下 en/fr/ru 的自定义行自动换行，输入框 265px。
+
+### 4. 版本号
+
+- `index.html`：`deepseek-chat.css` / `deepseek-chat.js` / `i18n/locales/dsc-doubao.js` → `?v=20261228-bgjob1`；新增 `i18n/locales/dsc-bgjob.js?v=20261228-bgjob1`。
+- `dart analyze lib/src/doubao_search.dart` → `No issues found!`；`node --check deepseek-chat.js` / `i18n/locales/dsc-doubao.js` / `i18n/locales/dsc-bgjob.js` 通过。未编译、未重启服务器（按项目铁律，源码改动待下次构建 / 重启后生效）。
+
 ## 最新源码同步（2026-12-28 · 搜索图片：不落盘字节的短链登记表 + 百分比清理 + Anthropic 门禁）
 
 ### 1. 不再把图片字节下载到本地：只留「短链哈希 ↔ 原始 URL」登记表
