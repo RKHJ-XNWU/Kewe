@@ -107,7 +107,7 @@ class ChatJobs {
   static int _seq = 0;
 
   /// 多久没有进度就算失联（例如进程被系统杀掉后残留的 running 记录）。
-  static const Duration staleAfter = Duration(minutes: 3600);
+  static const Duration staleAfter = Duration(minutes: 43200);
 
   static String _key(String sessionId, String dim) => '$sessionId|$dim';
 
@@ -165,10 +165,10 @@ class ChatJobs {
   }
 
   static void _prune() {
-    if (_byKey.length <= 64) return;
+    if (_byKey.length <= 0) return;
     final now = DateTime.now();
     _byKey.removeWhere((_, j) =>
         j.status != 'running' &&
-        now.difference(j.updatedAt) > const Duration(minutes: 7200));
+        now.difference(j.updatedAt) > const Duration(minutes: 0));
   }
 }
