@@ -28,6 +28,20 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-29 · DeepSeek 维度图片搜索：10～50 条智能变化，模型自主决定条数与补充搜索）
+
+### DeepSeek 图搜图 / 文搜图单次最多 50 条、最少 10 条；条数由随机函数与模型共同决定
+
+- 规则（用户 2026-12-29）：DeepSeek 维度的 DeepSeek API 图片搜索（图搜图 `image_to_image` / 文搜图 `text_to_image`）最大 50 条、最低不得低于 10 条；条数不再固定，由函数计算随机数，模型自己决定这次搜多少张；模型有完全自主权判断要不要补充搜索；用户说「帮我找几张」时最终只展示几张（一般个位数），但检索不得少于 10 条，避免漏结果。
+- 后端（`lib/src/deepseek_api.dart`）：
+  - 新增 `dsImageSearchCountMin = 10`，`dsImageSearchCountMax` 30 → 50，删除固定默认值 `dsImageSearchCountDef = 30`。
+  - 新增 `dsImageSearchCountAuto()`：`10 + randInt(50 - 10 + 1)`，每次调用在 10～50 之间随机取一个条数。
+  - `deepseekOfficialImageSearch()`：`count` 默认参数 30 → 0（0 = 未指定，走随机函数）；`c <= 0 → dsImageSearchCountAuto()`，`c < 10 → 10`，`c > 50 → 50`（模型传小于 10 会被抬到 10，传大于 50 会被封顶 50）。
+  - `deepseekImageSearchContext()`：`maxHits` 默认随 `dsImageSearchCountMax` 变为 50，图片总数封顶 50 张；上下文新增两段指令 —— 【检索条数 · 自主权】（10～50 由模型决定、不填随机）与【补充搜索 · 自主权】（结果不准可再调 web_search 换关键词补充，同样不少于 10 条；够用就作答）。
+- 后端（`lib/src/tools.dart`）：`web_search` 工具描述新增【图片条数 · 自己决定】与【补充搜索 · 自己判断】两段；`count` 参数说明改为「文搜文 1-50；图片检索（DeepSeek 维度）10-50，由模型自主决定，不填随机取 10-50」；DeepSeek 图片检索分支 `imgCount` 由 `countArg > 0 ? countArg : dsImageSearchCountAuto()` 得到并夹在 10～50，日志打印 `count=N（模型指定 / 随机函数）`。
+- 后端（`lib/src/chat_send.dart`）：自动图搜分支 `count: dsImageSearchCountDef`（固定 30）→ `count: dsImageSearchCountAuto()`（10～50 随机），日志追加 `count=N`。
+- 验证：`dart analyze lib/src/deepseek_api.dart lib/src/tools.dart lib/src/chat_send.dart` → `No issues found!`；`grep dsImageSearchCountDef` 无残留引用。未编译、未重启服务器（按项目铁律，源码改动待下次构建 / 重启后生效）。
+
 ## 最新源码同步（2026-12-28 · 后台生成文案六语同步 + 永不自动清理 + 百分比按钮重做）
 
 ### 1. 「バックグラウンド生成がまだ実行中です。完了をお待ちください」等 4 条 UI 文案补齐六语

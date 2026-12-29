@@ -1581,12 +1581,20 @@ Future<List<WebSearchResult>> deepseekOfficialSearch(String apiKey,
 // 不需要 API Key、不计费，可直接写进前端 <img>（7 天有效，过期 410、失效 404）；
 // 链接是不透明字符串，原样使用，不要解析或改写。
 // ------------------------------------------------------------
-/// 图片搜索默认条数：用户 2026-12-28 规定「命中结果越多越好，最多不超过 30 个」。
-/// DeepSeek Search API 的 count 上限按 30 封顶（见 deepseekOfficialImageSearch）。
-const int dsImageSearchCountDef = 30;
+/// 图片搜索条数下限：用户 2026-12-29 规定「智能变化搜索，最低搜索不得低于 10 张」。
+const int dsImageSearchCountMin = 10;
 
-/// 图片搜索条数硬上限：用户 2026-12-28 规定「最多不超过 30 个」。
-const int dsImageSearchCountMax = 30;
+/// 图片搜索条数硬上限：用户 2026-12-29 规定「DeepSeek 维度的图搜图 / 文搜图
+/// 最大可以搜索 50 条」。这一次搜多少条由大模型自己决定（count 传 10～50），
+/// 低于 10 按 10 抬，高于 50 按 50 封顶。
+const int dsImageSearchCountMax = 50;
+
+/// DeepSeek 图片搜索条数的随机计算函数：在 [dsImageSearchCountMin, dsImageSearchCountMax]
+/// 之间取一个随机整数（10～50）。模型没有显式指定 count 时用它，
+/// 保证「智能变化的搜索」并且默认搜索永远不低于 10 张。
+int dsImageSearchCountAuto() =>
+    dsImageSearchCountMin +
+    randInt(dsImageSearchCountMax - dsImageSearchCountMin + 1);
 
 class DeepSeekImageHit {
   final String title;
@@ -1670,7 +1678,7 @@ Future<DeepSeekImageSearchOutcome> deepseekOfficialImageSearch(
   String query = '',
   Uint8List? imageBytes,
   String imageUrl = '',
-  int count = dsImageSearchCountDef,
+  int count = 0,
   bool needContent = false,
   String oriQuestion = '',
 }) async {
@@ -1691,7 +1699,10 @@ Future<DeepSeekImageSearchOutcome> deepseekOfficialImageSearch(
   if (key.isEmpty) return fail('未配置 DeepSeek API Key');
   if (type == 'text_to_image' && q.isEmpty) return fail('文搜图需要 query');
   var c = count;
-  if (c <= 0) c = dsImageSearchCountDef;
+  // 模型没指定（<=0）→ 由函数随机算一个 10～50 的条数；
+  // 低于 10 抬到 10（最低不得低于 10 张），高于 50 封顶 50。
+  if (c <= 0) c = dsImageSearchCountAuto();
+  if (c < dsImageSearchCountMin) c = dsImageSearchCountMin;
   if (c > dsImageSearchCountMax) c = dsImageSearchCountMax;
 
   // ★ 图搜图（image_to_image）实测（2026-12-27，真实 API 复现）：
@@ -1842,7 +1853,7 @@ String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
     return sb.toString();
   }
   final n = r.hits.length > maxHits ? maxHits : r.hits.length;
-  // 图片总数封顶 30 张（用户 2026-12-28：命中越多越好，最多不超过 30 个）。
+  // 图片总数封顶 50 张（用户 2026-12-29：DeepSeek 图片搜索最大 50 条）。
   var shownImages = 0;
   for (var i = 0; i < n; i++) {
     final h = r.hits[i];
@@ -1871,6 +1882,14 @@ String deepseekImageSearchContext(DeepSeekImageSearchOutcome r,
       shownImages++;
     }
   }
+  sb.writeln('【检索条数 · 自主权】DeepSeek 维度的图搜图 / 文搜图单次最少 10 条、最多 50 条。'
+      '工具模式下这一次搜多少条由你自己决定：调用 web_search 时把 count 填成 10～50 的整数'
+      '（不填则由随机函数在 10～50 之间取一个数；填小于 10 会按 10 算）。'
+      '用户说「帮我找几张」时，最终只挑几张（一般个位数）展示，但检索不能少于 10 条，'
+      '以免漏掉合适的结果。');
+  sb.writeln('【补充搜索 · 自主权】本次命中 ${r.hits.length} 条。'
+      '若结果不相关、不准确或不够用，可自主再次调用 web_search 换关键词 / 换 search_type '
+      '补充搜索（同样不少于 10 条），直到结果对得上；结果已够用就直接作答，不要反复空搜。');
   sb.writeln('【图片展示硬性要求】图片搜索结果必须原样保留上面的 Markdown 图片语法，'
       '让前端直接显示图片；禁止把图片改写成“查看原图”或其他文字链接，'
       '禁止改写、截断或重新拼接图片 URL（上面的图片地址已换成本机同源短地址 '

@@ -1309,10 +1309,18 @@ List<Map<String, dynamic>> buildDsTools() {
         '【图搜图免传图】用户本轮上传了图片时，直接传 search_type=visual 即可，'
         'image_url / image_base64 可以留空 —— 系统会自动使用本轮上传的原图；'
         '不要因为“没有图片 URL/Base64”而放弃图搜图。'
+        '【图片条数 · 自己决定】DeepSeek 维度的文搜图 / 图搜图单次最少 10 条、最多 50 条；'
+        '这一次搜多少条由你自己决定 —— 把 count 填成 10～50 的整数即可'
+        '（不填则由系统随机函数在 10～50 之间取一个数；填小于 10 会按 10 算）。'
+        '用户说“帮我找几张”时，最终只挑几张（一般个位数）展示，'
+        '但单次检索不得少于 10 条，以免漏掉合适的结果。'
+        '【补充搜索 · 自己判断】首轮结果不准确、不相关或不够用时，'
+        '你有完全的自主权再调一次 web_search（换关键词 / 换 search_type / 改 count）补充搜索，'
+        '补充搜索同样不少于 10 条；结果已经对得上就直接作答，不要无意义地反复搜索。'
         '禁止用 fetch 抓图片网站来替代原生图搜。',
         objSchema({
           'query': str('搜索关键词（1～128 字）。图搜图时可留空或作为补充描述。'),
-          'count': integer('返回条数(1-50)'),
+          'count': integer('返回条数：文搜文 1-50；图片检索（文搜图/图搜图，DeepSeek 维度）10-50，由你自主决定，不填则随机取 10-50'),
           'need_content': boolean('是否返回页面正文'),
           'search_type': {
             'type': 'string',
@@ -2698,8 +2706,14 @@ Future<String> execToolWebSearch(Map<String, dynamic> args) async {
   if (dsType == 'image' || dsType == 'visual') {
     final bytes = decodedB64 ?? boundImageBytes;
     final useI2I = dsType == 'visual' && (bytes != null || imageUrl.isNotEmpty);
-    // 图片检索默认取满 30 条（用户 2026-12-28：越多越好，最多不超过 30 个）。
-    final imgCount = countArg > 0 ? countArg : dsImageSearchCountDef;
+    // 图片检索条数：模型自己决定（10～50）；没指定则由随机函数在 10～50 之间算一个数。
+    // 用户 2026-12-29：DeepSeek 维度图片搜索最大 50 条，最低不得低于 10 条。
+    var imgCount = countArg > 0 ? countArg : dsImageSearchCountAuto();
+    final imgCountFromModel = countArg > 0;
+    if (imgCount < dsImageSearchCountMin) imgCount = dsImageSearchCountMin;
+    if (imgCount > dsImageSearchCountMax) imgCount = dsImageSearchCountMax;
+    logp('🔍 web_search(DeepSeek 图片检索) count=$imgCount'
+        '（${imgCountFromModel ? '模型指定' : '随机函数'}）');
     final sr = await deepseekOfficialImageSearch(
       cfg.apiKey,
       searchType: useI2I ? 'image_to_image' : 'text_to_image',

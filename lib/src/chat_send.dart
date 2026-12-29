@@ -1681,12 +1681,14 @@ Future<void> handleDsChatSend(HttpRequest req) async {
       }
       final dsImageType =
           dsQueryImage == null ? 'text_to_image' : 'image_to_image';
+      // 条数由随机函数计算（10～50）：智能变化搜索，最低不得低于 10 张。
+      final dsImageCount = dsImageSearchCountAuto();
       final sr = await deepseekOfficialImageSearch(
         cfg.apiKey,
         searchType: dsImageType,
         query: contextualSearchQuery,
         imageBytes: dsQueryImage,
-        count: dsImageSearchCountDef,
+        count: dsImageCount,
         oriQuestion: content,
       );
       if (!sr.ok) {
@@ -1698,7 +1700,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
         if (ctx.isNotEmpty) userPrompt += '\n\n$ctx';
         imageSearchInjected = true;
         logp('🔍 DeepSeek 官方图片搜索（$dsImageType）：'
-            'hits=${sr.hits.length}，原始意图=$dbSearchMode');
+            'hits=${sr.hits.length}，count=$dsImageCount，原始意图=$dbSearchMode');
       }
     } else {
       try {
