@@ -258,6 +258,12 @@ bool _isSearchImageHash(String s) => RegExp(r'^[0-9a-f]{16}$').hasMatch(s);
 
 String _searchImageUrlFile(String hash) => '$_searchImageCacheDir/$hash.url';
 
+/// 搜索图片登记条目的「过期」判定：上次被访问（mtime，`_touchSearchImageEntry`
+/// 每次出图 / 304 都会刷新）距今超过这个时长就算过期。与上游临时直链的
+/// 「7 天过期」（DeepSeek 临时直链 7 天有效、过期 410）对齐。
+/// 清理只删过期条目，没过期的一张都不删。
+const Duration _searchImageEntryTtl = Duration(days: 7);
+
 /// 旧版本把图片字节落盘在 `<hash>.bin`（上限 400 张 / 300MB）。
 /// 现在不落盘字节：遗留 `.bin` 只在用户手动点「按比例清除」时由
 /// `handleDbSearchImageCacheClear()` 顺手清掉（自动清理已关闭：
@@ -294,8 +300,9 @@ void _purgeLegacyImageBins() {
 //   手动按百分比清理（POST /api/doubao/search/image/clear）时才减少，
 //   永不自动删除（登记表无上限，条目每行只有一条 URL 文本）。
 
-/// 每次有浏览器来取这张图，就刷新登记条目的 mtime —— 百分比清理按 mtime
-/// 从旧到新删（最久没人看的先删）。
+/// 每次有浏览器来取这张图，就刷新登记条目的 mtime —— mtime 就是「上次
+/// 访问时间」：超过 `_searchImageEntryTtl`（7 天）没被访问的条目算过期，
+/// 只有过期条目才会被按比例清理删掉。
 void _touchSearchImageEntry(String hash) {
   try {
     final f = File(_searchImageUrlFile(hash));
@@ -653,10 +660,15 @@ Future<void> handleDbSearchImage(HttpRequest req) async {
 /// POST /api/doubao/search/image/clear —— 按百分比清理当前账号的搜索图片登记表。
 ///
 /// 参数 `percent`（query `?percent=20` 或 JSON body `{"percent":20}`），
-/// 1~100 的整数，省略默认 100（= 全删）。
+/// 1~100 的整数，省略默认 100。
 ///
-/// 清的是 `search_image_cache/<hash>.url` 登记条目（不存图片字节）：
-/// 按 mtime 从旧到新（最久没人看的最先）删掉 ceil(条目数 × percent / 100) 条。
+/// ★ 只清理「过期」的登记条目（用户 2026-12-31 裁定）：清的是
+/// `search_image_cache/<hash>.url` 登记条目（不存图片字节），其中 mtime
+/// （`_touchSearchImageEntry` 每次出图 / 304 都会刷新 = 上次访问时间）距今
+/// 超过 `_searchImageEntryTtl`（7 天）的才算过期。没过期的条目一张都不删 ——
+/// percent 不管选 10 还是 100，都只在过期条目里按 mtime 从旧到新删掉
+/// ceil(过期条数 × percent / 100) 条。
+/// 一条过期的都没有时：什么都不删，返回 `nothingToClear: true`。
 /// 被删条目的 `?h=` 短链立刻查不到 → 400「图片地址无效或已失效」；
 /// 重新搜到同一张图会重新登记（同一个 hash），短链又能用。
 ///
@@ -706,13 +718,58 @@ Future<void> handleDbSearchImageCacheClear(HttpRequest req) async {
   }
   entries.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
   final total = entries.length;
-  final target = total == 0 ? 0 : ((total * percent) / 100).ceil();
+  // ★ 只清理「过期」的登记条目（用户 2026-12-31 裁定）：mtime 距今超过
+  //   _searchImageEntryTtl 的才算过期；没过期的条目一张都不删，percent 选
+  //   10 还是 100 都只在过期条目里按比例删。
+  final now = DateTime.now();
+  final expired = <File>[];
+  var fresh = 0;
+  for (final f in entries) {
+    DateTime m;
+    try {
+      m = f.lastModifiedSync();
+    } catch (_) {
+      continue;
+    }
+    if (now.difference(m) >= _searchImageEntryTtl) {
+      expired.add(f);
+    } else {
+      fresh++;
+    }
+  }
+  final expiredTotal = expired.length;
+  if (expiredTotal == 0) {
+    logp('🗑️ 清理搜索图片登记表 $percent%：没有过期条目'
+        '（共 $total 条，未过期 $fresh 条），不清理');
+    await jsonResponse(req.response, 200, <String, dynamic>{
+      'ok': true,
+      'percent': percent,
+      'entryTotal': total,
+      'expiredTotal': 0,
+      'freshTotal': fresh,
+      'nothingToClear': true,
+      'removed': <String, dynamic>{
+        'entries': 0,
+        'images': 0,
+        'urls': 0,
+        'other': 0,
+        'total': 0,
+      },
+      'freedBytes': 0,
+      'memoryEvicted': 0,
+      'failed': 0,
+      'remaining': total,
+      'remainingEntries': total,
+    });
+    return;
+  }
+  final target = ((expiredTotal * percent) / 100).ceil();
   var removedEntries = 0;
   var freed = 0;
   var failed = 0;
   final removedHashes = <String>{};
-  for (var i = 0; i < target && i < entries.length; i++) {
-    final f = entries[i];
+  for (var i = 0; i < target && i < expired.length; i++) {
+    final f = expired[i];
     final name = f.uri.pathSegments.last;
     if (name.length <= 4) continue;
     final hash = name.substring(0, name.length - 4);
@@ -748,12 +805,16 @@ Future<void> handleDbSearchImageCacheClear(HttpRequest req) async {
       }
     }
   } catch (_) {}
-  logp('🗑️ 清理搜索图片登记表 $percent%：删除 $removedEntries/$total 条、'
-      '释放 $freed 字节、内存踢出 $memoryEvicted 条、剩余 $remaining 条');
+  logp('🗑️ 清理过期搜索图片登记 $percent%：过期 $expiredTotal 条（共 $total 条）、'
+      '删除 $removedEntries 条、释放 $freed 字节、内存踢出 $memoryEvicted 条、'
+      '剩余 $remaining 条');
   await jsonResponse(req.response, failed == 0 ? 200 : 500, <String, dynamic>{
     'ok': failed == 0,
     'percent': percent,
     'entryTotal': total,
+    'expiredTotal': expiredTotal,
+    'freshTotal': fresh,
+    'nothingToClear': false,
     'removed': <String, dynamic>{
       'entries': removedEntries,
       'images': 0,

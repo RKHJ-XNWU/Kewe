@@ -10638,8 +10638,9 @@
         el.className = 'dsc-cache-status' + (cls ? ' ' + cls : '');
     }
     // 検索画像「短链登记表」の割合消去：10 / 20 / 50 / 75 / 100 % のワンタップ
-    // と、1〜100 の任意割合（custom）。消えるのは `?h=<hash>` の登記条目だけで、
-    // 画像バイトはローカルに落とさない。
+    // と、1〜100 の任意割合（custom）。消えるのは `?h=<hash>` の「期限切れ」
+    // （7 日以上アクセスがない）登記条目だけで、期限内の条目はどの割合を選んでも
+    // 消えない。画像バイトはローカルに落とさない。
     // ★ 割合ボタンは 5 個を 1 行の等幅グリッドに並べる（100% だけが 2 行目に
     //   落ちて孤立するのを防ぐ）。ボタンは枠＋塗りで「押せるボタン」に見せ、
     //   中の塗りは --fill の割合ぶんだけ左から伸びる（10% はうっすら →
@@ -10661,7 +10662,7 @@
         ov.id = 'dscImgCacheClearOverlay';
         ov.innerHTML = '<div class="dsc-modal" role="dialog" aria-modal="true" style="max-width:460px;">' +
             '<div class="dsc-modal-title">🧹 ' + dscT('画像キャッシュを消去') + '</div>' +
-            '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('登録済みの画像リンク（短縮ハッシュ）を割合で消去します。消した短縮リンクは無効になり、画像は再読み込みできなくなります。画像そのものはローカルに保存されません。') + '</div>' +
+            '<div class="dsc-modal-sub" style="line-height:1.6;">' + dscT('期限切れ（7 日以上アクセスがない）の画像リンクだけを割合で消去します。期限内の画像は消えません。消した短縮リンクは無効になり、画像は再読み込みできなくなります。画像そのものはローカルに保存されません。') + '</div>' +
             '<div class="dsc-imgcache-pcts" role="group" aria-label="' + pctClearLbl + '">' + btns + '</div>' +
             '<div class="dsc-imgcache-custom">' +
             '<input type="number" min="1" max="100" step="1" class="dsc-imgcache-input" id="dscImgCachePctInput" placeholder="' + dscT('割合（1〜100）') + '">' +
@@ -10740,17 +10741,19 @@
                 }
                 var rm = d.removed || {};
                 var removed = Number(rm.entries != null ? rm.entries : rm.total) || 0;
-                var totalBefore = Number(d.entryTotal);
-                if (!isFinite(totalBefore)) totalBefore = removed;
-                if (totalBefore === 0) {
-                    var empty = dscT('画像キャッシュは空です');
-                    toast(empty, 'info');
-                    dscImgCacheStatus(empty, '');
-                } else {
-                    var okMsg = dscT('✅ 画像キャッシュを消去しました：{0}% → 登録 {1}/{2} 件を削除', Number(d.percent) || percent, removed, totalBefore);
-                    toast(okMsg, 'success');
-                    dscImgCacheStatus(okMsg, 'ok');
+                var expiredTotal = Number(d.expiredTotal);
+                if (!isFinite(expiredTotal)) expiredTotal = removed;
+                if (d.nothingToClear === true || removed === 0) {
+                    // 过期（7 天没被访问）的登记一条都没有：不删任何东西，只提示。
+                    var none = dscT('消去できる画像はありません');
+                    toast(none, 'info');
+                    dscImgCacheStatus(none, '');
+                    dscCloseImgCacheDialog();
+                    return;
                 }
+                var okMsg = dscT('✅ 期限切れの画像キャッシュを消去しました：{0}% → 期限切れ登録 {1}/{2} 件を削除', Number(d.percent) || percent, removed, expiredTotal);
+                toast(okMsg, 'success');
+                dscImgCacheStatus(okMsg, 'ok');
                 dscReloadRenderedSearchImages();
                 dscCloseImgCacheDialog();
             })

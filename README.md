@@ -28,6 +28,27 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 默认视频模型 ID 为 `doubao-seedance-2-6-261215`，也可在豆包设置中切换模型。请在方舟控制台确认账号已开通对应模型及地域，并配置有效的 Ark API Key。方舟异步生成会受模型可用性、输入媒体规格、内容审核、额度、网络和上游服务状态影响；Kewe 会报告上游错误，无法保证每个请求都生成成功。
 
+## 最新源码同步（2026-12-31 · 图片缓存清理只清过期条目：7 天没访问才算过期，没过期的一张不删）
+
+### 清理图片缓存改为「只清过期」—— 10% / 20% / 50% / 75% / 100% 与自定义比例都一样
+
+- 规则（用户 2026-12-31）：用户清理缓存时，只清理过期的图片，没过期的不要清理；对任何比例（10 / 20 / 50 / 75 / 100 与自定义 1~100）都有效；没有可清理的就不清理，并触发提示文案「没有可清理的图片」；六语文案同步。
+- 过期的定义：`search_image_cache/<hash>.url` 的 mtime（`_touchSearchImageEntry` 每次出图 / 304 都会刷新 = 上次访问时间）距今 ≥ `_searchImageEntryTtl`（7 天，与上游临时直链「7 天过期」对齐）才算过期。
+- 后端 `lib/src/doubao_search.dart`：
+  - 新增 `_searchImageEntryTtl = Duration(days: 7)`；`_touchSearchImageEntry()` 注释改为「mtime = 上次访问时间，超过 7 天算过期」。
+  - `handleDbSearchImageCacheClear()`：先按 mtime 把登记条目分成「过期」与「未过期」两组。`expiredTotal == 0` → 一条都不删，直接返回 200 `{"ok":true,"nothingToClear":true,"expiredTotal":0,"freshTotal":N,"removed":{全 0},"remaining":原条目数}`；`expiredTotal > 0` → 只在过期条目里按 mtime 从旧到新删 `ceil(过期条数 × percent / 100)` 条，未过期条目一张都不动。
+  - 响应新增 `expiredTotal` / `freshTotal` / `nothingToClear` 三个字段，原有字段（`ok` / `percent` / `entryTotal` / `removed` / `freedBytes` / `memoryEvicted` / `failed` / `remaining` / `remainingEntries`）全部保留。
+  - 日志：有删除时 `🗑️ 清理过期搜索图片登记 10%：过期 3 条（共 8 条）、删除 1 条、释放 X 字节、内存踢出 Y 条、剩余 Z 条`；没有过期时 `🗑️ 清理搜索图片登记表 10%：没有过期条目（共 8 条，未过期 8 条），不清理`。
+- 前端 `deepseek-chat.js` `dscRunImgCacheClear()`：
+  - 返回 `nothingToClear: true`（或 `removed === 0`）→ 不删任何东西、不重刷页面已渲染图片（`dscReloadRenderedSearchImages()` 不调用），toast「没有可清理的图片」（`dscT('消去できる画像はありません')`），状态行同步，关闭弹窗。
+  - 清理成功 → toast「✅ 已清理过期的图片缓存：{0}% → 删除过期登记 {1}/{2} 条」（{1}=本次删除数，{2}=过期总数），随后照旧重刷已渲染图片。
+  - 弹窗说明改为「期限切れ（7 日以上アクセスがない）の画像リンクだけを割合で消去します。期限内の画像は消えません。…」。
+- 六语文案 `i18n/locales/dsc-doubao.js`（zh / ja / en / ko / ru / fr 各 4 条同步）：
+  - 新增 `消去できる画像はありません`（zh：没有可清理的图片）；原 `画像キャッシュは空です` 一行原位替换为此键。
+  - 改写弹窗说明、成功提示（`✅ 期限切れの画像キャッシュを消去しました：{0}% → 期限切れ登録 {1}/{2} 件を削除`）、`#dscImgCacheNote` 注记。
+- `index.html`：`#dscImgCacheNote` 文案改为「割合を選んで消去しても、消えるのは期限切れ（7 日以上アクセスがない）の登録だけで、期限内の画像は残ります。」；`i18n/locales/dsc-doubao.js` / `deepseek-chat.js` 版本号 → `?v=20261231-expcache1`。
+- 验证：`dart analyze lib/src/doubao_search.dart` → `No issues found!`；`node --check deepseek-chat.js`、`node --check i18n/locales/dsc-doubao.js` 通过；`python3 tools/i18n_audit.py` 全部通过（0 项失败，233 个字面量键 0 缺口）；Node 假 DOM 行为测试 22 项全 PASS（nothingToClear → toast「没有可清理的图片」且不重刷；成功 1/3 提示；HTTP 500 失败提示；六语键与占位符）。未编译、未重启服务器（按项目铁律，源码改动待下次构建 / 重启后生效）。
+
 ## 最新源码同步（2026-12-29 · DeepSeek 维度图片搜索：10～50 条智能变化，模型自主决定条数与补充搜索）
 
 ### DeepSeek 图搜图 / 文搜图单次最多 50 条、最少 10 条；条数由随机函数与模型共同决定
