@@ -866,6 +866,22 @@ String _dbArkConfiguredTosAccessKey(DbVideoArkConfig cfg) =>
         : (getEnv('TOS_ACCESS_KEY') ?? getEnv('VOLC_TOS_ACCESS_KEY') ?? '')
             .trim();
 
+String dbArkTosDeleteCredential({
+  required String configuredValue,
+  required String environmentValue,
+  String alternateEnvironmentValue = '',
+  bool preferEnvironment = false,
+}) {
+  final environmentCredential =
+      environmentValue.trim().isNotEmpty
+          ? environmentValue.trim()
+          : alternateEnvironmentValue.trim();
+  if (preferEnvironment) return environmentCredential;
+  return environmentCredential.isNotEmpty
+      ? environmentCredential
+      : configuredValue.trim();
+}
+
 String _dbArkConfiguredTosSecretKey(DbVideoArkConfig cfg) =>
     cfg.tosSecretKey.trim().isNotEmpty
         ? cfg.tosSecretKey.trim()
@@ -1404,9 +1420,30 @@ Future<Map<String, dynamic>> dbArkDeleteTosDerivedFolder({
       code: 'tos_delete_config',
     );
   }
-  final accessKey = _dbArkConfiguredTosAccessKey(cfg);
-  final secretKey = _dbArkConfiguredTosSecretKey(cfg);
-  final sessionToken = _dbArkConfiguredTosSessionToken(cfg);
+  final environmentAccessKey =
+      getEnv('TOS_ACCESS_KEY') ?? getEnv('VOLC_TOS_ACCESS_KEY') ?? '';
+  final environmentSecretKey =
+      getEnv('TOS_SECRET_KEY') ?? getEnv('VOLC_TOS_SECRET_KEY') ?? '';
+  final environmentSessionToken =
+      getEnv('TOS_SESSION_TOKEN') ?? getEnv('VOLC_TOS_SESSION_TOKEN') ?? '';
+  final useEnvironmentCredentials = environmentAccessKey.trim().isNotEmpty ||
+      environmentSecretKey.trim().isNotEmpty;
+  final accessKey = dbArkTosDeleteCredential(
+    configuredValue: cfg.tosAccessKey,
+    environmentValue: environmentAccessKey,
+    preferEnvironment: useEnvironmentCredentials,
+  );
+  final secretKey = dbArkTosDeleteCredential(
+    configuredValue: cfg.tosSecretKey,
+    environmentValue: environmentSecretKey,
+    preferEnvironment: useEnvironmentCredentials,
+  );
+  final sessionToken = dbArkTosDeleteCredential(
+    configuredValue: cfg.tosSessionToken,
+    environmentValue: environmentSessionToken,
+    alternateEnvironmentValue: getEnv('VOLC_TOS_SESSION_TOKEN') ?? '',
+    preferEnvironment: useEnvironmentCredentials,
+  );
   if (accessKey.isEmpty || secretKey.isEmpty) {
     throw DbVideoArkException(
       '未配置 TOS AccessKey/SecretKey',
@@ -1423,72 +1460,79 @@ Future<Map<String, dynamic>> dbArkDeleteTosDerivedFolder({
   final region =
       cfg.tosRegion.trim().isEmpty ? 'cn-beijing' : cfg.tosRegion.trim();
   final host = '$bucket.$endpoint';
-  final keys = <String>{};
-  var continuationToken = '';
-  final seenTokens = <String>{};
-  while (true) {
-    final params = <String, String>{
-      'list-type': '2',
-      'max-keys': '1000',
-      'prefix': objectPrefix,
-      if (continuationToken.isNotEmpty)
-        'continuation-token': continuationToken,
-    };
-    final canonicalQuery = dbArkTosCanonicalQuery(params);
-    final uri = Uri.parse('https://$host/?$canonicalQuery');
-    final headers = dbArkTosSignHeaders(
-      accessKey: accessKey,
-      secretKey: secretKey,
-      region: region,
-      uri: uri,
-      canonicalQuery: canonicalQuery,
-      now: DateTime.now().toUtc(),
-      sessionToken: sessionToken,
-    );
-    final request = await globalHTTPClient
-        .openUrl('GET', uri)
-        .timeout(const Duration(seconds: 30));
-    headers.forEach(request.headers.set);
-    final response = await request.close().timeout(const Duration(seconds: 30));
-    final bytes = <int>[];
-    await for (final chunk in response.timeout(const Duration(seconds: 30))) {
-      bytes.addAll(chunk);
-    }
-    final body = utf8.decode(bytes, allowMalformed: true);
-    if (response.statusCode != 200) {
-      final detail = dbArkTosErrorDetail(body, <String, String>{
-        'x-tos-request-id': response.headers.value('x-tos-request-id') ?? '',
-        'x-tos-id-2': response.headers.value('x-tos-id-2') ?? '',
-      });
-      throw DbVideoArkException(
-        '列出待删除 TOS 对象失败（HTTP ${response.statusCode}'
-        '${detail.isEmpty ? '' : '：$detail'}）',
-        code: 'tos_delete_list_failed',
+  Future<Set<String>> listObjects() async {
+    final keys = <String>{};
+    var continuationToken = '';
+    final seenTokens = <String>{};
+    while (true) {
+      final params = <String, String>{
+        'list-type': '2',
+        'max-keys': '1000',
+        'prefix': objectPrefix,
+        if (continuationToken.isNotEmpty)
+          'continuation-token': continuationToken,
+      };
+      final canonicalQuery = dbArkTosCanonicalQuery(params);
+      final uri = Uri.parse('https://$host/?$canonicalQuery');
+      final headers = dbArkTosSignHeaders(
+        accessKey: accessKey,
+        secretKey: secretKey,
+        region: region,
+        uri: uri,
+        canonicalQuery: canonicalQuery,
+        now: DateTime.now().toUtc(),
+        sessionToken: sessionToken,
       );
-    }
-    final page = _dbArkParseTosObjectsPage(body);
-    for (final key in page.keys) {
-      if (!key.startsWith(objectPrefix)) {
+      final request = await globalHTTPClient
+          .openUrl('GET', uri)
+          .timeout(const Duration(seconds: 30));
+      headers.forEach(request.headers.set);
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+        bytes.addAll(chunk);
+      }
+      final body = utf8.decode(bytes, allowMalformed: true);
+      if (response.statusCode != 200) {
+        final detail = dbArkTosErrorDetail(body, <String, String>{
+          'x-tos-request-id': response.headers.value('x-tos-request-id') ?? '',
+          'x-tos-id-2': response.headers.value('x-tos-id-2') ?? '',
+        });
         throw DbVideoArkException(
-          'TOS 列表返回了删除范围以外的对象，已停止以保护其他文件',
-          code: 'tos_delete_scope_mismatch',
+          '列出 TOS 对象失败（HTTP ${response.statusCode}'
+          '${detail.isEmpty ? '' : '：$detail'}）',
+          code: 'tos_delete_list_failed',
         );
       }
-      if (_dbArkTosKeyHasDotSegment(key)) {
+      final page = _dbArkParseTosObjectsPage(body);
+      for (final key in page.keys) {
+        if (!key.startsWith(objectPrefix)) {
+          throw DbVideoArkException(
+            'TOS 列表返回了删除范围以外的对象，已停止以保护其他文件',
+            code: 'tos_delete_scope_mismatch',
+          );
+        }
+        if (_dbArkTosKeyHasDotSegment(key)) {
+          throw DbVideoArkException(
+            'TOS 对象键包含路径跳转片段，已停止以保护其他对象',
+            code: 'tos_delete_scope_mismatch',
+          );
+        }
+        keys.add(key);
+      }
+      if (!page.isTruncated) return keys;
+      final next = page.nextContinuationToken;
+      if (next.isEmpty || !seenTokens.add(next)) {
         throw DbVideoArkException(
-          'TOS 对象键包含路径跳转片段，已停止以保护其他对象',
-          code: 'tos_delete_scope_mismatch',
+          'TOS 对象列表分页游标无效',
+          code: 'tos_delete_cursor',
         );
       }
-      keys.add(key);
+      continuationToken = next;
     }
-    if (!page.isTruncated) break;
-    final next = page.nextContinuationToken;
-    if (next.isEmpty || !seenTokens.add(next)) {
-      throw DbVideoArkException('TOS 对象列表分页游标无效', code: 'tos_delete_cursor');
-    }
-    continuationToken = next;
   }
+
+  final keys = await listObjects();
 
   var deleted = 0;
   for (final key in keys) {
@@ -1538,12 +1582,21 @@ Future<Map<String, dynamic>> dbArkDeleteTosDerivedFolder({
       );
     }
   }
+  final remaining = await listObjects();
+  if (remaining.isNotEmpty) {
+    throw DbVideoArkException(
+      'TOS 删除请求已处理，但复查仍有 ${remaining.length} 个对象未消失：'
+      '${remaining.first}',
+      code: 'tos_delete_verification_failed',
+    );
+  }
   return <String, dynamic>{
     'success': true,
     'fileId': fileId,
     'objectPrefix': objectPrefix,
     'objectsFound': keys.length,
     'objectsDeleted': deleted,
+    'objectsRemaining': 0,
   };
 }
 

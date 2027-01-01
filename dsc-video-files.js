@@ -10,7 +10,8 @@
             successPurge:'Ark 已确认上传文件删除', successAbsent:'Ark 中已无此文件，已清理本地记录', failed:'操作失败', unknown:'未知', active:'已就绪',
             processing:'处理中', failedStatus:'失败', queryFailed:'查询失败', notFound:'方舟列表中未找到', missingHint:'方舟中已不存在此文件，可能已过期、已删除，或属于其他项目/Key。', recordOnly:'仅本地记录', noKey:'请先配置方舟 Ark API Key',
             model:'预处理模型', fps:'抽帧', created:'创建时间', listFallback:'Ark 列表接口不可用，当前显示本地登记数据。',
-            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录', tosHelp:'Ark File 列表不会枚举 TOS 对象。要直接查找 ark_processed/ 下的历史目录，请配置具有该 Bucket 只读 ListBucket 权限的 TOS AccessKey/SecretKey；临时 STS 凭据还要填写 Security Token。凭据将加密保存在当前账号数据中。',
+            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录',
+            tosHelp:'Ark File 列表不会枚举 TOS 对象。查询凭据需要 ListBucket 权限并会加密保存在当前账号数据中；删除优先使用 Termux .env 中的 TOS_ACCESS_KEY/TOS_SECRET_KEY（可选 TOS_SESSION_TOKEN），且需要 ListBucket 和 DeleteObject 权限。',
             tosFolderNoDelete:'这是从 TOS 目录发现的对象。彻底删除会递归删除该目录下的全部 TOS 对象，不会删除原始视频或 Ark 文件记录。',
             tosDelete:'彻底删除 TOS 目录', confirmTosDelete:'不可恢复地删除 TOS 目录及其中的全部对象？仅删除 ark_processed/{0}/，不会删除原始视频或 Ark 文件记录。',
             successTosDelete:'TOS 目录已彻底删除：{0} 个对象', successTosAlreadyAbsent:'该 TOS 目录中没有剩余对象。',
@@ -44,7 +45,8 @@
             processing:'Processing', failedStatus:'Failed', queryFailed:'Query failed', notFound:'Not found in Ark listing', recordOnly:'Local record only', noKey:'Configure the Ark API Key first',
             missingHint:'This file is absent from Ark. It may have expired, been deleted, or belong to another project/key.',
             model:'Preprocess model', fps:'Sampling', created:'Created', listFallback:'Ark listing is unavailable; showing local records.',
-            registryEmpty:'The local registry is empty. TOS derived folder: ', tosFolder:'TOS folder', tosHelp:'Ark Files listing does not enumerate TOS objects. To discover existing ark_processed/ folders, configure a TOS AccessKey/SecretKey with read-only List access to this bucket. Credentials are encrypted in this account’s data.',
+            registryEmpty:'The local registry is empty. TOS derived folder: ', tosFolder:'TOS folder',
+            tosHelp:'Ark Files listing does not enumerate TOS objects. Listing credentials are encrypted in this account and need ListBucket access. Deletion prefers TOS_ACCESS_KEY/TOS_SECRET_KEY (optional TOS_SESSION_TOKEN) from the Termux .env file and requires both ListBucket and DeleteObject access.',
             tosFolderNoDelete:'Discovered in TOS. Permanent deletion recursively removes every object in this folder, but does not delete the source video or Ark file record.',
             tosDelete:'Permanently delete TOS folder', confirmTosDelete:'Permanently delete this TOS folder and every object inside it? Only ark_processed/{0}/ is targeted; the source video and Ark file record are not deleted.',
             successTosDelete:'TOS folder permanently deleted: {0} objects', successTosAlreadyAbsent:'No objects remain in this TOS folder.',
@@ -366,12 +368,15 @@
             });
             var data = await res.json();
             if (!res.ok) throw new Error(data.error || c('failed'));
+            if (data.success !== true || data.objectsRemaining !== 0) {
+                throw new Error(data.error || c('failed'));
+            }
             showToast(data.objectsDeleted
                 ? fmt(c('successTosDelete'), data.objectsDeleted)
                 : c('successTosAlreadyAbsent'), false);
             await refresh();
         } catch (e) {
-            showToast(c('failed'), true);
+            showToast(e.message || c('failed'), true);
             button.disabled = false;
             button.textContent = old;
         }
