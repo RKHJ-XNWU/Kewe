@@ -903,29 +903,26 @@ String _dbArkTosResponsePreview(String body) {
       : '${compact.substring(0, 240)}…';
 }
 
-List<Map<String, String>> dbArkParseTosDerivedFolders(
-  String body, {
+class _DbArkTosListPage {
+  final List<Map<String, String>> folders;
+  final bool isTruncated;
+  final String nextContinuationToken;
+
+  const _DbArkTosListPage({
+    required this.folders,
+    required this.isTruncated,
+    required this.nextContinuationToken,
+  });
+}
+
+List<Map<String, String>> _dbArkTosFoldersFromPrefixes(
+  Iterable<String> prefixes, {
   required String bucket,
-  required String prefix,
+  required String normalizedPrefix,
 }) {
-  if (!RegExp(
-    r'<(?:[A-Za-z0-9_.-]+:)?ListBucketResult(?:\s[^>]*)?>',
-  ).hasMatch(body)) {
-    throw DbVideoArkException(
-      'TOS 列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
-      code: 'tos_list_invalid',
-    );
-  }
-  var normalizedPrefix = prefix.trim();
-  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
-  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
   final root = '${normalizedPrefix}ark_processed/';
   final folders = <String, Map<String, String>>{};
-  for (final match in RegExp(
-    r'<(?:[A-Za-z0-9_.-]+:)?CommonPrefixes(?:\s[^>]*)?>'
-    r'([\s\S]*?)</(?:[A-Za-z0-9_.-]+:)?CommonPrefixes>',
-  ).allMatches(body)) {
-    final objectPrefix = _dbArkXmlTag(match.group(1)!, 'Prefix');
+  for (final objectPrefix in prefixes) {
     if (!objectPrefix.startsWith(root) ||
         !objectPrefix.endsWith('/')) {
       continue;
@@ -946,6 +943,122 @@ List<Map<String, String>> dbArkParseTosDerivedFolders(
   return folders.values.toList()
     ..sort((a, b) => a['fileId']!.compareTo(b['fileId']!));
 }
+
+_DbArkTosListPage _dbArkParseTosListPage(
+  String body, {
+  required String bucket,
+  required String prefix,
+}) {
+  var normalizedPrefix = prefix.trim();
+  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
+  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+
+  final trimmed = body.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      throw DbVideoArkException(
+        'TOS 列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
+        code: 'tos_list_invalid',
+      );
+    }
+    if (decoded is! Map) {
+      throw DbVideoArkException(
+        'TOS 列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
+        code: 'tos_list_invalid',
+      );
+    }
+    final response = Map<String, dynamic>.from(decoded);
+    final rawPrefixes = response['CommonPrefixes'];
+    if (rawPrefixes != null && rawPrefixes is! List) {
+      throw DbVideoArkException(
+        'TOS 列表响应中的 CommonPrefixes 格式无效',
+        code: 'tos_list_invalid',
+      );
+    }
+    final prefixes = <String>[];
+    for (final rawPrefix in (rawPrefixes as List? ?? const <dynamic>[])) {
+      if (rawPrefix is! Map || rawPrefix['Prefix'] is! String) {
+        throw DbVideoArkException(
+          'TOS 列表响应包含无效的 CommonPrefixes 项',
+          code: 'tos_list_invalid',
+        );
+      }
+      prefixes.add(rawPrefix['Prefix'] as String);
+    }
+    final truncatedValue = response['IsTruncated'];
+    if (truncatedValue != null && truncatedValue is! bool) {
+      throw DbVideoArkException(
+        'TOS 列表响应中的 IsTruncated 格式无效',
+        code: 'tos_list_invalid',
+      );
+    }
+    final tokenValue = response['NextContinuationToken'];
+    if (tokenValue != null && tokenValue is! String) {
+      throw DbVideoArkException(
+        'TOS 列表响应中的 NextContinuationToken 格式无效',
+        code: 'tos_list_invalid',
+      );
+    }
+    if (rawPrefixes == null &&
+        !response.containsKey('Name') &&
+        !response.containsKey('Prefix') &&
+        !response.containsKey('KeyCount') &&
+        !response.containsKey('IsTruncated')) {
+      throw DbVideoArkException(
+        'TOS 列表响应缺少对象列表字段',
+        code: 'tos_list_invalid',
+      );
+    }
+    return _DbArkTosListPage(
+      folders: _dbArkTosFoldersFromPrefixes(
+        prefixes,
+        bucket: bucket,
+        normalizedPrefix: normalizedPrefix,
+      ),
+      isTruncated: truncatedValue == true,
+      nextContinuationToken: tokenValue as String? ?? '',
+    );
+  }
+
+  if (!RegExp(
+    r'<(?:[A-Za-z0-9_.-]+:)?ListBucketResult(?:\s[^>]*)?>',
+  ).hasMatch(body)) {
+    throw DbVideoArkException(
+      'TOS 列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
+      code: 'tos_list_invalid',
+    );
+  }
+  final prefixes = <String>[];
+  for (final match in RegExp(
+    r'<(?:[A-Za-z0-9_.-]+:)?CommonPrefixes(?:\s[^>]*)?>'
+    r'([\s\S]*?)</(?:[A-Za-z0-9_.-]+:)?CommonPrefixes>',
+  ).allMatches(body)) {
+    prefixes.add(_dbArkXmlTag(match.group(1)!, 'Prefix'));
+  }
+  return _DbArkTosListPage(
+    folders: _dbArkTosFoldersFromPrefixes(
+      prefixes,
+      bucket: bucket,
+      normalizedPrefix: normalizedPrefix,
+    ),
+    isTruncated: _dbArkXmlTag(body, 'IsTruncated').toLowerCase() == 'true',
+    nextContinuationToken: _dbArkXmlTag(body, 'NextContinuationToken'),
+  );
+}
+
+List<Map<String, String>> dbArkParseTosDerivedFolders(
+  String body, {
+  required String bucket,
+  required String prefix,
+}) =>
+    _dbArkParseTosListPage(
+      body,
+      bucket: bucket,
+      prefix: prefix,
+    ).folders;
 
 String _dbArkTosEncode(String value) =>
     Uri.encodeQueryComponent(value).replaceAll('+', '%20').replaceAll('%7E', '~');
@@ -1140,16 +1253,16 @@ Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
         code: 'tos_list_failed',
       );
     }
-    for (final folder in dbArkParseTosDerivedFolders(
+    final page = _dbArkParseTosListPage(
       body,
       bucket: normalizedBucket,
       prefix: normalizedPrefix,
-    )) {
+    );
+    for (final folder in page.folders) {
       folders[folder['fileId']!] = folder;
     }
-    final truncated = _dbArkXmlTag(body, 'IsTruncated').toLowerCase() == 'true';
-    if (!truncated) break;
-    final next = _dbArkXmlTag(body, 'NextContinuationToken');
+    if (!page.isTruncated) break;
+    final next = page.nextContinuationToken;
     if (next.isEmpty || !seenTokens.add(next)) {
       throw DbVideoArkException(
         'TOS 列表分页游标无效',

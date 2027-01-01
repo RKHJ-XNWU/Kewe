@@ -82,6 +82,34 @@ void main() {
     );
   }
 
+  const tosJson = '''
+{
+  "Name": "large-video-understand-000",
+  "Prefix": "UnderStand_Video/ark_processed/",
+  "KeyCount": 2,
+  "MaxKeys": 1000,
+  "IsTruncated": false,
+  "Delimiter": "/",
+  "CommonPrefixes": [
+    {"Prefix": "UnderStand_Video/ark_processed/file-json123/"},
+    {"Prefix": "UnderStand_Video/ark_processed/file-json456/"},
+    {"Prefix": "UnderStand_Video/ark_processed/file-json123/nested/"}
+  ]
+}
+''';
+  final jsonFolders = dbArkParseTosDerivedFolders(
+    tosJson,
+    bucket: 'large-video-understand-000',
+    prefix: 'UnderStand_Video/',
+  );
+  if (jsonFolders.length != 2 ||
+      jsonFolders[0]['fileId'] != 'file-json123' ||
+      jsonFolders[1]['fileId'] != 'file-json456') {
+    throw StateError(
+      'JSON TOS file ID folders were not parsed correctly: $jsonFolders',
+    );
+  }
+
   try {
     dbArkParseTosDerivedFolders(
       'null',
