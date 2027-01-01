@@ -12,7 +12,8 @@
   3. 空译文
   4. 占位符 {n} 不一致
   5. 代码实际调用的键是否六语齐全
-  6. 同语种内重复键
+  6. 静态 HTML 文案是否有日语源词条
+  7. 同语种内重复键
 
 用法：
   python3 tools/i18n_audit.py            # 全量审计
@@ -22,6 +23,7 @@
 退出码：0 全部通过；1 存在失败项。
 """
 import argparse
+from html.parser import HTMLParser
 import os
 import re
 import sys
@@ -29,6 +31,7 @@ import sys
 LANGS = ['ja', 'zh', 'en', 'ko', 'ru', 'fr']
 NON_SRC = ['zh', 'en', 'ko', 'ru', 'fr']
 KANA = re.compile(r'[\u3040-\u309f\u30a0-\u30fa\u30fc-\u30ff]')
+CJK = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]')
 PH = re.compile(r'\{(\d+)\}')
 ADD_HEAD = re.compile(r"I18N\.add\(\s*['\"]([a-z]{2})['\"]\s*,\s*([`{])")
 
@@ -169,6 +172,63 @@ CALL_RE = re.compile(
 
 
 CALL_SITE = re.compile(r"(?:dscT|I18N\.t|I18N\.tExact)\(")
+HTML_UI_ATTRS = {'placeholder', 'title', 'aria-label', 'alt', 'data-tip',
+                 'label', 'data-placeholder'}
+HTML_SKIP_TAGS = {'script', 'style', 'pre', 'code', 'textarea', 'noscript'}
+
+
+class StaticHtmlCopyParser(HTMLParser):
+    """Collect static UI strings translated by the DOM i18n layer."""
+    def __init__(self, path):
+        super().__init__(convert_charrefs=True)
+        self.path = path
+        self.entries = []
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        skip = tag in HTML_SKIP_TAGS or 'data-no-i18n' in attrs
+        self.stack.append((tag, skip))
+        if 'data-no-i18n' in attrs:
+            return
+        for name in HTML_UI_ATTRS:
+            value = attrs.get(name)
+            if value and CJK.search(value):
+                self.entries.append((value.strip(), self.path, name))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        if any(skip for _tag, skip in self.stack):
+            return
+        value = data.strip()
+        if value and CJK.search(value):
+            self.entries.append((value, self.path, 'text'))
+
+
+def extract_static_html_keys():
+    keys = {}
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames
+                       if d not in ('.git', 'app', 'build', 'node_modules',
+                                    'locales', '.dart_tool', 'data', 'test')]
+        for fn in filenames:
+            if not fn.endswith('.html'):
+                continue
+            path = os.path.join(dirpath, fn)
+            parser = StaticHtmlCopyParser(os.path.relpath(path, ROOT))
+            parser.feed(read_text(path))
+            for key, source, kind in parser.entries:
+                keys.setdefault(key, []).append((source, kind))
+    return keys
 
 
 def extract_used_keys():
@@ -202,6 +262,7 @@ def extract_used_keys():
 def audit(quiet=False, fix_hint=False):
     dicts, dups = load_dicts()
     used, stat = extract_used_keys()
+    html_keys = extract_static_html_keys()
     fails = 0
     print('=' * 60)
     print('Kewe i18n 六语审计')
@@ -285,7 +346,20 @@ def audit(quiet=False, fix_hint=False):
             print('           修法: 在 %s 的 extra 末尾按行格式追加' %
                   '/'.join(miss))
 
-    print('\n[7] 同语种重复键')
+    print('\n[7] 静态 HTML 文案覆盖（文本节点及可翻译属性）')
+    html_holes = [(k, where) for k, where in html_keys.items()
+                  if k not in dicts['ja']]
+    if html_holes:
+        fails += 1
+    print('    文案 %d 个，缺少 ja 源词条 %d 个  %s'
+          % (len(html_keys), len(html_holes),
+             'FAIL' if html_holes else 'OK'))
+    if html_holes and not quiet:
+        for key, where in html_holes[:20]:
+            print('         缺: %s (%s: %s)' %
+                  (key[:60], where[0][0], where[0][1]))
+
+    print('\n[8] 同语种重复键')
     total_dup = 0
     for lg in LANGS:
         total_dup += len(dups[lg])

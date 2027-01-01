@@ -125,7 +125,7 @@
             <aside class="dsc-sidebar" id="dscSidebar">
                 <div class="dsc-sidebar-search">
                     <div class="dsc-search-wrap">
-                        <div id="dscSessionSearch" class="dsc-session-search-input" contenteditable="true" role="searchbox" enterkeyhint="search" aria-label="搜索会话" data-placeholder="搜索会话..." spellcheck="false" autocapitalize="none" autocorrect="off"></div>
+                        <div id="dscSessionSearch" class="dsc-session-search-input" contenteditable="true" role="searchbox" enterkeyhint="search" aria-label="セッションを検索" data-placeholder="セッションを検索..." spellcheck="false" autocapitalize="none" autocorrect="off"></div>
                         <button class="dsc-search-clear" id="dscSessionSearchClear" type="button">✕</button>
                     </div>
                     <label class="dsc-regex-toggle" id="dscRegexToggle">
@@ -266,24 +266,24 @@
             <header class="dsc-video-files-header">
                 <div>
                     <div class="dsc-video-files-eyebrow">Ark · TOS</div>
-                    <h2 id="dscVideoFilesTitle">视频理解文件管理</h2>
+                    <h2 id="dscVideoFilesTitle">動画理解ファイル管理</h2>
                 </div>
                 <div class="dsc-video-files-actions">
-                    <button type="button" class="dsc-video-files-refresh" id="dscVideoFilesRefresh">刷新</button>
-                    <button type="button" class="dsc-video-files-close" id="dscVideoFilesClose" aria-label="关闭">✕</button>
+                    <button type="button" class="dsc-video-files-refresh" id="dscVideoFilesRefresh">更新</button>
+                    <button type="button" class="dsc-video-files-close" id="dscVideoFilesClose" aria-label="閉じる">✕</button>
                 </div>
             </header>
             <main class="dsc-video-files-main">
                 <div class="dsc-video-files-notice" id="dscVideoFilesNotice"></div>
                 <button type="button" class="dsc-video-files-tos-toggle" id="dscVideoFilesTosToggle"
-                    aria-controls="dscVideoFilesTosForm" aria-expanded="false">设置 TOS 查询凭据</button>
+                    aria-controls="dscVideoFilesTosForm" aria-expanded="false">TOS 検索認証情報を設定</button>
                 <form class="dsc-video-files-tos-config" id="dscVideoFilesTosForm" hidden>
                     <p id="dscVideoFilesTosHelp"></p>
                     <label for="dscVideoFilesTosAccessKey">TOS AccessKey</label>
                     <input id="dscVideoFilesTosAccessKey" type="password" autocomplete="off">
                     <label for="dscVideoFilesTosSecretKey">TOS SecretKey</label>
                     <input id="dscVideoFilesTosSecretKey" type="password" autocomplete="new-password">
-                    <label for="dscVideoFilesTosSessionToken">TOS Security Token（临时凭据选填）</label>
+                    <label for="dscVideoFilesTosSessionToken">TOS Security Token（STS の場合は入力）</label>
                     <input id="dscVideoFilesTosSessionToken" type="password" autocomplete="off">
                     <button id="dscVideoFilesTosSave" type="submit"></button>
                 </form>

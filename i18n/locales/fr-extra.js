@@ -605,4 +605,7 @@ I18N.add('fr',`
     この投稿の注目を解除しますか？|Ne plus suivre cette publication ?
     この投稿を非表示にしますか？|Masquer cette publication ?
     この投稿の非表示を解除しますか？|Afficher cette publication ?
+    動画理解ファイル管理|Gestion des fichiers de compréhension vidéo
+    TOS 検索認証情報を設定|Configurer les identifiants TOS
+    TOS Security Token（STS の場合は入力）|TOS Security Token (requis avec des identifiants STS)
 `);

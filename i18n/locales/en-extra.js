@@ -605,4 +605,7 @@ I18N.add('en',`
     この投稿の注目を解除しますか？|Unwatch this post?
     この投稿を非表示にしますか？|Hide this post?
     この投稿の非表示を解除しますか？|Unhide this post?
+    動画理解ファイル管理|Video Understanding File Manager
+    TOS 検索認証情報を設定|Configure TOS listing credentials
+    TOS Security Token（STS の場合は入力）|TOS Security Token (required for STS credentials)
 `);
