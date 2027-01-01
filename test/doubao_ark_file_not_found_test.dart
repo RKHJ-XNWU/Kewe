@@ -142,6 +142,18 @@ void main() {
       '${signedHeaders['Authorization']}',
     );
   }
+  final signedDeleteHeaders = dbArkTosSignHeaders(
+    accessKey: 'delete-test-ak',
+    secretKey: 'delete-test-secret',
+    region: 'cn-north-1',
+    uri: Uri.parse('https://test.tos.com:8080/test.txt'),
+    canonicalQuery: '',
+    now: DateTime.utc(2021, 7, 21, 10, 44, 54),
+    method: 'DELETE',
+  );
+  if (signedDeleteHeaders['Authorization'] == signedHeaders['Authorization']) {
+    throw StateError('TOS DELETE request was signed as GET');
+  }
 
   const expectedQuery =
       'continuation-token=abc%2Fdef&delimiter=%2F&list-type=2&'

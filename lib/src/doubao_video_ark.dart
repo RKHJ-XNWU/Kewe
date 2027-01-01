@@ -1083,6 +1083,7 @@ Map<String, String> dbArkTosSignHeaders({
   required String canonicalQuery,
   required DateTime now,
   String sessionToken = '',
+  String method = 'GET',
 }) {
   final date = '${now.year.toString().padLeft(4, '0')}'
       '${now.month.toString().padLeft(2, '0')}'
@@ -1098,7 +1099,7 @@ Map<String, String> dbArkTosSignHeaders({
   final canonicalHeaders = 'host:${uri.authority}\n'
       'x-tos-date:$timestamp\n'
       '${normalizedSessionToken.isEmpty ? '' : 'x-tos-security-token:$normalizedSessionToken\n'}';
-  final canonicalRequest = 'GET\n${uri.path}\n$canonicalQuery\n'
+  final canonicalRequest = '$method\n${uri.path}\n$canonicalQuery\n'
       '$canonicalHeaders\n$signedHeaders\n$payloadHash';
   final scope = '$date/$region/tos/request';
   final stringToSign = 'TOS4-HMAC-SHA256\n$timestamp\n$scope\n'
@@ -1275,6 +1276,277 @@ Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
     ..sort((a, b) => a['fileId']!.compareTo(b['fileId']!));
 }
 
+class _DbArkTosObjectsPage {
+  final List<String> keys;
+  final bool isTruncated;
+  final String nextContinuationToken;
+
+  const _DbArkTosObjectsPage({
+    required this.keys,
+    required this.isTruncated,
+    required this.nextContinuationToken,
+  });
+}
+
+_DbArkTosObjectsPage _dbArkParseTosObjectsPage(String body) {
+  final trimmed = body.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      throw DbVideoArkException(
+        'TOS 对象删除前的列表响应格式无效',
+        code: 'tos_delete_list_invalid',
+      );
+    }
+    if (decoded is! Map) {
+      throw DbVideoArkException(
+        'TOS 对象删除前的列表响应格式无效',
+        code: 'tos_delete_list_invalid',
+      );
+    }
+    final response = Map<String, dynamic>.from(decoded);
+    final rawContents = response['Contents'];
+    if (rawContents != null && rawContents is! List) {
+      throw DbVideoArkException(
+        'TOS 对象列表 Contents 格式无效',
+        code: 'tos_delete_list_invalid',
+      );
+    }
+    final keys = <String>[];
+    for (final item in rawContents as List? ?? const <dynamic>[]) {
+      if (item is! Map || item['Key'] is! String) {
+        throw DbVideoArkException(
+          'TOS 对象列表包含无效对象键',
+          code: 'tos_delete_list_invalid',
+        );
+      }
+      keys.add(item['Key'] as String);
+    }
+    final truncated = response['IsTruncated'];
+    final token = response['NextContinuationToken'];
+    if (truncated is! bool ||
+        (token != null && token is! String)) {
+      throw DbVideoArkException(
+        'TOS 对象列表分页字段格式无效',
+        code: 'tos_delete_list_invalid',
+      );
+    }
+    return _DbArkTosObjectsPage(
+      keys: keys,
+      isTruncated: truncated == true,
+      nextContinuationToken: token as String? ?? '',
+    );
+  }
+  if (!RegExp(
+    r'<(?:[A-Za-z0-9_.-]+:)?ListBucketResult(?:\s[^>]*)?>',
+  ).hasMatch(body)) {
+    throw DbVideoArkException(
+      'TOS 对象列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
+      code: 'tos_delete_list_invalid',
+    );
+  }
+  final keys = <String>[];
+  for (final match in RegExp(
+    r'<(?:[A-Za-z0-9_.-]+:)?Contents(?:\s[^>]*)?>([\s\S]*?)'
+    r'</(?:[A-Za-z0-9_.-]+:)?Contents>',
+  ).allMatches(body)) {
+    final key = _dbArkXmlTag(match.group(1)!, 'Key');
+    if (key.isEmpty) {
+      throw DbVideoArkException(
+        'TOS 对象列表包含空对象键',
+        code: 'tos_delete_list_invalid',
+      );
+    }
+    keys.add(key);
+  }
+  final truncated = _dbArkXmlTag(body, 'IsTruncated').toLowerCase();
+  if (truncated != 'true' && truncated != 'false') {
+    throw DbVideoArkException(
+      'TOS 对象列表缺少有效的 IsTruncated 分页字段',
+      code: 'tos_delete_list_invalid',
+    );
+  }
+  return _DbArkTosObjectsPage(
+    keys: keys,
+    isTruncated: truncated == 'true',
+    nextContinuationToken: _dbArkXmlTag(body, 'NextContinuationToken'),
+  );
+}
+
+String _dbArkTosObjectPath(String key) => key
+    .split('/')
+    .map(Uri.encodeComponent)
+    .join('/');
+
+bool _dbArkTosKeyHasDotSegment(String key) =>
+    key.split('/').any((segment) => segment == '.' || segment == '..');
+
+Future<Map<String, dynamic>> dbArkDeleteTosDerivedFolder({
+  required String fileId,
+}) async {
+  if (!RegExp(r'^file-[A-Za-z0-9][A-Za-z0-9_-]*$').hasMatch(fileId)) {
+    throw DbVideoArkException('TOS 文件夹 ID 格式无效', code: 'tos_delete_invalid_id');
+  }
+  final cfg = dbVideoArkConfig();
+  final bucket = cfg.tosBucket.trim();
+  var prefix = cfg.tosPrefix.trim();
+  if (bucket.isEmpty) {
+    throw DbVideoArkException('未配置 TOS Bucket', code: 'tos_delete_config');
+  }
+  if (prefix.isEmpty) prefix = 'UnderStand_Video/';
+  if (!prefix.endsWith('/')) prefix = '$prefix/';
+  final objectPrefix = '${prefix}ark_processed/$fileId/';
+  if (objectPrefix.startsWith('/') || _dbArkTosKeyHasDotSegment(objectPrefix)) {
+    throw DbVideoArkException(
+      'TOS 前缀格式无效，拒绝删除以保护其他对象',
+      code: 'tos_delete_config',
+    );
+  }
+  final accessKey = _dbArkConfiguredTosAccessKey(cfg);
+  final secretKey = _dbArkConfiguredTosSecretKey(cfg);
+  final sessionToken = _dbArkConfiguredTosSessionToken(cfg);
+  if (accessKey.isEmpty || secretKey.isEmpty) {
+    throw DbVideoArkException(
+      '未配置 TOS AccessKey/SecretKey',
+      code: 'tos_delete_config',
+    );
+  }
+  final endpoint = cfg.tosEndpoint
+      .trim()
+      .replaceFirst(RegExp(r'^https?://'), '')
+      .replaceAll('/', '');
+  if (endpoint.isEmpty) {
+    throw DbVideoArkException('TOS Endpoint 未配置', code: 'tos_delete_config');
+  }
+  final region =
+      cfg.tosRegion.trim().isEmpty ? 'cn-beijing' : cfg.tosRegion.trim();
+  final host = '$bucket.$endpoint';
+  final keys = <String>{};
+  var continuationToken = '';
+  final seenTokens = <String>{};
+  while (true) {
+    final params = <String, String>{
+      'list-type': '2',
+      'max-keys': '1000',
+      'prefix': objectPrefix,
+      if (continuationToken.isNotEmpty)
+        'continuation-token': continuationToken,
+    };
+    final canonicalQuery = dbArkTosCanonicalQuery(params);
+    final uri = Uri.parse('https://$host/?$canonicalQuery');
+    final headers = dbArkTosSignHeaders(
+      accessKey: accessKey,
+      secretKey: secretKey,
+      region: region,
+      uri: uri,
+      canonicalQuery: canonicalQuery,
+      now: DateTime.now().toUtc(),
+      sessionToken: sessionToken,
+    );
+    final request = await globalHTTPClient
+        .openUrl('GET', uri)
+        .timeout(const Duration(seconds: 30));
+    headers.forEach(request.headers.set);
+    final response = await request.close().timeout(const Duration(seconds: 30));
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+      bytes.addAll(chunk);
+    }
+    final body = utf8.decode(bytes, allowMalformed: true);
+    if (response.statusCode != 200) {
+      final detail = dbArkTosErrorDetail(body, <String, String>{
+        'x-tos-request-id': response.headers.value('x-tos-request-id') ?? '',
+        'x-tos-id-2': response.headers.value('x-tos-id-2') ?? '',
+      });
+      throw DbVideoArkException(
+        '列出待删除 TOS 对象失败（HTTP ${response.statusCode}'
+        '${detail.isEmpty ? '' : '：$detail'}）',
+        code: 'tos_delete_list_failed',
+      );
+    }
+    final page = _dbArkParseTosObjectsPage(body);
+    for (final key in page.keys) {
+      if (!key.startsWith(objectPrefix)) {
+        throw DbVideoArkException(
+          'TOS 列表返回了删除范围以外的对象，已停止以保护其他文件',
+          code: 'tos_delete_scope_mismatch',
+        );
+      }
+      if (_dbArkTosKeyHasDotSegment(key)) {
+        throw DbVideoArkException(
+          'TOS 对象键包含路径跳转片段，已停止以保护其他对象',
+          code: 'tos_delete_scope_mismatch',
+        );
+      }
+      keys.add(key);
+    }
+    if (!page.isTruncated) break;
+    final next = page.nextContinuationToken;
+    if (next.isEmpty || !seenTokens.add(next)) {
+      throw DbVideoArkException('TOS 对象列表分页游标无效', code: 'tos_delete_cursor');
+    }
+    continuationToken = next;
+  }
+
+  var deleted = 0;
+  for (final key in keys) {
+    final uri = Uri.parse('https://$host/${_dbArkTosObjectPath(key)}');
+    final headers = dbArkTosSignHeaders(
+      accessKey: accessKey,
+      secretKey: secretKey,
+      region: region,
+      uri: uri,
+      canonicalQuery: '',
+      now: DateTime.now().toUtc(),
+      sessionToken: sessionToken,
+      method: 'DELETE',
+    );
+    try {
+      final request = await globalHTTPClient
+          .openUrl('DELETE', uri)
+          .timeout(const Duration(seconds: 30));
+      headers.forEach(request.headers.set);
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+        bytes.addAll(chunk);
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final detail = dbArkTosErrorDetail(
+          utf8.decode(bytes, allowMalformed: true),
+          <String, String>{
+            'x-tos-request-id':
+                response.headers.value('x-tos-request-id') ?? '',
+            'x-tos-id-2': response.headers.value('x-tos-id-2') ?? '',
+          },
+        );
+        throw DbVideoArkException(
+          'TOS 删除对象失败（HTTP ${response.statusCode}'
+          '${detail.isEmpty ? '' : '：$detail'}）',
+          code: 'tos_delete_failed',
+        );
+      }
+      deleted++;
+    } catch (e) {
+      throw DbVideoArkException(
+        'TOS 目录删除中断：已删除 $deleted/${keys.length} 个对象；'
+        '失败对象：$key；错误：$e',
+        code: 'tos_delete_partial',
+      );
+    }
+  }
+  return <String, dynamic>{
+    'success': true,
+    'fileId': fileId,
+    'objectPrefix': objectPrefix,
+    'objectsFound': keys.length,
+    'objectsDeleted': deleted,
+  };
+}
+
 List<Map<String, dynamic>> _dbArkManagedFilesFromRegistry({
   required Map<String, Map<String, dynamic>> records,
   required String defaultBucket,
@@ -1327,7 +1599,16 @@ int _dbArkMergeTosFolders(
   var added = 0;
   for (final folder in folders) {
     final id = mStr(folder, 'fileId');
-    if (id.isEmpty || !knownIds.add(id)) continue;
+    if (id.isEmpty) continue;
+    if (!knownIds.add(id)) {
+      for (final item in items) {
+        if (mStr(item, 'fileId') == id) {
+          item['tosDerivedExists'] = true;
+          break;
+        }
+      }
+      continue;
+    }
     items.add(<String, dynamic>{
       'fileId': id,
       'fileName': id,

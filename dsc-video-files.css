@@ -75,4 +75,5 @@
     .dsc-video-files-grid { grid-template-columns: 1fr; }
     .dsc-video-files-uri { grid-template-columns: 1fr; }
     .dsc-video-files-card-actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .dsc-video-files-card-actions [data-delete-tos] { grid-column: 1 / -1; }
 }

@@ -2868,7 +2868,10 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
   final res = req.response;
   final cfg = getDbConfig();
   final apiKey = cfg.apiKey.trim();
-  if (apiKey.isEmpty && req.method != 'GET' && req.method != 'PUT') {
+  if (apiKey.isEmpty &&
+      req.method != 'GET' &&
+      req.method != 'PUT' &&
+      req.method != 'DELETE') {
     await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
     return;
   }
@@ -2920,13 +2923,25 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
       return;
     }
     final purge = mBool(body, 'purge', false);
-    if (purge) {
+    final forceDeleteTos = mBool(body, 'forceDeleteTos', false);
+    if (forceDeleteTos) {
+      final out = await dbArkDeleteTosDerivedFolder(fileId: fileId);
+      await dsJSONOk(res, 200, out);
+    } else if (purge) {
+      if (apiKey.isEmpty) {
+        await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
+        return;
+      }
       final out = await dbArkDeleteManagedFile(
         apiKey: apiKey,
         fileId: fileId,
       );
       await dsJSONOk(res, 200, out);
     } else {
+      if (apiKey.isEmpty) {
+        await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
+        return;
+      }
       dbArkRemoveManagedRecord(fileId);
       await dsJSONOk(res, 200, <String, dynamic>{
         'success': true,

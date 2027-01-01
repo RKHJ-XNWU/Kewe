@@ -11,7 +11,9 @@
             processing:'处理中', failedStatus:'失败', queryFailed:'查询失败', notFound:'方舟列表中未找到', missingHint:'方舟中已不存在此文件，可能已过期、已删除，或属于其他项目/Key。', recordOnly:'仅本地记录', noKey:'请先配置方舟 Ark API Key',
             model:'预处理模型', fps:'抽帧', created:'创建时间', listFallback:'Ark 列表接口不可用，当前显示本地登记数据。',
             registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录', tosHelp:'Ark File 列表不会枚举 TOS 对象。要直接查找 ark_processed/ 下的历史目录，请配置具有该 Bucket 只读 ListBucket 权限的 TOS AccessKey/SecretKey；临时 STS 凭据还要填写 Security Token。凭据将加密保存在当前账号数据中。',
-            tosFolderNoDelete:'这是从 TOS 目录发现的对象，不是 Ark 文件列表记录。当前仅支持删除 Ark 文件或本地记录，不会假称已彻底删除 TOS 目录。',
+            tosFolderNoDelete:'这是从 TOS 目录发现的对象。彻底删除会递归删除该目录下的全部 TOS 对象，不会删除原始视频或 Ark 文件记录。',
+            tosDelete:'彻底删除 TOS 目录', confirmTosDelete:'不可恢复地删除 TOS 目录及其中的全部对象？仅删除 ark_processed/{0}/，不会删除原始视频或 Ark 文件记录。',
+            successTosDelete:'TOS 目录已彻底删除：{0} 个对象', successTosAlreadyAbsent:'该 TOS 目录中没有剩余对象。',
             listingErrorLabel:'Ark 列表查询详情：',
             tosConfigure:'设置 TOS 查询凭据', tosChange:'修改 TOS 查询凭据', tosCollapse:'收起凭据输入',
             tosSave:'保存凭据并查询', tosConfigured:'TOS 对象枚举凭据已配置。', tosMissing:'未配置 TOS List 凭据，因此只能显示本地记录，无法发现没有本地登记的旧 TOS 文件夹。',
@@ -27,7 +29,9 @@
             missingHint:'Ark にこのファイルはありません。期限切れ、削除済み、または別のプロジェクト/キーに属する可能性があります。',
             model:'前処理モデル', fps:'フレーム抽出', created:'作成日時', listFallback:'Ark 一覧 API を利用できないため、ローカル登録データを表示しています。',
             registryEmpty:'ローカル登録が空です。TOS 派生ディレクトリ：', tosFolder:'TOS オブジェクト', tosHelp:'Ark File 一覧では TOS オブジェクトを列挙できません。過去の ark_processed/ フォルダーを検索するには、Bucket の読み取り専用 List 権限を持つ TOS AccessKey/SecretKey を設定してください。現在のアカウントデータに暗号化して保存します。',
-            tosFolderNoDelete:'これは TOS 一覧で見つかったフォルダーで、Ark ファイル一覧の記録ではありません。現バージョンでは TOS フォルダー全体の完全削除に対応していません。',
+            tosFolderNoDelete:'TOS で見つかったオブジェクトです。完全削除するとこのフォルダー内の TOS オブジェクトをすべて削除します。元動画や Ark ファイル記録は削除しません。',
+            tosDelete:'TOS フォルダーを完全削除', confirmTosDelete:'TOS フォルダーとその中のすべてのオブジェクトを復元できない形で削除しますか？ark_processed/{0}/ のみが対象で、元動画や Ark ファイル記録は削除しません。',
+            successTosDelete:'TOS フォルダーを完全削除しました：{0} オブジェクト', successTosAlreadyAbsent:'この TOS フォルダーにオブジェクトは残っていません。',
             listingErrorLabel:'Ark 一覧の詳細：',
             tosConfigure:'TOS 検索認証情報を設定', tosChange:'TOS 検索認証情報を変更', tosCollapse:'認証情報入力を閉じる',
             tosSave:'認証情報を保存して検索', tosConfigured:'TOS オブジェクト検索用認証情報が設定済みです。', tosMissing:'TOS List 認証情報がないため、ローカル記録のみ表示します。',
@@ -43,7 +47,9 @@
             missingHint:'This file is absent from Ark. It may have expired, been deleted, or belong to another project/key.',
             model:'Preprocess model', fps:'Sampling', created:'Created', listFallback:'Ark listing is unavailable; showing local records.',
             registryEmpty:'The local registry is empty. TOS derived folder: ', tosFolder:'TOS folder', tosHelp:'Ark Files listing does not enumerate TOS objects. To discover existing ark_processed/ folders, configure a TOS AccessKey/SecretKey with read-only List access to this bucket. Credentials are encrypted in this account’s data.',
-            tosFolderNoDelete:'Discovered from TOS, not an Ark Files record. This version cannot permanently delete the TOS folder.',
+            tosFolderNoDelete:'Discovered in TOS. Permanent deletion recursively removes every object in this folder, but does not delete the source video or Ark file record.',
+            tosDelete:'Permanently delete TOS folder', confirmTosDelete:'Permanently delete this TOS folder and every object inside it? Only ark_processed/{0}/ is targeted; the source video and Ark file record are not deleted.',
+            successTosDelete:'TOS folder permanently deleted: {0} objects', successTosAlreadyAbsent:'No objects remain in this TOS folder.',
             listingErrorLabel:'Ark listing details: ',
             tosConfigure:'Configure TOS listing credentials', tosChange:'Change TOS listing credentials', tosCollapse:'Hide credential fields',
             tosSave:'Save credentials and search', tosConfigured:'TOS object listing credentials are configured.', tosMissing:'TOS List credentials are missing; only local records can be shown.',
@@ -59,7 +65,9 @@
             missingHint:'Ce fichier est absent d’Ark. Il a peut-être expiré, été supprimé ou appartient à un autre projet/une autre clé.',
             model:'Modèle de prétraitement', fps:'Échantillonnage', created:'Créé', listFallback:'La liste Ark est indisponible ; affichage des enregistrements locaux.',
             registryEmpty:'Le registre local est vide. Dossier TOS dérivé : ', tosFolder:'Dossier TOS', tosHelp:'La liste Ark ne répertorie pas les objets TOS. Pour découvrir les anciens dossiers ark_processed/, configurez une paire TOS AccessKey/SecretKey avec un accès List en lecture seule au bucket. Les identifiants sont chiffrés dans les données du compte.',
-            tosFolderNoDelete:'Découvert dans TOS, et non dans la liste Ark Files. Cette version ne peut pas supprimer définitivement le dossier TOS.',
+            tosFolderNoDelete:'Découvert dans TOS. La suppression définitive retire récursivement tous les objets de ce dossier, sans supprimer la vidéo source ni l’enregistrement Ark.',
+            tosDelete:'Supprimer définitivement le dossier TOS', confirmTosDelete:'Supprimer définitivement ce dossier TOS et tous ses objets ? Seul ark_processed/{0}/ sera ciblé ; la vidéo source et l’enregistrement Ark seront conservés.',
+            successTosDelete:'Dossier TOS supprimé : {0} objets', successTosAlreadyAbsent:'Aucun objet ne reste dans ce dossier TOS.',
             listingErrorLabel:'Détails de la liste Ark : ',
             tosConfigure:'Configurer les identifiants TOS', tosChange:'Modifier les identifiants TOS', tosCollapse:'Masquer les champs',
             tosSave:'Enregistrer et rechercher', tosConfigured:'Les identifiants de liste TOS sont configurés.', tosMissing:'Identifiants TOS List manquants ; seuls les enregistrements locaux sont visibles.',
@@ -75,7 +83,9 @@
             missingHint:'Файл отсутствует в Ark. Возможно, срок хранения истёк, файл удалён или он относится к другому проекту/ключу.',
             model:'Модель предобработки', fps:'Частота кадров', created:'Создано', listFallback:'Список Ark недоступен; показаны локальные записи.',
             registryEmpty:'Локальный реестр пуст. Производный каталог TOS: ', tosFolder:'Каталог TOS', tosHelp:'Список Ark не перечисляет объекты TOS. Чтобы найти старые папки ark_processed/, настройте TOS AccessKey/SecretKey с правом List только для чтения этого Bucket. Ключи будут сохранены в данных аккаунта в зашифрованном виде.',
-            tosFolderNoDelete:'Найдено в TOS, а не в списке Ark Files. Эта версия не поддерживает полное удаление папки TOS.',
+            tosFolderNoDelete:'Объект найден в TOS. Полное удаление рекурсивно удалит все объекты в этой папке, но не исходное видео и не запись Ark.',
+            tosDelete:'Полностью удалить папку TOS', confirmTosDelete:'Безвозвратно удалить папку TOS и все объекты в ней? Удаляется только ark_processed/{0}/; исходное видео и запись Ark сохраняются.',
+            successTosDelete:'Папка TOS полностью удалена: объектов — {0}', successTosAlreadyAbsent:'В этой папке TOS объектов не осталось.',
             listingErrorLabel:'Подробности списка Ark: ',
             tosConfigure:'Настроить ключи TOS', tosChange:'Изменить ключи TOS', tosCollapse:'Скрыть поля ключей',
             tosSave:'Сохранить ключи и искать', tosConfigured:'Ключи для списка TOS настроены.', tosMissing:'Нет ключей TOS List; доступны только локальные записи.',
@@ -91,7 +101,9 @@
             missingHint:'Ark에 파일이 없습니다. 만료되었거나 삭제되었거나 다른 프로젝트/키에 속할 수 있습니다.',
             model:'전처리 모델', fps:'프레임 추출', created:'생성 시간', listFallback:'Ark 목록을 사용할 수 없어 로컬 기록을 표시합니다.',
             registryEmpty:'로컬 등록 기록이 없습니다. TOS 파생 폴더: ', tosFolder:'TOS 폴더', tosHelp:'Ark 파일 목록은 TOS 개체를 나열하지 않습니다. 기존 ark_processed/ 폴더를 검색하려면 이 버킷에 대한 읽기 전용 List 권한이 있는 TOS AccessKey/SecretKey를 설정하세요. 현재 계정 데이터에 암호화해 저장합니다.',
-            tosFolderNoDelete:'TOS 목록에서 발견된 폴더이며 Ark Files 목록의 기록이 아닙니다. 현재 버전은 TOS 폴더 완전 삭제를 지원하지 않습니다.',
+            tosFolderNoDelete:'TOS에서 발견된 객체입니다. 완전히 삭제하면 이 폴더의 모든 TOS 객체를 재귀적으로 삭제하며 원본 동영상과 Ark 파일 기록은 삭제하지 않습니다.',
+            tosDelete:'TOS 폴더 완전 삭제', confirmTosDelete:'TOS 폴더와 내부의 모든 객체를 복구할 수 없게 삭제할까요? ark_processed/{0}/만 대상이며 원본 동영상과 Ark 파일 기록은 유지됩니다.',
+            successTosDelete:'TOS 폴더 완전 삭제 완료: 객체 {0}개', successTosAlreadyAbsent:'이 TOS 폴더에 남은 객체가 없습니다.',
             listingErrorLabel:'Ark 목록 세부 정보: ',
             tosConfigure:'TOS 조회 키 설정', tosChange:'TOS 조회 키 변경', tosCollapse:'키 입력란 숨기기',
             tosSave:'저장하고 검색', tosConfigured:'TOS 목록 조회 키가 설정되었습니다.', tosMissing:'TOS List 키가 없어 로컬 기록만 표시할 수 있습니다.',
@@ -233,14 +245,20 @@
                     escapeHtml(item.derivedUri || c('recordOnly')) + '</code></div>' +
                 (item.missing || item.error ? '<div class="dsc-video-files-error">' +
                     escapeHtml(item.missing ? c('missingHint') : item.error) + '</div>' : '') +
-                (item.tosDiscovered
+                (item.tosDiscovered || item.tosDerivedExists
                     ? '<div class="dsc-video-files-error">' + escapeHtml(c('tosFolderNoDelete')) + '</div>'
-                    : '<div class="dsc-video-files-card-actions">' +
-                    '<button type="button" class="dsc-video-files-delete" data-delete="' +
-                        escapeHtml(item.fileId) + '">' + escapeHtml(c('delete')) + '</button>' +
-                    '<button type="button" class="dsc-video-files-purge" data-purge="' +
-                        escapeHtml(item.fileId) + '">' + escapeHtml(c('purge')) + '</button>' +
-                '</div>');
+                    : '') +
+                '<div class="dsc-video-files-card-actions">' +
+                    (item.tosDiscovered ? '' :
+                        '<button type="button" class="dsc-video-files-delete" data-delete="' +
+                            escapeHtml(item.fileId) + '">' + escapeHtml(c('delete')) + '</button>' +
+                        '<button type="button" class="dsc-video-files-purge" data-purge="' +
+                            escapeHtml(item.fileId) + '">' + escapeHtml(c('purge')) + '</button>') +
+                    (item.tosDiscovered || item.tosDerivedExists
+                        ? '<button type="button" class="dsc-video-files-purge" data-delete-tos="' +
+                            escapeHtml(item.fileId) + '">' + escapeHtml(c('tosDelete')) + '</button>'
+                        : '') +
+                '</div>';
             listEl.appendChild(card);
         });
     }
@@ -342,6 +360,32 @@
         }
     }
 
+    async function deleteTosFolder(fileId, button) {
+        if (!window.confirm(fmt(c('confirmTosDelete'), fileId))) return;
+        var old = button.textContent;
+        button.disabled = true;
+        button.textContent = c('deleting');
+        try {
+            var res = await fetch('/api/doubao/video/files', {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: {'Content-Type':'application/json','Accept':'application/json'},
+                body: JSON.stringify({fileId:fileId, forceDeleteTos:true})
+            });
+            var data = await res.json();
+            if (!res.ok) throw new Error(data.error || c('failed'));
+            showToast(data.objectsDeleted
+                ? fmt(c('successTosDelete'), data.objectsDeleted)
+                : c('successTosAlreadyAbsent'), false);
+            await refresh();
+        } catch (e) {
+            showToast(String(e && e.message ? e.message : c('failed')), true);
+            button.disabled = false;
+            button.textContent = old;
+        }
+    }
+
     function init() {
         overlay = document.getElementById('dscVideoFilesOverlay');
         listEl = document.getElementById('dscVideoFilesList');
@@ -367,6 +411,11 @@
             if (ev.target === overlay) close();
         });
         listEl.addEventListener('click', function (ev) {
+            var tosDeleteBtn = ev.target.closest('[data-delete-tos]');
+            if (tosDeleteBtn) {
+                deleteTosFolder(tosDeleteBtn.getAttribute('data-delete-tos'), tosDeleteBtn);
+                return;
+            }
             var purgeBtn = ev.target.closest('[data-purge]');
             if (purgeBtn) {
                 removeFile(purgeBtn.getAttribute('data-purge'), true, purgeBtn);
