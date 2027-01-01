@@ -2886,6 +2886,7 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
       final body = await readJsonBody(req);
       final accessKey = mStr(body, 'tosAccessKey').trim();
       final secretKey = mStr(body, 'tosSecretKey').trim();
+      final sessionToken = mStr(body, 'tosSessionToken').trim();
       if (accessKey.isEmpty || secretKey.isEmpty) {
         await dsJSONErr(res, 400, 'TOS AccessKey 和 SecretKey 均为必填项');
         return;
@@ -2893,6 +2894,7 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
       final arkConfig = dbVideoArkConfig();
       arkConfig.tosAccessKey = accessKey;
       arkConfig.tosSecretKey = secretKey;
+      arkConfig.tosSessionToken = sessionToken;
       if (!saveDbVideoArkConfig(arkConfig)) {
         await dsJSONErr(res, 500, 'TOS 查询凭据保存失败');
         return;

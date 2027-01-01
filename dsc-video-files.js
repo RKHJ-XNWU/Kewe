@@ -10,8 +10,9 @@
             successPurge:'Ark 已确认上传文件删除', successAbsent:'Ark 中已无此文件，已清理本地记录', failed:'操作失败', unknown:'未知', active:'已就绪',
             processing:'处理中', failedStatus:'失败', queryFailed:'查询失败', notFound:'方舟列表中未找到', missingHint:'方舟中已不存在此文件，可能已过期、已删除，或属于其他项目/Key。', recordOnly:'仅本地记录', noKey:'请先配置方舟 Ark API Key',
             model:'预处理模型', fps:'抽帧', created:'创建时间', listFallback:'Ark 列表接口不可用，当前显示本地登记数据。',
-            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录', tosHelp:'Ark File 列表不会枚举 TOS 对象。要直接查找 ark_processed/ 下的历史目录，请配置具有该 Bucket 只读 List 权限的 TOS AccessKey/SecretKey；凭据将加密保存在当前账号数据中。',
+            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录', tosHelp:'Ark File 列表不会枚举 TOS 对象。要直接查找 ark_processed/ 下的历史目录，请配置具有该 Bucket 只读 ListBucket 权限的 TOS AccessKey/SecretKey；临时 STS 凭据还要填写 Security Token。凭据将加密保存在当前账号数据中。',
             tosSave:'保存凭据并查询', tosConfigured:'TOS 对象枚举凭据已配置。', tosMissing:'未配置 TOS List 凭据，因此只能显示本地记录，无法发现没有本地登记的旧 TOS 文件夹。',
+            tosTokenLabel:'TOS Security Token（STS 临时凭据必填；长期密钥留空）',
             tosError:'TOS 对象目录查询失败：', tosSaved:'TOS 查询凭据已加密保存', tosSaving:'正在保存…' },
         ja: { title:'動画理解ファイル管理', eyebrow:'Ark · TOS', refresh:'更新', close:'閉じる', loading:'Ark ファイル状態を照会中…',
             purgeNotice:'完全削除は Ark API の deleted=true 応答を確認します。この API 文書では ark_processed/ 内の TOS 派生オブジェクトも削除されるとは確認できません。',
@@ -24,6 +25,7 @@
             model:'前処理モデル', fps:'フレーム抽出', created:'作成日時', listFallback:'Ark 一覧 API を利用できないため、ローカル登録データを表示しています。',
             registryEmpty:'ローカル登録が空です。TOS 派生ディレクトリ：', tosFolder:'TOS オブジェクト', tosHelp:'Ark File 一覧では TOS オブジェクトを列挙できません。過去の ark_processed/ フォルダーを検索するには、Bucket の読み取り専用 List 権限を持つ TOS AccessKey/SecretKey を設定してください。現在のアカウントデータに暗号化して保存します。',
             tosSave:'認証情報を保存して検索', tosConfigured:'TOS オブジェクト検索用認証情報が設定済みです。', tosMissing:'TOS List 認証情報がないため、ローカル記録のみ表示します。',
+            tosTokenLabel:'TOS Security Token（STS の場合は入力）',
             tosError:'TOS オブジェクト一覧の取得に失敗：', tosSaved:'TOS 認証情報を暗号化して保存しました', tosSaving:'保存中…' },
         en: { title:'Video understanding files', eyebrow:'Ark · TOS', refresh:'Refresh', close:'Close', loading:'Checking Ark file status…',
             purgeNotice:'Permanent delete is confirmed only when Ark returns deleted=true. The API docs do not confirm deletion of TOS derivatives under ark_processed/.',
@@ -36,6 +38,7 @@
             model:'Preprocess model', fps:'Sampling', created:'Created', listFallback:'Ark listing is unavailable; showing local records.',
             registryEmpty:'The local registry is empty. TOS derived folder: ', tosFolder:'TOS folder', tosHelp:'Ark Files listing does not enumerate TOS objects. To discover existing ark_processed/ folders, configure a TOS AccessKey/SecretKey with read-only List access to this bucket. Credentials are encrypted in this account’s data.',
             tosSave:'Save credentials and search', tosConfigured:'TOS object listing credentials are configured.', tosMissing:'TOS List credentials are missing; only local records can be shown.',
+            tosTokenLabel:'TOS Security Token (required for temporary credentials)',
             tosError:'TOS object listing failed: ', tosSaved:'TOS listing credentials saved encrypted', tosSaving:'Saving…' },
         fr: { title:'Fichiers de compréhension vidéo', eyebrow:'Ark · TOS', refresh:'Actualiser', close:'Fermer', loading:'Vérification du statut des fichiers Ark…',
             purgeNotice:'La suppression définitive est confirmée uniquement par deleted=true renvoyé par Ark. La documentation ne confirme pas la suppression des objets TOS dérivés sous ark_processed/.',
@@ -48,6 +51,7 @@
             model:'Modèle de prétraitement', fps:'Échantillonnage', created:'Créé', listFallback:'La liste Ark est indisponible ; affichage des enregistrements locaux.',
             registryEmpty:'Le registre local est vide. Dossier TOS dérivé : ', tosFolder:'Dossier TOS', tosHelp:'La liste Ark ne répertorie pas les objets TOS. Pour découvrir les anciens dossiers ark_processed/, configurez une paire TOS AccessKey/SecretKey avec un accès List en lecture seule au bucket. Les identifiants sont chiffrés dans les données du compte.',
             tosSave:'Enregistrer et rechercher', tosConfigured:'Les identifiants de liste TOS sont configurés.', tosMissing:'Identifiants TOS List manquants ; seuls les enregistrements locaux sont visibles.',
+            tosTokenLabel:'TOS Security Token (requis pour les identifiants temporaires)',
             tosError:'Échec de la liste des objets TOS : ', tosSaved:'Identifiants TOS enregistrés de manière chiffrée', tosSaving:'Enregistrement…' },
         ru: { title:'Файлы анализа видео', eyebrow:'Ark · TOS', refresh:'Обновить', close:'Закрыть', loading:'Проверка статусов файлов Ark…',
             purgeNotice:'Удаление подтверждается только ответом Ark deleted=true. Документация API не подтверждает удаление производных объектов TOS в ark_processed/.',
@@ -60,6 +64,7 @@
             model:'Модель предобработки', fps:'Частота кадров', created:'Создано', listFallback:'Список Ark недоступен; показаны локальные записи.',
             registryEmpty:'Локальный реестр пуст. Производный каталог TOS: ', tosFolder:'Каталог TOS', tosHelp:'Список Ark не перечисляет объекты TOS. Чтобы найти старые папки ark_processed/, настройте TOS AccessKey/SecretKey с правом List только для чтения этого Bucket. Ключи будут сохранены в данных аккаунта в зашифрованном виде.',
             tosSave:'Сохранить ключи и искать', tosConfigured:'Ключи для списка TOS настроены.', tosMissing:'Нет ключей TOS List; доступны только локальные записи.',
+            tosTokenLabel:'TOS Security Token (для временных ключей)',
             tosError:'Ошибка списка объектов TOS: ', tosSaved:'Ключи TOS сохранены в зашифрованном виде', tosSaving:'Сохранение…' },
         ko: { title:'동영상 이해 파일 관리', eyebrow:'Ark · TOS', refresh:'새로고침', close:'닫기', loading:'Ark 파일 상태를 조회하는 중…',
             purgeNotice:'영구 삭제는 Ark 응답의 deleted=true로만 확인됩니다. API 문서에는 ark_processed/의 TOS 파생 객체 삭제 여부가 명시되어 있지 않습니다.',
@@ -72,6 +77,7 @@
             model:'전처리 모델', fps:'프레임 추출', created:'생성 시간', listFallback:'Ark 목록을 사용할 수 없어 로컬 기록을 표시합니다.',
             registryEmpty:'로컬 등록 기록이 없습니다. TOS 파생 폴더: ', tosFolder:'TOS 폴더', tosHelp:'Ark 파일 목록은 TOS 개체를 나열하지 않습니다. 기존 ark_processed/ 폴더를 검색하려면 이 버킷에 대한 읽기 전용 List 권한이 있는 TOS AccessKey/SecretKey를 설정하세요. 현재 계정 데이터에 암호화해 저장합니다.',
             tosSave:'저장하고 검색', tosConfigured:'TOS 목록 조회 키가 설정되었습니다.', tosMissing:'TOS List 키가 없어 로컬 기록만 표시할 수 있습니다.',
+            tosTokenLabel:'TOS Security Token (임시 자격 증명에 필요)',
             tosError:'TOS 개체 목록 조회 실패: ', tosSaved:'TOS 조회 키를 암호화해 저장했습니다', tosSaving:'저장 중…' }
     };
 
@@ -116,6 +122,7 @@
         noticeEl.textContent = c('purgeNotice');
         document.getElementById('dscVideoFilesTosHelp').textContent = c('tosHelp');
         document.getElementById('dscVideoFilesTosSave').textContent = c('tosSave');
+        document.querySelector('label[for="dscVideoFilesTosSessionToken"]').textContent = c('tosTokenLabel');
         refresh();
     }
     function close() {
@@ -236,6 +243,7 @@
         event.preventDefault();
         var accessKey = document.getElementById('dscVideoFilesTosAccessKey').value.trim();
         var secretKey = document.getElementById('dscVideoFilesTosSecretKey').value.trim();
+        var sessionToken = document.getElementById('dscVideoFilesTosSessionToken').value.trim();
         var button = document.getElementById('dscVideoFilesTosSave');
         if (!accessKey || !secretKey) {
             showToast(c('tosHelp'), true);
@@ -249,12 +257,17 @@
                 credentials: 'same-origin',
                 cache: 'no-store',
                 headers: {'Content-Type':'application/json','Accept':'application/json'},
-                body: JSON.stringify({tosAccessKey:accessKey, tosSecretKey:secretKey})
+                body: JSON.stringify({
+                    tosAccessKey:accessKey,
+                    tosSecretKey:secretKey,
+                    tosSessionToken:sessionToken
+                })
             });
             var data = await res.json();
             if (!res.ok) throw new Error(data.error || c('failed'));
             document.getElementById('dscVideoFilesTosAccessKey').value = '';
             document.getElementById('dscVideoFilesTosSecretKey').value = '';
+            document.getElementById('dscVideoFilesTosSessionToken').value = '';
             showToast(c('tosSaved'), false);
             await refresh();
         } catch (e) {

@@ -62,4 +62,73 @@ void main() {
       folders[1]['fileId'] != 'file-456def') {
     throw StateError('TOS file ID folders were not parsed correctly: $folders');
   }
+
+  final signedHeaders = dbArkTosSignHeaders(
+    accessKey: 'AKIAIOSFODNN7EXAMPLE',
+    secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    region: 'cn-north-1',
+    uri: Uri.parse('https://test.tos.com:8080/test.txt'),
+    canonicalQuery: '',
+    now: DateTime.utc(2021, 7, 21, 10, 44, 54),
+  );
+  const expectedAuthorization =
+      'TOS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/'
+      '20210721/cn-north-1/tos/request,'
+      'SignedHeaders=host;x-tos-date,'
+      'Signature=3453b54ecfc50e6ed3fc15cbdb82f8a18d644063302080fb18ee10daa4f1a23f';
+  if (signedHeaders['Authorization'] != expectedAuthorization) {
+    throw StateError(
+      'TOS signer did not match the official SDK vector: '
+      '${signedHeaders['Authorization']}',
+    );
+  }
+
+  const expectedQuery =
+      'continuation-token=abc%2Fdef&delimiter=%2F&list-type=2&'
+      'prefix=UnderStand_Video%2Fark_processed%2F';
+  final canonicalQuery = dbArkTosCanonicalQuery(const <String, String>{
+    'prefix': 'UnderStand_Video/ark_processed/',
+    'list-type': '2',
+    'delimiter': '/',
+    'continuation-token': 'abc/def',
+  });
+  if (canonicalQuery != expectedQuery) {
+    throw StateError('Unexpected canonical TOS query: $canonicalQuery');
+  }
+
+  final temporarySignedHeaders = dbArkTosSignHeaders(
+    accessKey: 'temporary-ak',
+    secretKey: 'temporary-sk',
+    region: 'cn-beijing',
+    uri: Uri.parse('https://bucket.tos-cn-beijing.volces.com/'),
+    canonicalQuery: expectedQuery,
+    now: DateTime.utc(2027, 1, 1, 4, 0),
+    sessionToken: 'temporary-session-token',
+  );
+  if (temporarySignedHeaders['X-Tos-Security-Token'] !=
+          'temporary-session-token' ||
+      !temporarySignedHeaders['Authorization']!
+          .contains('SignedHeaders=host;x-tos-date;x-tos-security-token,')) {
+    throw StateError('TOS session token was not included in the signature');
+  }
+
+  final tosError = dbArkTosErrorDetail(
+    '<Error><Code>AccessDenied</Code><Message>ListBucket denied</Message>'
+    '</Error>',
+    const <String, String>{'x-tos-request-id': 'req-test-123'},
+  );
+  if (tosError != 'AccessDenied；ListBucket denied；RequestId=req-test-123') {
+    throw StateError('TOS XML error details were not surfaced: $tosError');
+  }
+  final tosJsonError = dbArkTosErrorDetail(
+    jsonEncode(<String, dynamic>{
+      'Code': 'SignatureDoesNotMatch',
+      'Message': 'The signature is invalid',
+    }),
+    const <String, String>{},
+  );
+  if (tosJsonError != 'SignatureDoesNotMatch；The signature is invalid') {
+    throw StateError('TOS JSON error details were not surfaced: $tosJsonError');
+  }
+
 }

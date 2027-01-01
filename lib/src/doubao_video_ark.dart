@@ -198,6 +198,9 @@ class DbVideoArkConfig {
   /// TOS 对象目录查询用 SecretKey；仅用于 ListObjectsV2。
   String tosSecretKey;
 
+  /// 临时 TOS 凭据的 Security Token；长期凭据留空。
+  String tosSessionToken;
+
   /// TOS endpoint，不含 bucket 前缀。
   String tosEndpoint;
 
@@ -219,6 +222,7 @@ class DbVideoArkConfig {
     this.promptEnabled = true,
     this.tosAccessKey = '',
     this.tosSecretKey = '',
+    this.tosSessionToken = '',
     this.tosEndpoint = 'tos-cn-beijing.volces.com',
     this.tosRegion = 'cn-beijing',
   });
@@ -243,6 +247,7 @@ class DbVideoArkConfig {
         'promptEnabled': promptEnabled,
         'tosAccessKey': tosAccessKey,
         'tosSecretKey': tosSecretKey,
+        'tosSessionToken': tosSessionToken,
         'tosEndpoint': tosEndpoint,
         'tosRegion': tosRegion,
       };
@@ -281,6 +286,7 @@ class DbVideoArkConfig {
       promptEnabled: mBool(j, 'promptEnabled', true),
       tosAccessKey: _dbVideoArkReadSecret(mStr(j, 'tosAccessKey')),
       tosSecretKey: _dbVideoArkReadSecret(mStr(j, 'tosSecretKey')),
+      tosSessionToken: _dbVideoArkReadSecret(mStr(j, 'tosSessionToken')),
       tosEndpoint: trimOr(mStr(j, 'tosEndpoint'), 'tos-cn-beijing.volces.com'),
       tosRegion: trimOr(mStr(j, 'tosRegion'), 'cn-beijing'),
     );
@@ -355,6 +361,9 @@ bool saveDbVideoArkConfig(DbVideoArkConfig config) {
     json['tosSecretKey'] = config.tosSecretKey.trim().isEmpty
         ? ''
         : '$_dbVideoArkSecretPrefix${dsEncrypt(config.tosSecretKey.trim())}';
+    json['tosSessionToken'] = config.tosSessionToken.trim().isEmpty
+        ? ''
+        : '$_dbVideoArkSecretPrefix${dsEncrypt(config.tosSessionToken.trim())}';
     if (!writeConfigFileSafely(
       dbVideoArkConfigPath,
       const JsonEncoder.withIndent('  ').convert(json),
@@ -863,6 +872,14 @@ String _dbArkConfiguredTosSecretKey(DbVideoArkConfig cfg) =>
         : (getEnv('TOS_SECRET_KEY') ?? getEnv('VOLC_TOS_SECRET_KEY') ?? '')
             .trim();
 
+String _dbArkConfiguredTosSessionToken(DbVideoArkConfig cfg) =>
+    cfg.tosSessionToken.trim().isNotEmpty
+        ? cfg.tosSessionToken.trim()
+        : (getEnv('TOS_SESSION_TOKEN') ??
+                getEnv('VOLC_TOS_SESSION_TOKEN') ??
+                '')
+            .trim();
+
 String _dbArkXmlDecode(String value) => value
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
@@ -871,7 +888,10 @@ String _dbArkXmlDecode(String value) => value
     .replaceAll('&amp;', '&');
 
 String _dbArkXmlTag(String xml, String tag) {
-  final match = RegExp('<$tag>([\\s\\S]*?)</$tag>').firstMatch(xml);
+  final match = RegExp('<$tag>([\\s\\S]*?)</$tag>').firstMatch(xml) ??
+      RegExp(
+        '<[A-Za-z0-9_.-]+:$tag>([\\s\\S]*?)</[A-Za-z0-9_.-]+:$tag>',
+      ).firstMatch(xml);
   return match == null ? '' : _dbArkXmlDecode(match.group(1)!.trim());
 }
 
@@ -896,12 +916,13 @@ List<Map<String, String>> dbArkParseTosDerivedFolders(
   ).allMatches(body)) {
     final objectPrefix = _dbArkXmlTag(match.group(1)!, 'Prefix');
     if (!objectPrefix.startsWith(root) ||
-        !objectPrefix.endsWith('/') ||
-        objectPrefix.substring(root.length).contains('/')) {
+        !objectPrefix.endsWith('/')) {
       continue;
     }
     final id = objectPrefix.substring(root.length, objectPrefix.length - 1);
-    if (!id.startsWith('file-') || id.length <= 5) continue;
+    if (id.contains('/') || !id.startsWith('file-') || id.length <= 5) {
+      continue;
+    }
     folders[id] = <String, String>{
       'fileId': id,
       'derivedUri': dbArkDerivedUri(
@@ -918,17 +939,26 @@ List<Map<String, String>> dbArkParseTosDerivedFolders(
 String _dbArkTosEncode(String value) =>
     Uri.encodeQueryComponent(value).replaceAll('+', '%20').replaceAll('%7E', '~');
 
+String dbArkTosCanonicalQuery(Map<String, String> params) {
+  final sortedKeys = params.keys.toList()..sort();
+  return sortedKeys
+      .map((key) =>
+          '${_dbArkTosEncode(key)}=${_dbArkTosEncode(params[key]!)}')
+      .join('&');
+}
+
 String _dbArkTosHex(List<int> bytes) => bytes
     .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
     .join();
 
-Map<String, String> _dbArkTosSignHeaders({
+Map<String, String> dbArkTosSignHeaders({
   required String accessKey,
   required String secretKey,
   required String region,
   required Uri uri,
   required String canonicalQuery,
   required DateTime now,
+  String sessionToken = '',
 }) {
   final date = '${now.year.toString().padLeft(4, '0')}'
       '${now.month.toString().padLeft(2, '0')}'
@@ -937,19 +967,19 @@ Map<String, String> _dbArkTosSignHeaders({
       '${now.minute.toString().padLeft(2, '0')}'
       '${now.second.toString().padLeft(2, '0')}Z';
   final payloadHash = _dbArkTosHex(sha256(const <int>[]));
-  const signedHeaders = 'host;x-tos-content-sha256;x-tos-date';
+  final normalizedSessionToken = sessionToken.trim();
+  final signedHeaders = normalizedSessionToken.isEmpty
+      ? 'host;x-tos-date'
+      : 'host;x-tos-date;x-tos-security-token';
   final canonicalHeaders = 'host:${uri.authority}\n'
-      'x-tos-content-sha256:$payloadHash\n'
-      'x-tos-date:$timestamp\n';
+      'x-tos-date:$timestamp\n'
+      '${normalizedSessionToken.isEmpty ? '' : 'x-tos-security-token:$normalizedSessionToken\n'}';
   final canonicalRequest = 'GET\n${uri.path}\n$canonicalQuery\n'
       '$canonicalHeaders\n$signedHeaders\n$payloadHash';
   final scope = '$date/$region/tos/request';
   final stringToSign = 'TOS4-HMAC-SHA256\n$timestamp\n$scope\n'
       '${_dbArkTosHex(sha256(utf8.encode(canonicalRequest)))}';
-  var signingKey = hmacSha256(
-    utf8.encode('TOS4$secretKey'),
-    utf8.encode(date),
-  );
+  var signingKey = hmacSha256(utf8.encode(secretKey), utf8.encode(date));
   signingKey = hmacSha256(signingKey, utf8.encode(region));
   signingKey = hmacSha256(signingKey, utf8.encode('tos'));
   signingKey = hmacSha256(signingKey, utf8.encode('request'));
@@ -958,10 +988,68 @@ Map<String, String> _dbArkTosSignHeaders({
   return <String, String>{
     'Accept': 'application/xml',
     'X-Tos-Date': timestamp,
-    'X-Tos-Content-Sha256': payloadHash,
-    'Authorization': 'TOS4-HMAC-SHA256 Credential=$accessKey/$scope, '
-        'SignedHeaders=$signedHeaders, Signature=$signature',
+    if (normalizedSessionToken.isNotEmpty)
+      'X-Tos-Security-Token': normalizedSessionToken,
+    'Authorization': 'TOS4-HMAC-SHA256 Credential=$accessKey/$scope,'
+        'SignedHeaders=$signedHeaders,Signature=$signature',
   };
+}
+
+String dbArkTosErrorDetail(String body, Map<String, String> headers) {
+  var code = '';
+  var message = '';
+  var requestId = headers['x-tos-request-id'] ?? headers['x-tos-id-2'] ?? '';
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final error = decoded['Error'] is Map
+          ? asMap(decoded['Error'])
+          : decoded['error'] is Map
+              ? asMap(decoded['error'])
+              : asMap(decoded);
+      code = mStr(error, 'Code').isNotEmpty
+          ? mStr(error, 'Code')
+          : mStr(error, 'code');
+      message = mStr(error, 'Message').isNotEmpty
+          ? mStr(error, 'Message')
+          : mStr(error, 'message');
+      requestId = mStr(error, 'RequestId').isNotEmpty
+          ? mStr(error, 'RequestId')
+          : mStr(error, 'requestId').isNotEmpty
+              ? mStr(error, 'requestId')
+              : requestId;
+    }
+  } on FormatException {
+    code = _dbArkXmlTag(body, 'Code');
+    message = _dbArkXmlTag(body, 'Message');
+    requestId =
+        _dbArkXmlTag(body, 'RequestId').isNotEmpty
+            ? _dbArkXmlTag(body, 'RequestId')
+            : requestId;
+  }
+  final details = <String>[
+    if (code.isNotEmpty) code,
+    if (message.isNotEmpty) message,
+    if (requestId.isNotEmpty) 'RequestId=$requestId',
+  ];
+  if (details.isNotEmpty) return details.join('；');
+  final plain = body.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+  return plain.length > 300 ? '${plain.substring(0, 300)}…' : plain;
+}
+
+String _dbArkTos403Hint(String detail) {
+  final normalized = detail.toLowerCase();
+  if (normalized.contains('signature') ||
+      normalized.contains('invalidaccesskeyid') ||
+      normalized.contains('invalid access key')) {
+    return '请核对 TOS AccessKey/SecretKey、地域和系统时间；若使用临时密钥，还需 Security Token。';
+  }
+  if (normalized.contains('accessdenied') ||
+      normalized.contains('access denied') ||
+      normalized.contains('permission')) {
+    return '凭据已被识别但没有列举权限；请给该 Bucket 授予只读 ListBucket 权限。';
+  }
+  return '请检查凭据类型/有效期、Bucket 所属地域及该 Bucket 的只读 ListBucket 权限。';
 }
 
 Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
@@ -971,6 +1059,7 @@ Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
   required String endpoint,
   required String accessKey,
   required String secretKey,
+  String sessionToken = '',
 }) async {
   final normalizedBucket = bucket.trim();
   final normalizedAccessKey = accessKey.trim();
@@ -1006,19 +1095,16 @@ Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
       if (continuationToken.isNotEmpty)
         'continuation-token': continuationToken,
     };
-    final sortedKeys = params.keys.toList()..sort();
-    final canonicalQuery = sortedKeys
-        .map((key) =>
-            '${_dbArkTosEncode(key)}=${_dbArkTosEncode(params[key]!)}')
-        .join('&');
+    final canonicalQuery = dbArkTosCanonicalQuery(params);
     final uri = Uri.parse('https://$host/?$canonicalQuery');
-    final headers = _dbArkTosSignHeaders(
+    final headers = dbArkTosSignHeaders(
       accessKey: normalizedAccessKey,
       secretKey: normalizedSecretKey,
       region: normalizedRegion,
       uri: uri,
       canonicalQuery: canonicalQuery,
       now: DateTime.now().toUtc(),
+      sessionToken: sessionToken,
     );
     final request = await globalHTTPClient
         .openUrl('GET', uri)
@@ -1031,14 +1117,15 @@ Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
     }
     final body = utf8.decode(bytes, allowMalformed: true);
     if (response.statusCode != 200) {
-      final code = _dbArkXmlTag(body, 'Code');
-      final message = _dbArkXmlTag(body, 'Message');
-      final requestId = _dbArkXmlTag(body, 'RequestId');
+      final detail = dbArkTosErrorDetail(body, <String, String>{
+        'x-tos-request-id':
+            response.headers.value('x-tos-request-id') ?? '',
+        'x-tos-id-2': response.headers.value('x-tos-id-2') ?? '',
+      });
       throw DbVideoArkException(
         'TOS 衍生目录查询失败（HTTP ${response.statusCode}'
-        '${code.isEmpty ? '' : '，$code'}'
-        '${message.isEmpty ? '' : '：$message'}'
-        '${requestId.isEmpty ? '' : '，RequestId=$requestId'}）',
+        '${detail.isEmpty ? '' : '：$detail'}）。'
+        '${response.statusCode == 403 ? _dbArkTos403Hint(detail) : ''}',
         code: 'tos_list_failed',
       );
     }
@@ -1297,6 +1384,7 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
   if (!expectedPrefix.endsWith('/')) expectedPrefix = '$expectedPrefix/';
   final tosAccessKey = _dbArkConfiguredTosAccessKey(cfg);
   final tosSecretKey = _dbArkConfiguredTosSecretKey(cfg);
+  final tosSessionToken = _dbArkConfiguredTosSessionToken(cfg);
 
   Future<Map<String, dynamic>> localFallback(String listingError) async {
     final fallback = _dbArkManagedFilesFromRegistry(
@@ -1315,6 +1403,7 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
           endpoint: cfg.tosEndpoint,
           accessKey: tosAccessKey,
           secretKey: tosSecretKey,
+          sessionToken: tosSessionToken,
         );
         tosFolderCount = _dbArkMergeTosFolders(
           fallback,
@@ -1607,6 +1696,7 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
         endpoint: cfg.tosEndpoint,
         accessKey: tosAccessKey,
         secretKey: tosSecretKey,
+        sessionToken: tosSessionToken,
       );
       tosFolderCount = _dbArkMergeTosFolders(
         out,
