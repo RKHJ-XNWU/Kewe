@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="dsc-forum.css?v=1">
     <link rel="stylesheet" href="dsc-vocab.css?v=20261216-vocabspeak2">
     <link rel="stylesheet" href="dsc-doubao.css?v=20261227-imgph1">
-    <link rel="stylesheet" href="dsc-video-files.css?v=20270101-video-files8">
+    <link rel="stylesheet" href="dsc-video-files.css?v=20270101-tospath1">
     <link rel="stylesheet" href="kewe-auth.css?v=20261206-account1">
     <link rel="stylesheet" href="kewe-toplang.css?v=20261123-auth1">
     <link rel="stylesheet" href="dsc-pip.css?v=20261206-fix7">
@@ -279,6 +279,15 @@
                     aria-controls="dscVideoFilesTosForm" aria-expanded="false">TOS 検索認証情報を設定</button>
                 <form class="dsc-video-files-tos-config" id="dscVideoFilesTosForm" hidden>
                     <p id="dscVideoFilesTosHelp"></p>
+                    <p class="dsc-video-files-tos-path-help" id="dscVideoFilesTosPathHelp"></p>
+                    <label for="dscVideoFilesTosBucket">TOS Bucket</label>
+                    <input id="dscVideoFilesTosBucket" type="text" autocomplete="off" maxlength="63">
+                    <label for="dscVideoFilesTosPrefix">视频对象前缀（父目录）</label>
+                    <input id="dscVideoFilesTosPrefix" type="text" autocomplete="off">
+                    <div class="dsc-video-files-tos-root">
+                        <span id="dscVideoFilesTosRootLabel">当前 Ark 衍生目录</span>
+                        <code id="dscVideoFilesTosRoot"></code>
+                    </div>
                     <label for="dscVideoFilesTosAccessKey">TOS AccessKey</label>
                     <input id="dscVideoFilesTosAccessKey" type="password" autocomplete="off">
                     <label for="dscVideoFilesTosSecretKey">TOS SecretKey</label>
@@ -1088,7 +1097,7 @@
 <script src="dsc-announcements.js?v=20261203-i18nfull3"></script>
 <script src="dsc-forum.js?v=20261225-forumconfirm1"></script>
 <script src="dsc-vocab.js?v=20261216-vocabspeak2"></script>
-<script src="dsc-video-files.js?v=20270101-video-files11"></script>
+<script src="dsc-video-files.js?v=20270101-tospath1"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-pip.js?v=20261206-videopip1"></script>
 <script src="dsc-doubao.js?v=20270101-seedance26limits1"></script>

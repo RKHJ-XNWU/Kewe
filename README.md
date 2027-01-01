@@ -10,15 +10,18 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 当前版本：`pubspec.yaml` 声明 `2.1.0`，服务端 `kAppVersion` 为 `2.1.0-dart`，默认监听端口 `9999`。
 
-### 使用前置说明
-配置密钥流程：请先将项目代码交由 DeepSeek、豆包工作、百度搭子分析，获取主密钥；加载对应环境变量成功后，火山引擎方舟密钥才可正常生效使用。
-
-
 > **⚠️ 只在本机或个人局域网内使用，不要上云。** Kewe 的账号、备份与恢复接口是按「单机、单人」场景设计的：`POST /api/auth/register` 默认开放，既没有邀请码也没有频率限制；登录后 `GET /api/backup` 会把整个 `data/` 目录打包下载——里面是所有账号的**明文**聊天记录与上传文件（旧版 `KWENC1:` 密文会在首次登录时迁移成明文），外加 `data/auth/master.key` 与加密的会话表。聊天内容不需要解密就能读，`master.key` 的作用是可以伪造任意账号的登录态。**不要部署到云服务器，不要做公网端口映射或内网穿透，不要挂在反向代理后面暴露。** 确需公网访问时，先按「安全说明」里的加固清单逐项处理。
 
 > 重要提醒：首次运行时务必把 Kewe 目录改成 `kewe`（区分大小写），然后运行 `chmod +x kewe/st.py`，再运行 `./kewe/st.py` 启动。`st.py` 只做编译与进程管理，等价于 `dart compile exe bin/main.dart -o app` 后运行 `./app`。安装依赖和工具前，请完整阅读本文档。
 
 当前可用模型通道为 **DeepSeek（ds）** 与 **豆包 / 火山方舟（db）**。历史中转站通道（st / relay）已停用：`lib/src/relay.dart` 里 `RELAY_DISABLED = true`，`/api/relay/*` 一律返回 403；设置页仍保留该标签，但只能看到停用说明，无法再读写端点或 Key。本文不提供其使用方法。
+
+### 密钥与抓取能力边界
+
+- **火山引擎 / 方舟 API Key** 用于调用火山引擎提供的方舟服务（例如豆包视频理解、视频生成等）；它不是 DeepSeek API Key，也不能代替 TOS 对象存储凭据。
+- **DeepSeek API Key** 保存在 `$DSH_BASE/data/deepseek_chat/ds_chat_config.sts`（加密配置），只用于 DeepSeek 服务请求。DeepSeek 配置加密主密钥优先读取 `DS_MASTER_KEY`，未设置时使用 `$DSH_BASE/data/deepseek_chat/ds_master.key`；请备份并妥善保护该文件。
+- **TOS AccessKey、SecretKey 与可选 STS Security Token** 是独立的对象存储凭据，不是上面两种服务 API Key。TOS 管理页保存的凭据存放在 `$DSH_BASE/data/deepseek_chat/doubao_video_ark.json`，字段使用 DeepSeek 配置加密主密钥加密；也可用 Termux `.env` 中的 TOS 环境变量提供运行期凭据。
+- 工具模式中的 `fetch` 网页全文抓取目前使用 **DeepSeek 官方抓取工具**，豆包维度也支持调用；要取得网页全文，必须配置 DeepSeek API Key。豆包原生搜索不是全文抓取：缺少 DeepSeek Key 时，豆包维度最多回退为搜索摘要（需另配豆包搜索 Key），当前没有豆包网页全文抓取接入能力。
 
 ## Seedance 2.6 视频生成
 
@@ -1204,7 +1207,7 @@ i18n/
 - 预处理等待上限按体积自适应：20 分钟基础 + 每 GB 25 分钟，上限 3 小时；
 - `segmentMaxBytes` 只决定切片后每段多大，必须小于 50MB（base64 请求体上限），与单文件 2GB 上限无关；写大了会被钳制回 45MB 并打日志。
 - `deepseek-v4-1-flash-261017` 与 `deepseek-v4-1-flash-1214-261214`（DeepSeek-V4.1-Flash 系列）的视频理解走 Responses API，并在路由层叠加 48MB 单分片体积上限。
-- **视频理解文件管理**：主界面「更多」中可进入全屏管理页，支持中文、日语、英语、法语、俄语、韩语；可查询方舟文件状态、查看原文件与预处理路径、删除本地管理记录或使用 Ark Key 永久删除 Ark Files API 中的上传文件。若需发现 Ark 列表与本地登记之外的历史 TOS 对象，可在页面配置目标 Bucket 的 TOS AccessKey/SecretKey；列举需要 ListBucket 权限。彻底删除 TOS 衍生目录时，服务端优先使用 Termux `.env` 中的 `TOS_ACCESS_KEY`、`TOS_SECRET_KEY` 和可选 `TOS_SESSION_TOKEN`，避免页面保存的只读查询凭据覆盖删除授权；删除凭据需要 ListBucket 和 DeleteObject 权限。页面保存的凭据会加密在本地配置中。Termux 凭据文件路径为 `/data/data/com.termux/files/home/.delete_key/.env`，启动时会自动加载，环境凭据不会复制进账号配置。
+- **视频理解文件管理**：主界面「更多」中可进入全屏管理页，支持中文、日语、英语、法语、俄语、韩语；可查询方舟文件状态、查看原文件与预处理路径、删除本地管理记录或使用 Ark Key 永久删除 Ark Files API 中的上传文件。TOS 管理设置可直接编辑 Bucket 和「视频对象前缀（父目录）」，页面会预览最终的 `tos://<bucket>/<prefix>/ark_processed/` 路径；这组设置用于后续视频上传、TOS 目录枚举和删除，`ark_processed/` 是 Ark 固定的衍生目录名，会自动追加。修改目录只切换上传与查询/删除目标，不会迁移已有对象。发现 Ark 列表与本地登记之外的历史 TOS 对象需要 ListBucket 权限。彻底删除 TOS 衍生目录时，服务端优先使用 Termux `.env` 中的 `TOS_ACCESS_KEY`、`TOS_SECRET_KEY` 和可选 `TOS_SESSION_TOKEN`，避免页面保存的只读查询凭据覆盖删除授权；删除凭据需要 ListBucket 和 DeleteObject 权限。页面保存的 TOS 凭据会加密存放在 `$DSH_BASE/data/deepseek_chat/doubao_video_ark.json`。Termux 凭据文件路径为 `/data/data/com.termux/files/home/.delete_key/.env`，启动时会自动加载，环境凭据不会复制进账号配置。
 - 方舟文件管理记录与上传缓存按条目分片保存：`doubao_ark_managed_files/` 下每个 File ID 一个 `.sts` 文件，`doubao_ark_files/` 下每个上传缓存键一个 `.sts` 文件；原有同名 `.sts` 汇总文件会在升级后迁移到分片目录，迁移成功后删除旧汇总文件。
 - Ark Files API 列表与 TOS 对象存储控制台的对象列表是两套查询；控制台能看到 `ark_processed/` 不代表 `GET /api/v3/files` 会返回该目录内容。管理页调用 Ark `GET /api/v3/files?purpose=user_data&limit=100&order=desc` 拉取 File ID 和状态，并按 `has_more`、`last_id` 分页，每页最多重试 3 次。兼容 `data`、`files`、`items` 包装、空列表及二次 JSON 编码响应。列表异常、非 JSON（包括响应体为 `null`）或分页无效时，显示本地登记分片并尝试 TOS 目录枚举；配置 TOS List 凭据后，管理页还会直接调用 TOS `ListObjectsV2`，将 `ark_processed/` 下的 `file-*` 目录与 Ark/本地记录合并，因此没有本地 File ID 的历史目录也能被发现。没有 TOS List 权限或凭据时，只能显示 Ark 列表与本地登记结果，并展示目标 TOS 根路径，不能凭 Ark API Key 推导未登记的对象。正常 Ark 列表展示响应中的 `status`、`tos.bucket`、`tos.object_key` 和 `preprocess_configs.video`；未向浏览器传递可能含临时凭证的 `download_url`。
 - TOS 请求按火山官方 SDK 的 TOS4-HMAC-SHA256 规则签名，并支持可选 STS Security Token。删除 TOS 衍生目录时，服务端严格限定在对应 `ark_processed/{file_id}/` 前缀，先完整分页列举对象并校验每个键，再逐个执行 TOS `DELETE Object`，随后重新列举确认目标前缀没有剩余对象才报告成功；失败会报告已完成数量，不会伪报整目录已删。该操作不删除原始视频或 Ark 文件记录。失败详情会包含 TOS 返回的错误码、消息和 RequestId；`SignatureDoesNotMatch` 通常指向凭据、地域、系统时间或缺失/过期的 STS Token，`AccessDenied` 则需授予对应操作所需的 `ListBucket` / `DeleteObject` 权限。只显示“凭据已配置”不代表 TOS 已验证接受它们。
@@ -1222,7 +1225,7 @@ i18n/
 | `DSH_DEBUG` | 未设置 | 设为 `1` 时把未捕获异常的完整堆栈打到 stderr |
 | `DS_WORKSPACE` | `$HOME` | 工具模式的工作区根目录 |
 | `DS_MASTER_KEY` | 未设置 | 32 字节主密钥，接受 64 位十六进制或 base64；设置后优先于磁盘上的密钥文件 |
-| `APP_AES_MASTER_KEY` | 未设置 | API Key 落盘加密（AES-256-GCM）的主密钥：Base64，解码后必须正好 32 字节；缺失时在内存中随机生成并只记一次日志，不写文件（重启后失效）；编码非法或长度不对直接抛异常 |
+| `APP_AES_MASTER_KEY` | 未设置 | API Key 落盘加密（AES-256-GCM）的主密钥：Base64，解码后必须正好 32 字节；缺失或编码/长度不合法时相关加密/解密操作会报错，不会降级为明文 |
 | `DS_RATE_MAX_WAIT_SEC` | `900` | 单次请求允许为 429 等待的总预算（秒） |
 | `KEWE_ADB_BIN` | 自动探测 | adb 可执行文件路径 |
 | `KEWE_FFMPEG_BIN` | 自动探测 | ffmpeg 路径，屏幕共享编码用 |
@@ -1230,7 +1233,7 @@ i18n/
 | `KEWE_DOUBAO_SEARCH_URL` | 官方搜索端点 | 豆包搜索地址，同样可指向本地 mock |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `SOCKS5_PROXY` | 未设置 | 出站代理；媒体下载遇到空密码的非法代理配置会自动退回直连 |
 
-`.env` 会按 `$DSH_BASE/.env` → 当前工作目录 `.env` 的顺序查找，找到第一个就停；文件里已存在的同名系统环境变量不会被覆盖。`.env` 已写入 `.gitignore`，不要提交。
+启动时也会加载 Termux 专用 `/data/data/com.termux/files/home/.delete_key/.env`，随后加载 `$DSH_BASE/.env` 与当前工作目录 `.env`；系统环境变量优先，多个 `.env` 中同名变量由先加载的文件优先。`.env` 已写入 `.gitignore`，不要提交。
 
 运行数据位于 `$DSH_BASE/data/`。API Key、会话、上传文件和用户配置不应提交到 Git。分享源码前请检查运行数据、日志和备份文件。
 

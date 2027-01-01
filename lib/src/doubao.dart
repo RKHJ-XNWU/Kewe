@@ -2878,6 +2878,9 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
   if (req.method == 'GET') {
     try {
       final result = await dbArkManagedFiles(apiKey: apiKey);
+      final arkConfig = dbVideoArkConfig();
+      result['tosBucket'] = arkConfig.tosBucket.trim();
+      result['tosPrefix'] = dbArkNormalizeTosPrefix(arkConfig.tosPrefix);
       await dsJSONOk(res, 200, result);
     } catch (e) {
       await dsJSONErr(res, 502, '查询视频理解衍生文件失败：$e');
@@ -2890,24 +2893,55 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
       final accessKey = mStr(body, 'tosAccessKey').trim();
       final secretKey = mStr(body, 'tosSecretKey').trim();
       final sessionToken = mStr(body, 'tosSessionToken').trim();
-      if (accessKey.isEmpty || secretKey.isEmpty) {
+      final hasAccessKey = body.containsKey('tosAccessKey');
+      final hasSecretKey = body.containsKey('tosSecretKey');
+      final hasSessionToken = body.containsKey('tosSessionToken');
+      if ((hasAccessKey || hasSecretKey) &&
+          (accessKey.isEmpty || secretKey.isEmpty)) {
         await dsJSONErr(res, 400, 'TOS AccessKey 和 SecretKey 均为必填项');
         return;
       }
       final arkConfig = dbVideoArkConfig();
-      arkConfig.tosAccessKey = accessKey;
-      arkConfig.tosSecretKey = secretKey;
-      arkConfig.tosSessionToken = sessionToken;
+      if (body.containsKey('tosBucket')) {
+        final bucket = mStr(body, 'tosBucket').trim();
+        if (bucket.isNotEmpty &&
+            !RegExp(r'^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+                .hasMatch(bucket)) {
+          await dsJSONErr(res, 400, 'TOS Bucket 名称无效');
+          return;
+        }
+        arkConfig.tosBucket = bucket;
+      }
+      if (body.containsKey('tosPrefix')) {
+        try {
+          arkConfig.tosPrefix =
+              dbArkNormalizeTosPrefix(mStr(body, 'tosPrefix'));
+        } on DbVideoArkException catch (e) {
+          await dsJSONErr(res, 400, e.message);
+          return;
+        }
+      }
+      if (accessKey.isNotEmpty && secretKey.isNotEmpty) {
+        arkConfig.tosAccessKey = accessKey;
+        arkConfig.tosSecretKey = secretKey;
+        arkConfig.tosSessionToken = hasSessionToken ? sessionToken : '';
+      }
       if (!saveDbVideoArkConfig(arkConfig)) {
-        await dsJSONErr(res, 500, 'TOS 查询凭据保存失败');
+        await dsJSONErr(res, 500, 'TOS 设置保存失败');
         return;
       }
       await dsJSONOk(res, 200, <String, dynamic>{
         'success': true,
-        'tosListingConfigured': true,
+        'tosSettingsSaved': true,
+        'tosBucket': arkConfig.tosBucket,
+        'tosPrefix': arkConfig.tosPrefix,
+        'derivedRootUri': dbArkDerivedRootUri(
+          bucket: arkConfig.tosBucket,
+          prefix: arkConfig.tosPrefix,
+        ),
       });
     } catch (e) {
-      await dsJSONErr(res, 400, '保存 TOS 查询凭据失败：$e');
+      await dsJSONErr(res, 400, '保存 TOS 设置失败：$e');
     }
     return;
   }

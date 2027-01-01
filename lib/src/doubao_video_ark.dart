@@ -851,11 +851,26 @@ String dbArkDerivedUri({
   return 'tos://$normalizedBucket/${normalizedPrefix}ark_processed/$normalizedId/';
 }
 
+String dbArkNormalizeTosPrefix(String prefix) {
+  var normalized = prefix.trim();
+  if (normalized.isEmpty) normalized = 'UnderStand_Video';
+  if (normalized.startsWith('/') ||
+      normalized.contains('\\') ||
+      normalized.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
+      normalized.split('/').any((part) => part == '.' || part == '..')) {
+    throw DbVideoArkException(
+        'TOS 前缀无效；不能以 / 开头、包含反斜杠/控制字符或 . / .. 路径片段',
+      code: 'tos_prefix_invalid',
+    );
+  }
+  normalized = normalized.replaceFirst(RegExp(r'/+$'), '');
+  if (normalized.isEmpty) normalized = 'UnderStand_Video';
+  return '$normalized/';
+}
+
 String dbArkDerivedRootUri({required String bucket, required String prefix}) {
   final normalizedBucket = bucket.trim();
-  var normalizedPrefix = prefix.trim();
-  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
-  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+  final normalizedPrefix = dbArkNormalizeTosPrefix(prefix);
   if (normalizedBucket.isEmpty) return '';
   return 'tos://$normalizedBucket/${normalizedPrefix}ark_processed/';
 }
@@ -1669,6 +1684,9 @@ int _dbArkMergeTosFolders(
       for (final item in items) {
         if (mStr(item, 'fileId') == id) {
           item['tosDerivedExists'] = true;
+          if (mStr(folder, 'derivedUri').isNotEmpty) {
+            item['derivedUri'] = mStr(folder, 'derivedUri');
+          }
           break;
         }
       }
