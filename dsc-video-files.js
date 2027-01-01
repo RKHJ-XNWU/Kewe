@@ -14,11 +14,10 @@
             tosFolderNoDelete:'这是从 TOS 目录发现的对象。彻底删除会递归删除该目录下的全部 TOS 对象，不会删除原始视频或 Ark 文件记录。',
             tosDelete:'彻底删除 TOS 目录', confirmTosDelete:'不可恢复地删除 TOS 目录及其中的全部对象？仅删除 ark_processed/{0}/，不会删除原始视频或 Ark 文件记录。',
             successTosDelete:'TOS 目录已彻底删除：{0} 个对象', successTosAlreadyAbsent:'该 TOS 目录中没有剩余对象。',
-            listingErrorLabel:'Ark 列表查询详情：',
             tosConfigure:'设置 TOS 查询凭据', tosChange:'修改 TOS 查询凭据', tosCollapse:'收起凭据输入',
             tosSave:'保存凭据并查询', tosConfigured:'TOS 对象枚举凭据已配置。', tosMissing:'未配置 TOS List 凭据，因此只能显示本地记录，无法发现没有本地登记的旧 TOS 文件夹。',
             tosTokenLabel:'TOS Security Token（STS 临时凭据必填；长期密钥留空）',
-            tosError:'TOS 对象目录查询失败：', tosSaved:'TOS 查询凭据已加密保存', tosSaving:'正在保存…' },
+            tosError:'TOS 对象目录查询失败。', tosSaved:'TOS 查询凭据已加密保存', tosSaving:'正在保存…' },
         ja: { title:'動画理解ファイル管理', eyebrow:'Ark · TOS', refresh:'更新', close:'閉じる', loading:'Ark ファイル状態を照会中…',
             purgeNotice:'完全削除は Ark API の deleted=true 応答を確認します。この API 文書では ark_processed/ 内の TOS 派生オブジェクトも削除されるとは確認できません。',
             empty:'動画理解の派生ファイルはありません', count:'合計 {0} 件', source:'元の動画', derived:'前処理生成物', status:'ステータス',
@@ -32,11 +31,10 @@
             tosFolderNoDelete:'TOS で見つかったオブジェクトです。完全削除するとこのフォルダー内の TOS オブジェクトをすべて削除します。元動画や Ark ファイル記録は削除しません。',
             tosDelete:'TOS フォルダーを完全削除', confirmTosDelete:'TOS フォルダーとその中のすべてのオブジェクトを復元できない形で削除しますか？ark_processed/{0}/ のみが対象で、元動画や Ark ファイル記録は削除しません。',
             successTosDelete:'TOS フォルダーを完全削除しました：{0} オブジェクト', successTosAlreadyAbsent:'この TOS フォルダーにオブジェクトは残っていません。',
-            listingErrorLabel:'Ark 一覧の詳細：',
             tosConfigure:'TOS 検索認証情報を設定', tosChange:'TOS 検索認証情報を変更', tosCollapse:'認証情報入力を閉じる',
             tosSave:'認証情報を保存して検索', tosConfigured:'TOS オブジェクト検索用認証情報が設定済みです。', tosMissing:'TOS List 認証情報がないため、ローカル記録のみ表示します。',
             tosTokenLabel:'TOS Security Token（STS の場合は入力）',
-            tosError:'TOS オブジェクト一覧の取得に失敗：', tosSaved:'TOS 認証情報を暗号化して保存しました', tosSaving:'保存中…' },
+            tosError:'TOS オブジェクト一覧の取得に失敗しました。', tosSaved:'TOS 認証情報を暗号化して保存しました', tosSaving:'保存中…' },
         en: { title:'Video understanding files', eyebrow:'Ark · TOS', refresh:'Refresh', close:'Close', loading:'Checking Ark file status…',
             purgeNotice:'Permanent delete is confirmed only when Ark returns deleted=true. The API docs do not confirm deletion of TOS derivatives under ark_processed/.',
             empty:'No video understanding derived files', count:'{0} items', source:'Source video', derived:'Preprocessed output', status:'Status',
@@ -50,11 +48,10 @@
             tosFolderNoDelete:'Discovered in TOS. Permanent deletion recursively removes every object in this folder, but does not delete the source video or Ark file record.',
             tosDelete:'Permanently delete TOS folder', confirmTosDelete:'Permanently delete this TOS folder and every object inside it? Only ark_processed/{0}/ is targeted; the source video and Ark file record are not deleted.',
             successTosDelete:'TOS folder permanently deleted: {0} objects', successTosAlreadyAbsent:'No objects remain in this TOS folder.',
-            listingErrorLabel:'Ark listing details: ',
             tosConfigure:'Configure TOS listing credentials', tosChange:'Change TOS listing credentials', tosCollapse:'Hide credential fields',
             tosSave:'Save credentials and search', tosConfigured:'TOS object listing credentials are configured.', tosMissing:'TOS List credentials are missing; only local records can be shown.',
             tosTokenLabel:'TOS Security Token (required for temporary credentials)',
-            tosError:'TOS object listing failed: ', tosSaved:'TOS listing credentials saved encrypted', tosSaving:'Saving…' },
+            tosError:'TOS object listing failed.', tosSaved:'TOS listing credentials saved encrypted', tosSaving:'Saving…' },
         fr: { title:'Fichiers de compréhension vidéo', eyebrow:'Ark · TOS', refresh:'Actualiser', close:'Fermer', loading:'Vérification du statut des fichiers Ark…',
             purgeNotice:'La suppression définitive est confirmée uniquement par deleted=true renvoyé par Ark. La documentation ne confirme pas la suppression des objets TOS dérivés sous ark_processed/.',
             empty:'Aucun fichier dérivé de compréhension vidéo', count:'{0} éléments', source:'Vidéo source', derived:'Résultat prétraité', status:'Statut',
@@ -68,11 +65,10 @@
             tosFolderNoDelete:'Découvert dans TOS. La suppression définitive retire récursivement tous les objets de ce dossier, sans supprimer la vidéo source ni l’enregistrement Ark.',
             tosDelete:'Supprimer définitivement le dossier TOS', confirmTosDelete:'Supprimer définitivement ce dossier TOS et tous ses objets ? Seul ark_processed/{0}/ sera ciblé ; la vidéo source et l’enregistrement Ark seront conservés.',
             successTosDelete:'Dossier TOS supprimé : {0} objets', successTosAlreadyAbsent:'Aucun objet ne reste dans ce dossier TOS.',
-            listingErrorLabel:'Détails de la liste Ark : ',
             tosConfigure:'Configurer les identifiants TOS', tosChange:'Modifier les identifiants TOS', tosCollapse:'Masquer les champs',
             tosSave:'Enregistrer et rechercher', tosConfigured:'Les identifiants de liste TOS sont configurés.', tosMissing:'Identifiants TOS List manquants ; seuls les enregistrements locaux sont visibles.',
             tosTokenLabel:'TOS Security Token (requis pour les identifiants temporaires)',
-            tosError:'Échec de la liste des objets TOS : ', tosSaved:'Identifiants TOS enregistrés de manière chiffrée', tosSaving:'Enregistrement…' },
+            tosError:'Échec de la liste des objets TOS.', tosSaved:'Identifiants TOS enregistrés de manière chiffrée', tosSaving:'Enregistrement…' },
         ru: { title:'Файлы анализа видео', eyebrow:'Ark · TOS', refresh:'Обновить', close:'Закрыть', loading:'Проверка статусов файлов Ark…',
             purgeNotice:'Удаление подтверждается только ответом Ark deleted=true. Документация API не подтверждает удаление производных объектов TOS в ark_processed/.',
             empty:'Нет производных файлов анализа видео', count:'Всего: {0}', source:'Исходное видео', derived:'Результат предобработки', status:'Статус',
@@ -86,11 +82,10 @@
             tosFolderNoDelete:'Объект найден в TOS. Полное удаление рекурсивно удалит все объекты в этой папке, но не исходное видео и не запись Ark.',
             tosDelete:'Полностью удалить папку TOS', confirmTosDelete:'Безвозвратно удалить папку TOS и все объекты в ней? Удаляется только ark_processed/{0}/; исходное видео и запись Ark сохраняются.',
             successTosDelete:'Папка TOS полностью удалена: объектов — {0}', successTosAlreadyAbsent:'В этой папке TOS объектов не осталось.',
-            listingErrorLabel:'Подробности списка Ark: ',
             tosConfigure:'Настроить ключи TOS', tosChange:'Изменить ключи TOS', tosCollapse:'Скрыть поля ключей',
             tosSave:'Сохранить ключи и искать', tosConfigured:'Ключи для списка TOS настроены.', tosMissing:'Нет ключей TOS List; доступны только локальные записи.',
             tosTokenLabel:'TOS Security Token (для временных ключей)',
-            tosError:'Ошибка списка объектов TOS: ', tosSaved:'Ключи TOS сохранены в зашифрованном виде', tosSaving:'Сохранение…' },
+            tosError:'Не удалось получить список объектов TOS.', tosSaved:'Ключи TOS сохранены в зашифрованном виде', tosSaving:'Сохранение…' },
         ko: { title:'동영상 이해 파일 관리', eyebrow:'Ark · TOS', refresh:'새로고침', close:'닫기', loading:'Ark 파일 상태를 조회하는 중…',
             purgeNotice:'영구 삭제는 Ark 응답의 deleted=true로만 확인됩니다. API 문서에는 ark_processed/의 TOS 파생 객체 삭제 여부가 명시되어 있지 않습니다.',
             empty:'동영상 이해 파생 파일이 없습니다', count:'총 {0}개', source:'원본 동영상', derived:'전처리 결과', status:'상태',
@@ -104,11 +99,10 @@
             tosFolderNoDelete:'TOS에서 발견된 객체입니다. 완전히 삭제하면 이 폴더의 모든 TOS 객체를 재귀적으로 삭제하며 원본 동영상과 Ark 파일 기록은 삭제하지 않습니다.',
             tosDelete:'TOS 폴더 완전 삭제', confirmTosDelete:'TOS 폴더와 내부의 모든 객체를 복구할 수 없게 삭제할까요? ark_processed/{0}/만 대상이며 원본 동영상과 Ark 파일 기록은 유지됩니다.',
             successTosDelete:'TOS 폴더 완전 삭제 완료: 객체 {0}개', successTosAlreadyAbsent:'이 TOS 폴더에 남은 객체가 없습니다.',
-            listingErrorLabel:'Ark 목록 세부 정보: ',
             tosConfigure:'TOS 조회 키 설정', tosChange:'TOS 조회 키 변경', tosCollapse:'키 입력란 숨기기',
             tosSave:'저장하고 검색', tosConfigured:'TOS 목록 조회 키가 설정되었습니다.', tosMissing:'TOS List 키가 없어 로컬 기록만 표시할 수 있습니다.',
             tosTokenLabel:'TOS Security Token (임시 자격 증명에 필요)',
-            tosError:'TOS 개체 목록 조회 실패: ', tosSaved:'TOS 조회 키를 암호화해 저장했습니다', tosSaving:'저장 중…' }
+            tosError:'TOS 개체 목록을 조회하지 못했습니다.', tosSaved:'TOS 조회 키를 암호화해 저장했습니다', tosSaving:'저장 중…' }
     };
 
     var lang = 'zh';
@@ -201,17 +195,14 @@
         summaryEl.textContent = fmt(c('count'), items.length);
         if (listingFallback || items.some(function (item) { return item.listingFallback; })) {
             summaryEl.textContent += ' · ' + c('listFallback');
-            if (data && data.listingError) {
-                summaryEl.textContent += ' ' + c('listingErrorLabel') + data.listingError;
-            }
         }
-        if (data && data.tosListingConfigured) {
+        if (data && data.tosListingConfigured && !data.tosListingError) {
             summaryEl.textContent += ' ' + c('tosConfigured');
-        } else if (data && data.tosListingError) {
+        } else if (data && !data.tosListingConfigured && data.tosListingError) {
             summaryEl.textContent += ' ' + c('tosMissing');
         }
         if (data && data.tosListingConfigured && data.tosListingError) {
-            summaryEl.textContent += ' ' + c('tosError') + data.tosListingError;
+            summaryEl.textContent += ' ' + c('tosError');
         }
         emptyEl.hidden = items.length !== 0;
         emptyEl.textContent = registryEmpty
@@ -244,7 +235,7 @@
                 '<div class="dsc-video-files-uri"><span>' + escapeHtml(c('derived')) + '</span><code>' +
                     escapeHtml(item.derivedUri || c('recordOnly')) + '</code></div>' +
                 (item.missing || item.error ? '<div class="dsc-video-files-error">' +
-                    escapeHtml(item.missing ? c('missingHint') : item.error) + '</div>' : '') +
+                    escapeHtml(item.missing ? c('missingHint') : c('queryFailed')) + '</div>' : '') +
                 (item.tosDiscovered || item.tosDerivedExists
                     ? '<div class="dsc-video-files-error">' + escapeHtml(c('tosFolderNoDelete')) + '</div>'
                     : '') +
@@ -287,7 +278,7 @@
         } catch (e) {
             summaryEl.textContent = c('failed');
             emptyEl.hidden = false;
-            emptyEl.textContent = String(e && e.message ? e.message : c('failed'));
+            emptyEl.textContent = c('failed');
         }
     }
 
@@ -325,7 +316,7 @@
             updateTosToggle();
             await refresh();
         } catch (e) {
-            showToast(String(e && e.message ? e.message : c('failed')), true);
+            showToast(c('failed'), true);
         } finally {
             button.disabled = false;
             button.textContent = c('tosSave');
@@ -354,7 +345,7 @@
             showToast(message, false);
             await refresh();
         } catch (e) {
-            showToast(String(e && e.message ? e.message : c('failed')), true);
+            showToast(c('failed'), true);
             button.disabled = false;
             button.textContent = old;
         }
@@ -380,7 +371,7 @@
                 : c('successTosAlreadyAbsent'), false);
             await refresh();
         } catch (e) {
-            showToast(String(e && e.message ? e.message : c('failed')), true);
+            showToast(c('failed'), true);
             button.disabled = false;
             button.textContent = old;
         }
