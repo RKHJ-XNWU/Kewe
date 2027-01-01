@@ -66,6 +66,8 @@ const List<DbModelSpec> dbModelCatalog = <DbModelSpec>[
       'Doubao-Seedance-2.5-flash（高速视频生成）', 'video'),
   DbModelSpec('doubao-seedance-2-6-261215',
       'Doubao-Seedance-2.6（多模态视频生成）', 'video'),
+  DbModelSpec('doubao-seedance-2-6-flash-261215',
+      'Doubao-Seedance-2.6 Flash（高速视频生成）', 'video'),
   DbModelSpec('doubao-seedance-2-0-mini-260615', 'Doubao-Seedance-2.0-mini（動画生成）',
       'video'),
   DbModelSpec('doubao-seedance-2-0-fast-260128',
