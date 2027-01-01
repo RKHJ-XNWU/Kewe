@@ -1396,6 +1396,18 @@ String _dbArkTosObjectPath(String key) => key
     .map(Uri.encodeComponent)
     .join('/');
 
+const Set<String> _dbArkHiddenVideoFileIds = <String>{
+  'file-20261215095040-pf2pz',
+  'file-20261215091801-wsqr9',
+  'file-20261215091444-x946p',
+  'file-20261215091131-k6nrw',
+  'file-20261215090857-5hk7m',
+  'file-20261215085523-hfp2v',
+};
+
+bool dbArkIsHiddenVideoFileId(String fileId) =>
+    _dbArkHiddenVideoFileIds.contains(fileId);
+
 bool _dbArkTosKeyHasDotSegment(String key) =>
     key.split('/').any((segment) => segment == '.' || segment == '..');
 
@@ -1876,6 +1888,9 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
     } else {
       tosListingError = '未配置 TOS AccessKey/SecretKey，无法直接枚举 TOS 对象';
     }
+    fallback.removeWhere(
+      (item) => dbArkIsHiddenVideoFileId(mStr(item, 'fileId')),
+    );
     return <String, dynamic>{
       'success': true,
       'items': fallback,
@@ -2179,6 +2194,7 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
   } else {
     tosListingError = '未配置 TOS AccessKey/SecretKey，无法直接枚举 TOS 对象';
   }
+  out.removeWhere((item) => dbArkIsHiddenVideoFileId(mStr(item, 'fileId')));
   out.sort((a, b) =>
       intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
   return <String, dynamic>{
