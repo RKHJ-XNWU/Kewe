@@ -9,7 +9,7 @@
             confirmPurge:'将不可恢复地删除 Ark 上传文件。该接口只确认 Ark 文件删除，不确认 TOS 衍生产物删除。继续？', successDelete:'管理记录已删除',
             successPurge:'Ark 已确认上传文件删除', failed:'操作失败', unknown:'未知', active:'已就绪',
             processing:'处理中', failedStatus:'失败', queryFailed:'查询失败', notFound:'方舟列表中未找到', recordOnly:'仅本地记录', noKey:'请先配置方舟 Ark API Key',
-            model:'预处理模型', fps:'抽帧', created:'创建时间' },
+            model:'预处理模型', fps:'抽帧', created:'创建时间', listFallback:'列表接口异常，当前仅显示本地登记文件，结果可能不完整。' },
         ja: { title:'動画理解ファイル管理', eyebrow:'Ark · TOS', refresh:'更新', close:'閉じる', loading:'Ark ファイル状態を照会中…',
             purgeNotice:'完全削除は Ark API の deleted=true 応答を確認します。この API 文書では ark_processed/ 内の TOS 派生オブジェクトも削除されるとは確認できません。',
             empty:'動画理解の派生ファイルはありません', count:'合計 {0} 件', source:'元の動画', derived:'前処理生成物', status:'ステータス',
@@ -17,7 +17,7 @@
             confirmPurge:'Ark のアップロードファイルを復元できない形で削除します。この API は TOS 派生物の削除を確認しません。続行しますか？', successDelete:'管理記録を削除しました',
             successPurge:'Ark がアップロードファイルの削除を確認しました', failed:'操作に失敗しました', unknown:'不明', active:'準備完了',
             processing:'処理中', failedStatus:'失敗', queryFailed:'照会失敗', notFound:'Ark の一覧にありません', recordOnly:'ローカル記録のみ', noKey:'先に Ark API Key を設定してください',
-            model:'前処理モデル', fps:'フレーム抽出', created:'作成日時' },
+            model:'前処理モデル', fps:'フレーム抽出', created:'作成日時', listFallback:'一覧 API に問題があるため、ローカル登録ファイルのみ表示しています。結果は不完全な場合があります。' },
         en: { title:'Video understanding files', eyebrow:'Ark · TOS', refresh:'Refresh', close:'Close', loading:'Checking Ark file status…',
             purgeNotice:'Permanent delete is confirmed only when Ark returns deleted=true. The API docs do not confirm deletion of TOS derivatives under ark_processed/.',
             empty:'No video understanding derived files', count:'{0} items', source:'Source video', derived:'Preprocessed output', status:'Status',
@@ -25,7 +25,7 @@
             confirmPurge:'Permanently delete the uploaded Ark file? This API confirms only the Ark file deletion, not TOS derivatives. This cannot be undone.', successDelete:'Management record removed',
             successPurge:'Ark confirmed the uploaded file was deleted', failed:'Operation failed', unknown:'Unknown', active:'Ready',
             processing:'Processing', failedStatus:'Failed', queryFailed:'Query failed', notFound:'Not found in Ark listing', recordOnly:'Local record only', noKey:'Configure the Ark API Key first',
-            model:'Preprocess model', fps:'Sampling', created:'Created' },
+            model:'Preprocess model', fps:'Sampling', created:'Created', listFallback:'The Ark list API failed; showing locally registered files only. Results may be incomplete.' },
         fr: { title:'Fichiers de compréhension vidéo', eyebrow:'Ark · TOS', refresh:'Actualiser', close:'Fermer', loading:'Vérification du statut des fichiers Ark…',
             purgeNotice:'La suppression définitive est confirmée uniquement par deleted=true renvoyé par Ark. La documentation ne confirme pas la suppression des objets TOS dérivés sous ark_processed/.',
             empty:'Aucun fichier dérivé de compréhension vidéo', count:'{0} éléments', source:'Vidéo source', derived:'Résultat prétraité', status:'Statut',
@@ -33,7 +33,7 @@
             confirmPurge:'Supprimer définitivement le fichier Ark envoyé ? Cette API confirme la suppression du fichier Ark, pas celle des dérivés TOS. Action irréversible.', successDelete:'Enregistrement supprimé',
             successPurge:'Ark a confirmé la suppression du fichier envoyé', failed:'Échec de l’opération', unknown:'Inconnu', active:'Prêt',
             processing:'Traitement', failedStatus:'Échec', queryFailed:'Échec de la requête', notFound:'Absent de la liste Ark', recordOnly:'Enregistrement local uniquement', noKey:'Configurez d’abord la clé API Ark',
-            model:'Modèle de prétraitement', fps:'Échantillonnage', created:'Créé' },
+            model:'Modèle de prétraitement', fps:'Échantillonnage', created:'Créé', listFallback:'L’API de liste Ark a échoué ; seuls les fichiers enregistrés localement sont affichés. La liste peut être incomplète.' },
         ru: { title:'Файлы анализа видео', eyebrow:'Ark · TOS', refresh:'Обновить', close:'Закрыть', loading:'Проверка статусов файлов Ark…',
             purgeNotice:'Удаление подтверждается только ответом Ark deleted=true. Документация API не подтверждает удаление производных объектов TOS в ark_processed/.',
             empty:'Нет производных файлов анализа видео', count:'Всего: {0}', source:'Исходное видео', derived:'Результат предобработки', status:'Статус',
@@ -41,7 +41,7 @@
             confirmPurge:'Безвозвратно удалить загруженный файл Ark? API подтверждает только удаление файла Ark, но не производных объектов TOS. Продолжить?', successDelete:'Запись управления удалена',
             successPurge:'Ark подтвердил удаление загруженного файла', failed:'Операция не выполнена', unknown:'Неизвестно', active:'Готово',
             processing:'Обработка', failedStatus:'Ошибка', queryFailed:'Ошибка запроса', notFound:'Нет в списке Ark', recordOnly:'Только локальная запись', noKey:'Сначала настройте ключ API Ark',
-            model:'Модель предобработки', fps:'Частота кадров', created:'Создано' },
+            model:'Модель предобработки', fps:'Частота кадров', created:'Создано', listFallback:'Сбой API списка Ark; показаны только локально зарегистрированные файлы. Список может быть неполным.' },
         ko: { title:'동영상 이해 파일 관리', eyebrow:'Ark · TOS', refresh:'새로고침', close:'닫기', loading:'Ark 파일 상태를 조회하는 중…',
             purgeNotice:'영구 삭제는 Ark 응답의 deleted=true로만 확인됩니다. API 문서에는 ark_processed/의 TOS 파생 객체 삭제 여부가 명시되어 있지 않습니다.',
             empty:'동영상 이해 파생 파일이 없습니다', count:'총 {0}개', source:'원본 동영상', derived:'전처리 결과', status:'상태',
@@ -49,7 +49,7 @@
             confirmPurge:'업로드한 Ark 파일을 복구할 수 없게 삭제할까요? 이 API는 TOS 파생 객체의 삭제를 확인하지 않습니다.', successDelete:'관리 기록이 삭제되었습니다',
             successPurge:'Ark가 업로드 파일 삭제를 확인했습니다', failed:'작업 실패', unknown:'알 수 없음', active:'준비됨',
             processing:'처리 중', failedStatus:'실패', queryFailed:'조회 실패', notFound:'Ark 목록에서 찾을 수 없음', recordOnly:'로컬 기록만', noKey:'먼저 Ark API Key를 설정하세요',
-            model:'전처리 모델', fps:'프레임 추출', created:'생성 시간' }
+            model:'전처리 모델', fps:'프레임 추출', created:'생성 시간', listFallback:'Ark 목록 API에 실패하여 로컬에 등록된 파일만 표시합니다. 결과가 불완전할 수 있습니다.' }
     };
 
     var lang = 'zh';
@@ -124,6 +124,9 @@
     function render(items) {
         listEl.innerHTML = '';
         summaryEl.textContent = fmt(c('count'), items.length);
+        if (items.some(function (item) { return item.listingFallback; })) {
+            summaryEl.textContent += ' · ' + c('listFallback');
+        }
         emptyEl.hidden = items.length !== 0;
         emptyEl.textContent = c('empty');
         if (!items.length) return;

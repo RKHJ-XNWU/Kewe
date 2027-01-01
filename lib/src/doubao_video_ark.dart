@@ -661,6 +661,90 @@ void _dbArkManagedRemember(Map<String, dynamic> item) {
   }
 }
 
+Future<List<Map<String, dynamic>>> _dbArkManagedFilesFromRegistry({
+  required Map<String, Map<String, dynamic>> records,
+  required String apiKey,
+}) async {
+  final items = <Map<String, dynamic>>[];
+  for (final entry in records.entries) {
+    final old = entry.value;
+    final id = entry.key;
+    var prefix = mStr(old, 'prefix').trim();
+    if (prefix.isEmpty) prefix = 'UnderStand_Video/';
+    if (!prefix.endsWith('/')) prefix = '$prefix/';
+    final item = <String, dynamic>{
+      'fileId': id,
+      'fileName': mStr(old, 'fileName'),
+      'model': mStr(old, 'model'),
+      'fps': old['fps'] is num ? (old['fps'] as num).toDouble() : 0,
+      'createdAt': intArgDefault(old, 'at', 0),
+      'bucket': mStr(old, 'bucket'),
+      'prefix': prefix,
+      'sourcePath': mStr(old, 'sourcePath'),
+      'sourceUri': '',
+      'derivedUri': '',
+      'status': 'query_failed',
+      'registered': true,
+      'listingFallback': true,
+    };
+
+    Object? lastError;
+    Map<String, dynamic>? info;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        info = await dbArkFileInfo(apiKey: apiKey, fileId: id)
+            .timeout(const Duration(seconds: 30));
+        break;
+      } catch (e) {
+        lastError = e;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
+        }
+      }
+    }
+    if (info == null) {
+      item['error'] = '$lastError';
+      items.add(item);
+      continue;
+    }
+    final tos = info['tos'] is Map ? asMap(info['tos']) : <String, dynamic>{};
+    final preprocess = info['preprocess_configs'] is Map
+        ? asMap(info['preprocess_configs'])
+        : <String, dynamic>{};
+    final video = preprocess['video'] is Map
+        ? asMap(preprocess['video'])
+        : <String, dynamic>{};
+    final bucket = mStr(tos, 'bucket').isNotEmpty
+        ? mStr(tos, 'bucket')
+        : mStr(old, 'bucket');
+    final objectKey = mStr(tos, 'object_key');
+    item['fileName'] = mStr(info, 'filename').isNotEmpty
+        ? mStr(info, 'filename')
+        : item['fileName'];
+    item['status'] = mStr(info, 'status').toLowerCase();
+    item['bucket'] = bucket;
+    item['objectKey'] = objectKey;
+    item['sourceUri'] =
+        bucket.isEmpty || objectKey.isEmpty ? '' : 'tos://$bucket/$objectKey';
+    item['derivedUri'] =
+        bucket.isEmpty ? '' : 'tos://$bucket/${prefix}ark_processed/$id/';
+    item['bytes'] = intArgDefault(info, 'bytes', 0);
+    item['createdAt'] = intArgDefault(info, 'created_at', 0) * 1000;
+    item['model'] = mStr(video, 'model').isNotEmpty
+        ? mStr(video, 'model')
+        : item['model'];
+    item['fps'] =
+        video['fps'] is num ? (video['fps'] as num).toDouble() : item['fps'];
+    if (info['error'] is Map) {
+      item['error'] = mStr(asMap(info['error']), 'message');
+    }
+    items.add(item);
+  }
+  items.sort((a, b) => intArgDefault(b, 'createdAt', 0)
+      .compareTo(intArgDefault(a, 'createdAt', 0)));
+  return items;
+}
+
 Map<String, dynamic> _dbArkCacheLoad() {
   final f = File(_dbArkCachePath);
   if (!f.existsSync()) return <String, dynamic>{};
@@ -809,7 +893,12 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
             code: 'file_list_failed',
           );
         }
-        final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+        dynamic decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+        // Some compatible gateways JSON-encode the Ark JSON body a second
+        // time, making the first decode yield a String containing JSON.
+        for (var depth = 0; depth < 2 && decoded is String; depth++) {
+          decoded = jsonDecode(decoded);
+        }
         if (decoded is Map) {
           page = asMap(decoded);
         } else if (decoded is List) {
@@ -829,6 +918,15 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
       }
     }
     if (page == null) {
+      if (((lastError is DbVideoArkException &&
+              lastError.code == 'invalid_file_list') ||
+          lastError is FormatException) &&
+          records.isNotEmpty) {
+        return _dbArkManagedFilesFromRegistry(
+          records: records,
+          apiKey: apiKey,
+        );
+      }
       throw DbVideoArkException(
         '拉取方舟文件列表失败，已重试 3 次：$lastError',
         code: 'file_list_failed',
@@ -860,6 +958,12 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
           ? mStr(asMap(error), 'message')
           : mStr(page, 'message');
       final fields = page.keys.toList()..sort();
+      if (records.isNotEmpty) {
+        return _dbArkManagedFilesFromRegistry(
+          records: records,
+          apiKey: apiKey,
+        );
+      }
       throw DbVideoArkException(
         '方舟文件列表响应缺少文件数组（返回字段：${fields.join(', ')}）'
         '${detail.isEmpty ? '' : '：$detail'}',
