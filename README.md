@@ -1205,6 +1205,7 @@ i18n/
 - `segmentMaxBytes` 只决定切片后每段多大，必须小于 50MB（base64 请求体上限），与单文件 2GB 上限无关；写大了会被钳制回 45MB 并打日志。
 - `deepseek-v4-1-flash-261017` 与 `deepseek-v4-1-flash-1214-261214`（DeepSeek-V4.1-Flash 系列）的视频理解走 Responses API，并在路由层叠加 48MB 单分片体积上限。
 - **视频理解文件管理**：主界面「更多」中可进入全屏管理页，支持中文、日语、英语、法语、俄语、韩语；可查询方舟文件状态、查看原文件与预处理路径、删除本地管理记录或使用 Ark Key 永久删除 Ark Files API 中的上传文件，不要求用户输入 TOS AK/SK。
+- 方舟文件管理记录与上传缓存按条目分片保存：`doubao_ark_managed_files/` 下每个 File ID 一个 `.sts` 文件，`doubao_ark_files/` 下每个上传缓存键一个 `.sts` 文件；原有同名 `.sts` 汇总文件会在升级后迁移到分片目录，迁移成功后删除旧汇总文件。
 - 管理页按 Ark Files API 文档调用 `GET /api/v3/files?purpose=user_data&limit=100&order=desc`，根据 `has_more` 和 `last_id` 拉取全部分页；每页最多重试 3 次。兼容 `data`、`files`、`items` 列表包装、空列表及二次 JSON 编码响应；满页缺少分页标记或响应不可解析时，使用已登记的 File ID 回退到详情接口查询，并在界面标明仅为登记文件、列表可能不完整。正常列表展示响应中的 `status`、`tos.bucket`、`tos.object_key` 和 `preprocess_configs.video`；未向浏览器传递可能含临时凭证的 `download_url`。
 - 原始对象路径以详情响应的 `tos.object_key` 为准；衍生产物路径按视频上传配置的前缀展示为 `tos://<bucket>/<prefix>/ark_processed/{file_id}/`。默认配置下分别位于 `tos://large-video-understand-000/UnderStand_Video/` 和 `tos://large-video-understand-000/UnderStand_Video/ark_processed/{file_id}/`。
 - 删除按官方 `DELETE /api/v3/files/{file_id}` 契约执行，只有响应 `deleted: true`、`id` 匹配且 `object: "file"` 时才报告 Ark 已确认删除；对 Ark 返回结构化 `ResourceNotFound` 的过期/已不存在 ID，则仅清理本地索引并明确提示文件此前已不存在，不声称本次删除成功。方舟托管文件默认保留 7 天，过期后本地登记可能仍存在。该文档没有说明删除接口会删除 `ark_processed/` 下的 TOS 衍生对象，界面会明确提示这一限制，不会将其宣称为已删除。

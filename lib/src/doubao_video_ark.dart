@@ -50,6 +50,7 @@ import 'files.dart';
 import 'globals.dart';
 import 'net.dart';
 import 'ds_usage.dart';
+import 'sha256.dart';
 
 /// 对外承诺的最大视频体积：2GB
 const int dbVideoMaxBytes = 2 * 1024 * 1024 * 1024;
@@ -652,30 +653,141 @@ Map<String, dynamic> dbArkVideoPartByFileId(String fileId, {double? fps}) {
 
 String get _dbArkCachePath => '$dsChatDir/doubao_ark_files.sts';
 String get _dbArkManagedPath => '$dsChatDir/doubao_ark_managed_files.sts';
+String get _dbArkCacheDir => '$dsChatDir/doubao_ark_files';
+String get _dbArkManagedDir => '$dsChatDir/doubao_ark_managed_files';
 
-Map<String, dynamic> _dbArkManagedLoad() {
-  final f = File(_dbArkManagedPath);
-  if (!f.existsSync()) return <String, dynamic>{};
+String _dbArkShardName(String key) => sha256(utf8.encode(key))
+    .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+    .join();
+
+File _dbArkShardFile(String directory, String key) =>
+    File('$directory/${_dbArkShardName(key)}.sts');
+
+Map<String, dynamic>? _dbArkReadShard(File file) {
   try {
-    return asMap(jsonDecode(f.readAsStringSync()));
+    if (!file.existsSync()) return null;
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is Map) return asMap(decoded);
+    logp('⚠️ 方舟文件分片格式无效: ${file.path}');
   } catch (e) {
-    logp('⚠️ 方舟视频文件管理注册表读取失败: $e');
-    return <String, dynamic>{};
+    logp('⚠️ 方舟文件分片读取失败 ${file.path}: $e');
+  }
+  return null;
+}
+
+void _dbArkWriteShard(File file, Map<String, dynamic> value) {
+  ensureDir(file.parent.path);
+  file.writeAsStringSync(jsonEncode(value), flush: true);
+}
+
+List<File> _dbArkShardFiles(String directoryPath) {
+  final directory = Directory(directoryPath);
+  if (!directory.existsSync()) return <File>[];
+  try {
+    return directory
+        .listSync(followLinks: false)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.sts'))
+        .toList();
+  } catch (e) {
+    logp('⚠️ 方舟文件分片目录读取失败 $directoryPath: $e');
+    return <File>[];
   }
 }
 
-void _dbArkManagedSave(Map<String, dynamic> m) {
-  ensureDir(dsChatDir);
-  File(_dbArkManagedPath).writeAsStringSync(jsonEncode(m));
+void _dbArkMigrateLegacyFile({
+  required String legacyPath,
+  required String shardDirectory,
+  required String label,
+  required Map<String, dynamic> Function(String, dynamic) makeRecord,
+}) {
+  final legacy = File(legacyPath);
+  if (!legacy.existsSync()) return;
+
+  Map<String, dynamic> decoded;
+  try {
+    final value = jsonDecode(legacy.readAsStringSync());
+    if (value is! Map) throw const FormatException('expected JSON object');
+    decoded = asMap(value);
+  } catch (e) {
+    logp('⚠️ 旧版方舟$label记录无法迁移，保留原文件: $e');
+    return;
+  }
+
+  try {
+    for (final entry in decoded.entries) {
+      if (entry.value is! Map) {
+        logp('⚠️ 跳过格式无效的旧版方舟$label记录: ${entry.key}');
+        continue;
+      }
+      final shard = _dbArkShardFile(shardDirectory, entry.key);
+      if (shard.existsSync()) continue;
+      _dbArkWriteShard(
+        shard,
+        makeRecord(entry.key, asMap(entry.value)),
+      );
+    }
+    legacy.deleteSync();
+    logp('✅ 已将旧版方舟$label记录迁移为单记录分片');
+  } catch (e) {
+    logp('⚠️ 旧版方舟$label记录迁移未完成，保留原文件: $e');
+  }
+}
+
+void _dbArkMigrateManagedLegacy() {
+  _dbArkMigrateLegacyFile(
+    legacyPath: _dbArkManagedPath,
+    shardDirectory: _dbArkManagedDir,
+    label: '管理',
+    makeRecord: (id, value) => <String, dynamic>{
+      ...asMap(value),
+      'arkFileId': id,
+    },
+  );
+}
+
+void _dbArkMigrateCacheLegacy() {
+  _dbArkMigrateLegacyFile(
+    legacyPath: _dbArkCachePath,
+    shardDirectory: _dbArkCacheDir,
+    label: '缓存',
+    makeRecord: (key, value) => <String, dynamic>{
+      ...asMap(value),
+      '_cacheKey': key,
+    },
+  );
+}
+
+Map<String, dynamic> _dbArkManagedLoad() {
+  _dbArkMigrateManagedLegacy();
+  final records = <String, dynamic>{};
+  for (final file in _dbArkShardFiles(_dbArkManagedDir)) {
+    final record = _dbArkReadShard(file);
+    if (record == null) continue;
+    final id = mStr(record, 'arkFileId');
+    if (id.isEmpty || file.path != _dbArkShardFile(_dbArkManagedDir, id).path) {
+      logp('⚠️ 忽略无效的方舟文件管理分片: ${file.path}');
+      continue;
+    }
+    records[id] = record;
+  }
+  return records;
+}
+
+void _dbArkManagedWrite(String id, Map<String, dynamic> record) {
+  if (id.isEmpty) return;
+  _dbArkMigrateManagedLegacy();
+  _dbArkWriteShard(
+    _dbArkShardFile(_dbArkManagedDir, id),
+    <String, dynamic>{...record, 'arkFileId': id},
+  );
 }
 
 void _dbArkManagedRemember(Map<String, dynamic> item) {
   final id = mStr(item, 'arkFileId');
   if (id.isEmpty) return;
-  final all = _dbArkManagedLoad();
-  all[id] = item;
   try {
-    _dbArkManagedSave(all);
+    _dbArkManagedWrite(id, item);
   } catch (e) {
     logp('⚠️ 方舟视频文件管理注册表保存失败: $e');
   }
@@ -776,21 +888,63 @@ Future<List<Map<String, dynamic>>> _dbArkManagedFilesFromRegistry({
 }
 
 Map<String, dynamic> _dbArkCacheLoad() {
-  final f = File(_dbArkCachePath);
-  if (!f.existsSync()) return <String, dynamic>{};
-  try {
-    return asMap(jsonDecode(f.readAsStringSync()));
-  } catch (_) {
-    return <String, dynamic>{};
+  _dbArkMigrateCacheLegacy();
+  final records = <String, dynamic>{};
+  for (final file in _dbArkShardFiles(_dbArkCacheDir)) {
+    final record = _dbArkReadShard(file);
+    if (record == null) continue;
+    final key = mStr(record, '_cacheKey');
+    if (key.isEmpty || file.path != _dbArkShardFile(_dbArkCacheDir, key).path) {
+      logp('⚠️ 忽略无效的方舟文件缓存分片: ${file.path}');
+      continue;
+    }
+    record.remove('_cacheKey');
+    records[key] = record;
+  }
+  return records;
+}
+
+Map<String, dynamic>? _dbArkCacheRead(String key) {
+  _dbArkMigrateCacheLegacy();
+  final record = _dbArkReadShard(_dbArkShardFile(_dbArkCacheDir, key));
+  if (record == null || mStr(record, '_cacheKey') != key) return null;
+  record.remove('_cacheKey');
+  return record;
+}
+
+void _dbArkCacheWrite(String key, Map<String, dynamic> record) {
+  _dbArkMigrateCacheLegacy();
+  _dbArkWriteShard(
+    _dbArkShardFile(_dbArkCacheDir, key),
+    <String, dynamic>{...record, '_cacheKey': key},
+  );
+}
+
+void _dbArkCacheRemoveForFile(String id) {
+  _dbArkMigrateCacheLegacy();
+  for (final file in _dbArkShardFiles(_dbArkCacheDir)) {
+    final record = _dbArkReadShard(file);
+    if (record != null && mStr(record, 'arkFileId') == id) {
+      try {
+        file.deleteSync();
+      } catch (e) {
+        logp('⚠️ Ark 文件缓存分片删除失败 ${file.path}: $e');
+      }
+    }
   }
 }
 
-void _dbArkCacheSave(Map<String, dynamic> m) {
-  try {
-    ensureDir(dsChatDir);
-    File(_dbArkCachePath).writeAsStringSync(jsonEncode(m));
-  } catch (e) {
-    logp('⚠️ 豆包 ark file_id 缓存保存失败: $e');
+void _dbArkCachePrune(int now) {
+  for (final file in _dbArkShardFiles(_dbArkCacheDir)) {
+    final record = _dbArkReadShard(file);
+    if (record == null) continue;
+    if (now - intArgDefault(record, 'at', 0) >= _dbArkFileTtlMs) {
+      try {
+        file.deleteSync();
+      } catch (e) {
+        logp('⚠️ Ark 文件过期缓存分片清理失败 ${file.path}: $e');
+      }
+    }
   }
 }
 
@@ -803,9 +957,8 @@ String _dbArkCacheKey(File f, int size) {
 }
 
 String? _dbArkCacheLookup(String key, double fps, String model) {
-  final raw = _dbArkCacheLoad()[key];
-  if (raw is Map) {
-    final e = asMap(raw);
+  final e = _dbArkCacheRead(key);
+  if (e != null) {
     final id = mStr(e, 'arkFileId');
     final at = intArgDefault(e, 'at', 0);
     final sameFps =
@@ -830,8 +983,7 @@ void _dbArkCacheStore(
   String bucket = '',
   String prefix = '',
 }) {
-  final all = _dbArkCacheLoad();
-  all[key] = <String, dynamic>{
+  final record = <String, dynamic>{
     'arkFileId': arkFileId,
     'model': model,
     'fps': fps,
@@ -852,11 +1004,12 @@ void _dbArkCacheStore(
     'prefix': prefix,
   });
   final now = DateTime.now().millisecondsSinceEpoch;
-  all.removeWhere((_, v) {
-    final e = asMap(v);
-    return now - intArgDefault(e, 'at', 0) >= _dbArkFileTtlMs;
-  });
-  _dbArkCacheSave(all);
+  try {
+    _dbArkCacheWrite(key, record);
+  } catch (e) {
+    logp('⚠️ 豆包 ark file_id 缓存保存失败: $e');
+  }
+  _dbArkCachePrune(now);
 }
 
 /// 管理界面使用的本地注册表 + 方舟实时状态。
@@ -876,13 +1029,7 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
     final id = mStr(e, 'arkFileId');
     if (id.isEmpty || records.containsKey(id)) continue;
     records[id] = e;
-  }
-  try {
-    _dbArkManagedSave(<String, dynamic>{
-      for (final entry in records.entries) entry.key: entry.value,
-    });
-  } catch (e) {
-    logp('⚠️ 迁移方舟视频文件管理注册表失败: $e');
+    _dbArkManagedRemember(<String, dynamic>{...e, 'arkFileId': id});
   }
 
   final cfg = dbVideoArkConfig();
@@ -1133,12 +1280,6 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
       'registered': true,
     };
   }
-  try {
-    _dbArkManagedSave(records);
-  } catch (e) {
-    logp('⚠️ 方舟视频文件管理注册表保存失败: $e');
-  }
-
   final out = items.values.toList();
   out.sort((a, b) =>
       intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
@@ -1221,20 +1362,15 @@ Future<Map<String, dynamic>> dbArkDeleteManagedFile({
 }
 
 void _dbArkForgetManagedFile(String id) {
-  final all = _dbArkCacheLoad();
-  all.removeWhere((_, raw) {
-    if (raw is! Map) return false;
-    return mStr(asMap(raw), 'arkFileId') == id;
-  });
   try {
-    _dbArkCacheSave(all);
+    _dbArkCacheRemoveForFile(id);
   } catch (e) {
     logp('⚠️ 方舟文件管理缓存清理失败: $e');
   }
-  final managed = _dbArkManagedLoad();
-  managed.remove(id);
   try {
-    _dbArkManagedSave(managed);
+    _dbArkMigrateManagedLegacy();
+    final file = _dbArkShardFile(_dbArkManagedDir, id);
+    if (file.existsSync()) file.deleteSync();
   } catch (e) {
     logp('⚠️ Ark 文件对应的本地管理记录清理失败: $e');
   }
@@ -1244,15 +1380,7 @@ void _dbArkForgetManagedFile(String id) {
 void dbArkRemoveManagedRecord(String fileId) {
   final id = fileId.trim();
   if (id.isEmpty) return;
-  final all = _dbArkCacheLoad();
-  all.removeWhere((_, raw) {
-    if (raw is! Map) return false;
-    return mStr(asMap(raw), 'arkFileId') == id;
-  });
-  _dbArkCacheSave(all);
-  final managed = _dbArkManagedLoad();
-  managed.remove(id);
-  _dbArkManagedSave(managed);
+  _dbArkForgetManagedFile(id);
 }
 
 /// 按指定的预处理模型上传，不做模型兜底或自动降级。
