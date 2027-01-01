@@ -52,11 +52,12 @@ import 'package:kewe/src/doubao_translate.dart';
 // ------------------------------------------------------------
 void loadDotEnv() {
   final paths = <String>[
+    '/data/data/com.termux/files/home/.delete_key/.env',
     '$BASE_DIR/.env',
     '${Directory.current.path}/.env',
   ];
   for (final p in paths) {
-    if (parseDotEnvFile(p)) return;
+    parseDotEnvFile(p);
   }
 }
 
@@ -84,6 +85,7 @@ bool parseDotEnvFile(String path) {
     }
     if (key.isEmpty) continue;
     if ((Platform.environment[key] ?? '').isNotEmpty) continue;
+    if (dotEnv.containsKey(key)) continue;
     dotEnv[key] = val;
   }
   return true;
