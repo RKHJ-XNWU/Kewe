@@ -19,7 +19,6 @@ import 'doubao_video_ark.dart';
 import 'doubao_wiki.dart';
 import 'doubao_intent.dart';
 import 'doubao_thinking.dart';
-import 'doubao_tools.dart';
 import 'ds_crypto.dart';
 import 'ds_usage.dart';
 import 'files.dart';
@@ -35,11 +34,7 @@ import 'session_ref.dart';
 import 'tool_gate.dart';
 
 // ------------------------------------------------------------
-// 工具模式系统提示 / 轮次上限：按通道分流
-//   · 豆包通道 → doubao_tools.dart 的专属提示词与档位轮次
-//   · DeepSeek 通道 → 原有全量提示词与 DS_TOOL_MAX_ITERATIONS
-//   专项适配的好处：lite 档不会被灌进 85 条工具约定的长提示，
-//   首包更快；pro/evolving 档则拿到「可长程编排」的更强约束。
+// 所有模型通道统一使用 DeepSeek 工具模式提示词与工具轮次策略。
 // ------------------------------------------------------------
 /// 本次请求真正生效的插件信源。
 ///
@@ -72,17 +67,8 @@ String dbSourcePluginOf(List<String> sources) {
   return sources.isEmpty ? '' : 'wiki';
 }
 
-String dbToolSystemPromptFor(String model, String apiUrl, String lang,
-    {String intentRule = ''}) {
-  final String base;
-  if (apiUrl != DS_API_URL) {
-    final p = dbToolAgentPrompt(model, lang);
-    base = p.trim().isNotEmpty
-        ? p
-        : dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
-  } else {
-    base = dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
-  }
+String dsToolSystemPromptFor(String lang, {String intentRule = ''}) {
+  final base = dsToolAgentPrompt(lang, DS_TOOL_AGENT_SYSTEM_PROMPT);
   final rule = intentRule.trim();
   return rule.isEmpty ? base : '$base\n\n$rule';
 }
@@ -98,13 +84,8 @@ String dsDimOf(String model, [String dim = '']) {
   return dbIsChatModel(model) ? DS_DIM_DB : DS_DIM_DS;
 }
 
-int dbToolMaxIterFor(String model, String apiUrl, int rounds) {
-  var maxIter =
-      apiUrl != DS_API_URL ? dbToolMaxRounds(model) : DS_TOOL_MAX_ITERATIONS;
-  if (maxIter <= 0) maxIter = DS_TOOL_MAX_ITERATIONS;
-  if (rounds > maxIter) maxIter = rounds;
-  return maxIter;
-}
+int dsToolMaxIterationsFor(int rounds) =>
+    rounds > DS_TOOL_MAX_ITERATIONS ? rounds : DS_TOOL_MAX_ITERATIONS;
 
 // ------------------------------------------------------------
 // SSE：流式发送
@@ -351,9 +332,7 @@ Future<void> handleDsChatSendStream(
     final agentMsgs = <Map<String, dynamic>>[
       {
         'role': 'system',
-        'content': dbToolSystemPromptFor(
-          model,
-          apiUrl,
+        'content': dsToolSystemPromptFor(
           lang,
           intentRule: intentRule,
         )
@@ -401,11 +380,7 @@ Future<void> handleDsChatSendStream(
         });
       }
     }
-    final maxIter = dbToolMaxIterFor(model, apiUrl, rounds);
-    if (apiUrl != DS_API_URL) {
-      logp('🫘 豆包专用工具模式: ${dbToolProfileOf(model)} '
-          '／工具 ${dbToolCountOf(model)} 个');
-    }
+    final maxIter = dsToolMaxIterationsFor(rounds);
     logp('🔧 工具模式启动: 最多 $maxIter 次迭代（已注入 Agent 系统提示词）');
 
     final toolReasoningBuf = StringBuffer();
@@ -2164,9 +2139,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     final agentMsgs = <Map<String, dynamic>>[
       {
         'role': 'system',
-        'content': dbToolSystemPromptFor(
-          model,
-          callUrl,
+        'content': dsToolSystemPromptFor(
           uiLang,
           intentRule: toolIntentRule,
         )
@@ -2196,7 +2169,7 @@ Future<void> handleDsChatSend(HttpRequest req) async {
     ToolStreamOutcome outcome;
     try {
       outcome = await callDsWithTools(callKey, model, agentMsgs, maxTokens,
-          temperature, dbToolMaxIterFor(model, callUrl, rounds), usageAcc,
+          temperature, dsToolMaxIterationsFor(rounds), usageAcc,
           apiUrl: callUrl,
           extraBody: dbExtraBody,
           allowSearchTools: effectiveWebSearch);

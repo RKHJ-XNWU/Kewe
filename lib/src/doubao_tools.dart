@@ -1,7 +1,10 @@
 // ============================================================
-// doubao_tools.dart —— 豆包专属工具模式（Doubao Tool Mode）
+// doubao_tools.dart —— 豆包工具档案的旧版兼容实现
 //
-// 与 DeepSeek 工具模式（tools.dart / deepseek_api.dart）并列存在，互不影响：
+// 当前聊天工具模式已统一使用 DeepSeek 工具模式（tools.dart / deepseek_api.dart）。
+// 本文件保留旧档案 helper，但不再接入聊天请求或 schema 选择。
+//
+// 旧实现的设计：
 //   · DeepSeek 模式：全量 85 个工具，统一提示词，工具集不做裁剪；
 //   · 豆包模式：按模型档位裁剪工具集、专用提示词、专用轮次上限，
 //     并允许与「联网内容插件」（Responses API）在同一次请求里混用。

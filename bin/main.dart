@@ -27,7 +27,6 @@ import 'package:kewe/src/devtools.dart';
 import 'package:kewe/src/doubao.dart';
 import 'package:kewe/src/doubao_search.dart';
 import 'package:kewe/src/doubao_ast.dart';
-import 'package:kewe/src/doubao_tools.dart';
 import 'package:kewe/src/doubao_realtime.dart';
 import 'package:kewe/src/realtime_screen.dart';
 import 'package:kewe/src/files.dart';
@@ -426,11 +425,8 @@ Future<void> _serveMain(List<String> args) async {
   await initKnowledgeDir();
   migrateDsChatToPerSession();
 
-  // 工具模式：注入 schema 提供者与执行器
+  // 所有模型通道的工具模式统一注入 DeepSeek schema 与执行器。
   dsToolSchemaProvider = buildDsTools;
-  // 豆包专属工具模式：按模型档位裁剪工具集（doubao_tools.dart）
-  dsDbToolSchemaProvider = buildDbTools;
-  dsDbModelDetector = dbIsDoubaoModel;
   dsToolExecutor = (name, args) => executeDsTool(name, args);
 
   registerRoutes();

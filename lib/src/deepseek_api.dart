@@ -205,61 +205,20 @@ const String DS_TOOL_AGENT_SYSTEM_PROMPT = '''
 // ------------------------------------------------------------
 List<Map<String, dynamic>> Function()? dsToolSchemaProvider;
 
-/// 豆包专属工具集回调（按模型返回）。
-/// 由 bin/main.dart 注入 doubao_tools.dart 的 buildDbTools。
-/// 之所以做成回调而不是直接 import，是为了避免
-/// deepseek_api ↔ doubao_tools ↔ tools 三方循环依赖。
-List<Map<String, dynamic>> Function(String model)? dsDbToolSchemaProvider;
-
-/// 是否豆包模型的判定（由 `bin/main.dart` 注入 `dbIsDoubaoModel`）。
-/// 豆包通道的工具模式不做「续跑提示 / 累计同签名硬停 / 轮次预算提示」，
-/// 工具调用次数不设上限，由模型自行决定何时收尾。
-bool Function(String model)? dsDbModelDetector;
-
-bool dsIsDbModel(String model) {
-  final d = dsDbModelDetector;
-  if (d != null) {
-    try {
-      if (d(model)) return true;
-    } catch (_) {
-      // 探测器异常不得影响主链路，走下面的名称兜底
-    }
-  }
-  // 兜底：不依赖注入时序，模型名本身即可判定豆包通道
-  return model.trim().toLowerCase().startsWith('doubao');
-}
-
-/// 解析本次请求该用哪套工具 schema。
-/// 豆包通道优先用专属集；专属集为空（非豆包模型）时回落到全量集。
+/// 解析本次请求的统一 DeepSeek 工具 schema。
 ///
 /// [allowSearchTools] 为 false 时只移除 `web_search`，保留 `fetch`：
 /// · `web_search` 需要用户开启联网搜索，避免模型自主“无脑乱搜”；
 /// · `fetch` 是工具模式下的显式网页抓取能力（豆包模式也复用 DeepSeek
 ///   官方 fetch），只要工具模式开启就应可用，用户给了 URL 时尤为需要。
-List<Map<String, dynamic>> dsResolveTools(String model, String apiUrl,
-    {bool allowSearchTools = true}) {
-  final all = _dsResolveAllTools(model, apiUrl);
+List<Map<String, dynamic>> dsResolveTools({bool allowSearchTools = true}) {
+  final all = dsToolSchemaProvider?.call() ?? const <Map<String, dynamic>>[];
   if (allowSearchTools) return all;
   return all.where((t) {
     final fn = t['function'];
     if (fn is! Map) return true;
     return '${fn['name'] ?? ''}' != 'web_search';
   }).toList();
-}
-
-List<Map<String, dynamic>> _dsResolveAllTools(String model, String apiUrl) {
-  if (apiUrl != DS_API_URL) {
-    final dbp = dsDbToolSchemaProvider;
-    if (dbp != null) {
-      try {
-        final t = dbp(model);
-        if (t.isNotEmpty) return t;
-      } catch (_) {
-        // 专属集构建异常绝不阻断主链路：回落全量集
-      }
-    }
-  }
-  return dsToolSchemaProvider?.call() ?? const <Map<String, dynamic>>[];
 }
 
 Future<String> Function(String name, Map<String, dynamic> args)? dsToolExecutor;
@@ -724,7 +683,7 @@ Future<DsRawResponse> callDsChatAPIRaw(
   };
   if (withTools) {
     body['tools'] =
-        dsResolveTools(model, apiUrl, allowSearchTools: allowSearchTools);
+        dsResolveTools(allowSearchTools: allowSearchTools);
     body['tool_choice'] = 'auto';
   }
   final client = globalHTTPClient;
@@ -1132,7 +1091,7 @@ Future<ToolStreamOutcome> callDsWithToolsStream(
   // 工具模式沿用调用方按推理等级算出的温度；Kimi 默认 1.0、Lv.900+ 仍为 0.0。
   temperature = dbEffectiveTemperature(model, temperature);
   final tools =
-      dsResolveTools(model, apiUrl, allowSearchTools: allowSearchTools);
+      dsResolveTools(allowSearchTools: allowSearchTools);
 
   final finalContent = StringBuffer();
   final finalReasoning = StringBuffer();

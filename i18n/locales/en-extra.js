@@ -455,11 +455,11 @@ I18N.add('en',`
     プラグインを無効化しました|Plugin disabled
     墨迹天気/頭条記事プラグインが有効中のため、ツールモードは利用できません|Tool mode is unavailable while the Moji Weather or Toutiao Article plugin is enabled
     抖音百科が有効中のため、ツールモードは利用できません|Douyin Encyclopedia is enabled, so tool mode is unavailable
-    豆包専用ツールモードを有効化しました（99ツール・ラウンド無制限）|Doubao tool mode enabled (99 tools, unlimited rounds)
-    豆包専用ツールモードを無効化しました|Doubao tool mode disabled
-    豆包専用ツールモードが利用可能です（99ツール・ラウンド無制限）|Doubao tool mode is available (99 tools, unlimited rounds)
-    豆包専用ツールモード：有効（クリックで無効）|Doubao tool mode: on (tap to turn off)
-    豆包専用ツールモード：無効（クリックで有効）|Doubao tool mode: off (tap to turn on)
+    DeepSeek ツールモードを有効化しました（99ツール・ラウンド無制限）|DeepSeek tool mode enabled (99 tools, unlimited rounds)
+    DeepSeek ツールモードを無効化しました|DeepSeek tool mode disabled
+    DeepSeek ツールモードが利用可能です（99ツール・ラウンド無制限）|DeepSeek tool mode is available (99 tools, unlimited rounds)
+    DeepSeek ツールモード：有効（クリックで無効）|DeepSeek tool mode: on (tap to turn off)
+    DeepSeek ツールモード：無効（クリックで有効）|DeepSeek tool mode: off (tap to turn on)
     データディレクトリ：kewe/data/displaymodels|Data directory: kewe/data/displaymodels
     」を豆包モードへ移行しました|」 was moved to Doubao mode
     に戻しました|Reverted to

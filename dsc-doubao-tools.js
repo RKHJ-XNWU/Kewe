@@ -23,51 +23,51 @@
     var I18N_DICT = {
         'zh-CN': {
             'plugin_locked': '墨迹天气/头条图文插件可与工具模式同时开启',
-            'tool_on': '豆包专属工具模式已开启（99 个工具 · 轮次无限制）',
-            'tool_off': '豆包专属工具模式已关闭',
-            'tool_available': '豆包专属工具模式可用（99 个工具 · 轮次无限制）',
-            'tool_on_title': '豆包专属工具模式：已开启（点击关闭）',
-            'tool_off_title': '豆包专属工具模式：已关闭（点击开启）'
+            'tool_on': 'DeepSeek 工具模式已开启（99 个工具 · 轮次无限制）',
+            'tool_off': 'DeepSeek 工具模式已关闭',
+            'tool_available': 'DeepSeek 工具模式可用（99 个工具 · 轮次无限制）',
+            'tool_on_title': 'DeepSeek 工具模式：已开启（点击关闭）',
+            'tool_off_title': 'DeepSeek 工具模式：已关闭（点击开启）'
         },
         'en-US': {
             'plugin_locked': 'Moji/Toutiao plugins can run together with tool mode',
-            'tool_on': 'Doubao tool mode enabled (99 tools · unlimited rounds)',
-            'tool_off': 'Doubao tool mode disabled',
-            'tool_available': 'Doubao tool mode available (99 tools · unlimited rounds)',
-            'tool_on_title': 'Doubao tool mode: ON (click to disable)',
-            'tool_off_title': 'Doubao tool mode: OFF (click to enable)'
+            'tool_on': 'DeepSeek tool mode enabled (99 tools · unlimited rounds)',
+            'tool_off': 'DeepSeek tool mode disabled',
+            'tool_available': 'DeepSeek tool mode available (99 tools · unlimited rounds)',
+            'tool_on_title': 'DeepSeek tool mode: ON (click to disable)',
+            'tool_off_title': 'DeepSeek tool mode: OFF (click to enable)'
         },
         'ja-JP': {
             'plugin_locked': 'Moji天気/Toutiao記事はツールモードと同時に使えます',
-            'tool_on': '豆包専用ツールモードを有効化しました（99ツール・ラウンド無制限）',
-            'tool_off': '豆包専用ツールモードを無効化しました',
-            'tool_available': '豆包専用ツールモードが利用可能です（99ツール・ラウンド無制限）',
-            'tool_on_title': '豆包専用ツールモード：有効（クリックで無効）',
-            'tool_off_title': '豆包専用ツールモード：無効（クリックで有効）'
+            'tool_on': 'DeepSeek ツールモードを有効化しました（99ツール・ラウンド無制限）',
+            'tool_off': 'DeepSeek ツールモードを無効化しました',
+            'tool_available': 'DeepSeek ツールモードが利用可能です（99ツール・ラウンド無制限）',
+            'tool_on_title': 'DeepSeek ツールモード：有効（クリックで無効）',
+            'tool_off_title': 'DeepSeek ツールモード：無効（クリックで有効）'
         },
         'ko-KR': {
             'plugin_locked': 'Moji 날씨/Toutiao 기사 플러그인은 도구 모드와 함께 사용할 수 있습니다',
-            'tool_on': '두바오 전용 도구 모드가 켜졌습니다 (99 도구 · 라운드 무제한)',
-            'tool_off': '두바오 전용 도구 모드가 꺼졌습니다',
-            'tool_available': '두바오 전용 도구 모드를 사용할 수 있습니다 (99 도구 · 라운드 무제한)',
-            'tool_on_title': '두바오 전용 도구 모드: 켜짐 (클릭으로 끄기)',
-            'tool_off_title': '두바오 전용 도구 모드: 꺼짐 (클릭으로 켜기)'
+            'tool_on': 'DeepSeek 도구 모드가 켜졌습니다 (도구 99개 · 라운드 무제한)',
+            'tool_off': 'DeepSeek 도구 모드가 꺼졌습니다',
+            'tool_available': 'DeepSeek 도구 모드를 사용할 수 있습니다 (도구 99개 · 라운드 무제한)',
+            'tool_on_title': 'DeepSeek 도구 모드: 켜짐 (클릭하여 끄기)',
+            'tool_off_title': 'DeepSeek 도구 모드: 꺼짐 (클릭하여 켜기)'
         },
         'fr-FR': {
             'plugin_locked': 'Les plugins Moji/Toutiao sont compatibles avec le mode outils',
-            'tool_on': 'Mode outils Doubao activé (99 outils · tours illimités)',
-            'tool_off': 'Mode outils Doubao désactivé',
-            'tool_available': 'Mode outils Doubao disponible (99 outils · tours illimités)',
-            'tool_on_title': 'Mode outils Doubao : ON (cliquez pour désactiver)',
-            'tool_off_title': 'Mode outils Doubao : OFF (cliquez pour activer)'
+            'tool_on': 'Mode outils DeepSeek activé (99 outils · tours illimités)',
+            'tool_off': 'Mode outils DeepSeek désactivé',
+            'tool_available': 'Mode outils DeepSeek disponible (99 outils · tours illimités)',
+            'tool_on_title': 'Mode outils DeepSeek : ON (cliquez pour désactiver)',
+            'tool_off_title': 'Mode outils DeepSeek : OFF (cliquez pour activer)'
         },
         'ru-RU': {
             'plugin_locked': 'Плагины Moji/Toutiao совместимы с режимом инструментов',
-            'tool_on': 'Режим инструментов Doubao включён (99 инструментов · безлимит раундов)',
-            'tool_off': 'Режим инструментов Doubao выключен',
-            'tool_available': 'Режим инструментов Doubao доступен (99 инструментов · безлимит раундов)',
-            'tool_on_title': 'Режим инструментов Doubao: ВКЛ (нажмите для выключения)',
-            'tool_off_title': 'Режим инструментов Doubao: ВЫКЛ (нажмите для включения)'
+            'tool_on': 'Режим инструментов DeepSeek включён (99 инструментов · без лимита раундов)',
+            'tool_off': 'Режим инструментов DeepSeek выключен',
+            'tool_available': 'Режим инструментов DeepSeek доступен (99 инструментов · без лимита раундов)',
+            'tool_on_title': 'Режим инструментов DeepSeek: ВКЛ (нажмите, чтобы выключить)',
+            'tool_off_title': 'Режим инструментов DeepSeek: ВЫКЛ (нажмите, чтобы включить)'
         }
     };
 

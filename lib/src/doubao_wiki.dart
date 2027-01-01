@@ -1004,7 +1004,7 @@ Future<DbWikiToolOutcome> callDbWikiWithToolsStream(
   //   时会出现同名冲突：模型可能选中 function 版，而该工具受「联网搜索」
   //   闸门约束，被拒绝后反复重试，前端就表现为「调用超时」。
   //   插件模式下只保留内置插件负责检索，function 工具集不再提供同名项。
-  final fnTools = dbWikiToolsFromChat(dsResolveTools(model, 'ark'))
+  final fnTools = dbWikiToolsFromChat(dsResolveTools())
       .where((t) => '${t['name'] ?? ''}' != 'web_search')
       .toList();
   final tools = <Map<String, dynamic>>[
