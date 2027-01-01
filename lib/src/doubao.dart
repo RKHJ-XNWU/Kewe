@@ -2868,7 +2868,7 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
   final res = req.response;
   final cfg = getDbConfig();
   final apiKey = cfg.apiKey.trim();
-  if (apiKey.isEmpty && req.method != 'GET') {
+  if (apiKey.isEmpty && req.method != 'GET' && req.method != 'PUT') {
     await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
     return;
   }
@@ -2878,6 +2878,31 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
       await dsJSONOk(res, 200, result);
     } catch (e) {
       await dsJSONErr(res, 502, '查询视频理解衍生文件失败：$e');
+    }
+    return;
+  }
+  if (req.method == 'PUT') {
+    try {
+      final body = await readJsonBody(req);
+      final accessKey = mStr(body, 'tosAccessKey').trim();
+      final secretKey = mStr(body, 'tosSecretKey').trim();
+      if (accessKey.isEmpty || secretKey.isEmpty) {
+        await dsJSONErr(res, 400, 'TOS AccessKey 和 SecretKey 均为必填项');
+        return;
+      }
+      final arkConfig = dbVideoArkConfig();
+      arkConfig.tosAccessKey = accessKey;
+      arkConfig.tosSecretKey = secretKey;
+      if (!saveDbVideoArkConfig(arkConfig)) {
+        await dsJSONErr(res, 500, 'TOS 查询凭据保存失败');
+        return;
+      }
+      await dsJSONOk(res, 200, <String, dynamic>{
+        'success': true,
+        'tosListingConfigured': true,
+      });
+    } catch (e) {
+      await dsJSONErr(res, 400, '保存 TOS 查询凭据失败：$e');
     }
     return;
   }

@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="dsc-forum.css?v=1">
     <link rel="stylesheet" href="dsc-vocab.css?v=20261216-vocabspeak2">
     <link rel="stylesheet" href="dsc-doubao.css?v=20261227-imgph1">
-    <link rel="stylesheet" href="dsc-video-files.css?v=20270101-video-files4">
+    <link rel="stylesheet" href="dsc-video-files.css?v=20270101-video-files5">
     <link rel="stylesheet" href="kewe-auth.css?v=20261206-account1">
     <link rel="stylesheet" href="kewe-toplang.css?v=20261123-auth1">
     <link rel="stylesheet" href="dsc-pip.css?v=20261206-fix7">
@@ -275,6 +275,14 @@
             </header>
             <main class="dsc-video-files-main">
                 <div class="dsc-video-files-notice" id="dscVideoFilesNotice"></div>
+                <form class="dsc-video-files-tos-config" id="dscVideoFilesTosForm">
+                    <p id="dscVideoFilesTosHelp"></p>
+                    <label for="dscVideoFilesTosAccessKey">TOS AccessKey</label>
+                    <input id="dscVideoFilesTosAccessKey" type="password" autocomplete="off">
+                    <label for="dscVideoFilesTosSecretKey">TOS SecretKey</label>
+                    <input id="dscVideoFilesTosSecretKey" type="password" autocomplete="new-password">
+                    <button id="dscVideoFilesTosSave" type="submit"></button>
+                </form>
                 <div class="dsc-video-files-summary" id="dscVideoFilesSummary"></div>
                 <div class="dsc-video-files-empty" id="dscVideoFilesEmpty" hidden></div>
                 <div class="dsc-video-files-list" id="dscVideoFilesList"></div>

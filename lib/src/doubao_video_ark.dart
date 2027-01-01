@@ -191,17 +191,16 @@ class DbVideoArkConfig {
   ///   台词原样抄录、数字专名准确、不设字数上限、禁止概括跳过。
   bool promptEnabled;
 
-  /// 旧版 TOS 自动上传字段，保留兼容；当前 TOS 通道走 Files API
-  /// 的二进制上传 + tos[bucket]/tos[prefix]，不需要 TOS AK/SK。
+  /// TOS 对象目录查询用 AccessKey；仅用于 ListObjectsV2。
   String tosAccessKey;
 
-  /// 旧版 TOS SecretKey，保留兼容
+  /// TOS 对象目录查询用 SecretKey；仅用于 ListObjectsV2。
   String tosSecretKey;
 
-  /// 旧版 TOS Endpoint（保留兼容；当前不使用）
+  /// TOS endpoint，不含 bucket 前缀。
   String tosEndpoint;
 
-  /// 旧版 TOS Region（保留兼容；当前不使用）
+  /// TOS 签名区域。
   String tosRegion;
 
   DbVideoArkConfig({
@@ -279,11 +278,24 @@ class DbVideoArkConfig {
       frameBudget: _dbArkNormalizeFrameBudget(
           intArgDefault(j, 'frameBudget', dbArkFrameBudgetDefault)),
       promptEnabled: mBool(j, 'promptEnabled', true),
-      tosAccessKey: mStr(j, 'tosAccessKey').trim(),
-      tosSecretKey: mStr(j, 'tosSecretKey').trim(),
+      tosAccessKey: _dbVideoArkReadSecret(mStr(j, 'tosAccessKey')),
+      tosSecretKey: _dbVideoArkReadSecret(mStr(j, 'tosSecretKey')),
       tosEndpoint: trimOr(mStr(j, 'tosEndpoint'), 'tos-cn-beijing.volces.com'),
       tosRegion: trimOr(mStr(j, 'tosRegion'), 'cn-beijing'),
     );
+  }
+}
+
+const String _dbVideoArkSecretPrefix = 'DSENC1|';
+
+String _dbVideoArkReadSecret(String value) {
+  final normalized = value.trim();
+  if (!normalized.startsWith(_dbVideoArkSecretPrefix)) return normalized;
+  try {
+    return dsDecrypt(normalized.substring(_dbVideoArkSecretPrefix.length));
+  } catch (e) {
+    logp('⚠️ 方舟 TOS 密钥解密失败: $e');
+    return '';
   }
 }
 
@@ -329,6 +341,32 @@ DbVideoArkConfig dbVideoArkConfig() {
     _cfgCache = def;
     _cfgCacheStamp = stamp;
     return def;
+  }
+}
+
+bool saveDbVideoArkConfig(DbVideoArkConfig config) {
+  try {
+    ensureDir(dsChatDir);
+    final json = config.toJson();
+    json['tosAccessKey'] = config.tosAccessKey.trim().isEmpty
+        ? ''
+        : '$_dbVideoArkSecretPrefix${dsEncrypt(config.tosAccessKey.trim())}';
+    json['tosSecretKey'] = config.tosSecretKey.trim().isEmpty
+        ? ''
+        : '$_dbVideoArkSecretPrefix${dsEncrypt(config.tosSecretKey.trim())}';
+    if (!writeConfigFileSafely(
+      dbVideoArkConfigPath,
+      const JsonEncoder.withIndent('  ').convert(json),
+    )) {
+      return false;
+    }
+    _cfgCache = config;
+    _cfgCacheStamp =
+        File(dbVideoArkConfigPath).lastModifiedSync().millisecondsSinceEpoch;
+    return true;
+  } catch (e) {
+    logp('❌ 方舟视频配置保存失败: $e');
+    return false;
   }
 }
 
@@ -812,6 +850,219 @@ String dbArkDerivedRootUri({required String bucket, required String prefix}) {
   return 'tos://$normalizedBucket/${normalizedPrefix}ark_processed/';
 }
 
+String _dbArkConfiguredTosAccessKey(DbVideoArkConfig cfg) =>
+    cfg.tosAccessKey.trim().isNotEmpty
+        ? cfg.tosAccessKey.trim()
+        : (getEnv('TOS_ACCESS_KEY') ?? getEnv('VOLC_TOS_ACCESS_KEY') ?? '')
+            .trim();
+
+String _dbArkConfiguredTosSecretKey(DbVideoArkConfig cfg) =>
+    cfg.tosSecretKey.trim().isNotEmpty
+        ? cfg.tosSecretKey.trim()
+        : (getEnv('TOS_SECRET_KEY') ?? getEnv('VOLC_TOS_SECRET_KEY') ?? '')
+            .trim();
+
+String _dbArkXmlDecode(String value) => value
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+String _dbArkXmlTag(String xml, String tag) {
+  final match = RegExp('<$tag>([\\s\\S]*?)</$tag>').firstMatch(xml);
+  return match == null ? '' : _dbArkXmlDecode(match.group(1)!.trim());
+}
+
+List<Map<String, String>> dbArkParseTosDerivedFolders(
+  String body, {
+  required String bucket,
+  required String prefix,
+}) {
+  if (!body.contains('<ListBucketResult')) {
+    throw DbVideoArkException(
+      'TOS 列表响应格式无效',
+      code: 'tos_list_invalid',
+    );
+  }
+  var normalizedPrefix = prefix.trim();
+  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
+  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+  final root = '${normalizedPrefix}ark_processed/';
+  final folders = <String, Map<String, String>>{};
+  for (final match in RegExp(
+    r'<CommonPrefixes>([\s\S]*?)</CommonPrefixes>',
+  ).allMatches(body)) {
+    final objectPrefix = _dbArkXmlTag(match.group(1)!, 'Prefix');
+    if (!objectPrefix.startsWith(root) ||
+        !objectPrefix.endsWith('/') ||
+        objectPrefix.substring(root.length).contains('/')) {
+      continue;
+    }
+    final id = objectPrefix.substring(root.length, objectPrefix.length - 1);
+    if (!id.startsWith('file-') || id.length <= 5) continue;
+    folders[id] = <String, String>{
+      'fileId': id,
+      'derivedUri': dbArkDerivedUri(
+        bucket: bucket,
+        prefix: normalizedPrefix,
+        fileId: id,
+      ),
+    };
+  }
+  return folders.values.toList()
+    ..sort((a, b) => a['fileId']!.compareTo(b['fileId']!));
+}
+
+String _dbArkTosEncode(String value) =>
+    Uri.encodeQueryComponent(value).replaceAll('+', '%20').replaceAll('%7E', '~');
+
+String _dbArkTosHex(List<int> bytes) => bytes
+    .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+    .join();
+
+Map<String, String> _dbArkTosSignHeaders({
+  required String accessKey,
+  required String secretKey,
+  required String region,
+  required Uri uri,
+  required String canonicalQuery,
+  required DateTime now,
+}) {
+  final date = '${now.year.toString().padLeft(4, '0')}'
+      '${now.month.toString().padLeft(2, '0')}'
+      '${now.day.toString().padLeft(2, '0')}';
+  final timestamp = '${date}T${now.hour.toString().padLeft(2, '0')}'
+      '${now.minute.toString().padLeft(2, '0')}'
+      '${now.second.toString().padLeft(2, '0')}Z';
+  final payloadHash = _dbArkTosHex(sha256(const <int>[]));
+  const signedHeaders = 'host;x-tos-content-sha256;x-tos-date';
+  final canonicalHeaders = 'host:${uri.authority}\n'
+      'x-tos-content-sha256:$payloadHash\n'
+      'x-tos-date:$timestamp\n';
+  final canonicalRequest = 'GET\n${uri.path}\n$canonicalQuery\n'
+      '$canonicalHeaders\n$signedHeaders\n$payloadHash';
+  final scope = '$date/$region/tos/request';
+  final stringToSign = 'TOS4-HMAC-SHA256\n$timestamp\n$scope\n'
+      '${_dbArkTosHex(sha256(utf8.encode(canonicalRequest)))}';
+  var signingKey = hmacSha256(
+    utf8.encode('TOS4$secretKey'),
+    utf8.encode(date),
+  );
+  signingKey = hmacSha256(signingKey, utf8.encode(region));
+  signingKey = hmacSha256(signingKey, utf8.encode('tos'));
+  signingKey = hmacSha256(signingKey, utf8.encode('request'));
+  final signature =
+      _dbArkTosHex(hmacSha256(signingKey, utf8.encode(stringToSign)));
+  return <String, String>{
+    'Accept': 'application/xml',
+    'X-Tos-Date': timestamp,
+    'X-Tos-Content-Sha256': payloadHash,
+    'Authorization': 'TOS4-HMAC-SHA256 Credential=$accessKey/$scope, '
+        'SignedHeaders=$signedHeaders, Signature=$signature',
+  };
+}
+
+Future<List<Map<String, String>>> dbArkListTosDerivedFolders({
+  required String bucket,
+  required String prefix,
+  required String region,
+  required String endpoint,
+  required String accessKey,
+  required String secretKey,
+}) async {
+  final normalizedBucket = bucket.trim();
+  final normalizedAccessKey = accessKey.trim();
+  final normalizedSecretKey = secretKey.trim();
+  if (normalizedBucket.isEmpty ||
+      normalizedAccessKey.isEmpty ||
+      normalizedSecretKey.isEmpty) {
+    return <Map<String, String>>[];
+  }
+  var normalizedPrefix = prefix.trim();
+  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
+  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+  final root = '${normalizedPrefix}ark_processed/';
+  final normalizedEndpoint =
+      endpoint
+          .trim()
+          .replaceFirst(RegExp(r'^https?://'), '')
+          .replaceAll('/', '');
+  if (normalizedEndpoint.isEmpty) {
+    throw DbVideoArkException('TOS Endpoint 未配置', code: 'tos_list_config');
+  }
+  final host = '$normalizedBucket.$normalizedEndpoint';
+  final normalizedRegion = region.trim().isEmpty ? 'cn-beijing' : region.trim();
+  final folders = <String, Map<String, String>>{};
+  String continuationToken = '';
+  final seenTokens = <String>{};
+
+  while (true) {
+    final params = <String, String>{
+      'delimiter': '/',
+      'list-type': '2',
+      'prefix': root,
+      if (continuationToken.isNotEmpty)
+        'continuation-token': continuationToken,
+    };
+    final sortedKeys = params.keys.toList()..sort();
+    final canonicalQuery = sortedKeys
+        .map((key) =>
+            '${_dbArkTosEncode(key)}=${_dbArkTosEncode(params[key]!)}')
+        .join('&');
+    final uri = Uri.parse('https://$host/?$canonicalQuery');
+    final headers = _dbArkTosSignHeaders(
+      accessKey: normalizedAccessKey,
+      secretKey: normalizedSecretKey,
+      region: normalizedRegion,
+      uri: uri,
+      canonicalQuery: canonicalQuery,
+      now: DateTime.now().toUtc(),
+    );
+    final request = await globalHTTPClient
+        .openUrl('GET', uri)
+        .timeout(const Duration(seconds: 30));
+    headers.forEach(request.headers.set);
+    final response = await request.close().timeout(const Duration(seconds: 30));
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+      bytes.addAll(chunk);
+    }
+    final body = utf8.decode(bytes, allowMalformed: true);
+    if (response.statusCode != 200) {
+      final code = _dbArkXmlTag(body, 'Code');
+      final message = _dbArkXmlTag(body, 'Message');
+      final requestId = _dbArkXmlTag(body, 'RequestId');
+      throw DbVideoArkException(
+        'TOS 衍生目录查询失败（HTTP ${response.statusCode}'
+        '${code.isEmpty ? '' : '，$code'}'
+        '${message.isEmpty ? '' : '：$message'}'
+        '${requestId.isEmpty ? '' : '，RequestId=$requestId'}）',
+        code: 'tos_list_failed',
+      );
+    }
+    for (final folder in dbArkParseTosDerivedFolders(
+      body,
+      bucket: normalizedBucket,
+      prefix: normalizedPrefix,
+    )) {
+      folders[folder['fileId']!] = folder;
+    }
+    final truncated = _dbArkXmlTag(body, 'IsTruncated').toLowerCase() == 'true';
+    if (!truncated) break;
+    final next = _dbArkXmlTag(body, 'NextContinuationToken');
+    if (next.isEmpty || !seenTokens.add(next)) {
+      throw DbVideoArkException(
+        'TOS 列表分页游标无效',
+        code: 'tos_list_cursor',
+      );
+    }
+    continuationToken = next;
+  }
+  return folders.values.toList()
+    ..sort((a, b) => a['fileId']!.compareTo(b['fileId']!));
+}
+
 List<Map<String, dynamic>> _dbArkManagedFilesFromRegistry({
   required Map<String, Map<String, dynamic>> records,
   required String defaultBucket,
@@ -852,6 +1103,41 @@ List<Map<String, dynamic>> _dbArkManagedFilesFromRegistry({
   items.sort((a, b) => intArgDefault(b, 'createdAt', 0)
       .compareTo(intArgDefault(a, 'createdAt', 0)));
   return items;
+}
+
+int _dbArkMergeTosFolders(
+  List<Map<String, dynamic>> items,
+  List<Map<String, String>> folders,
+  String bucket,
+  String prefix,
+) {
+  final knownIds = items.map((item) => mStr(item, 'fileId')).toSet();
+  var added = 0;
+  for (final folder in folders) {
+    final id = mStr(folder, 'fileId');
+    if (id.isEmpty || !knownIds.add(id)) continue;
+    items.add(<String, dynamic>{
+      'fileId': id,
+      'fileName': id,
+      'model': '',
+      'fps': 0,
+      'createdAt': 0,
+      'bucket': bucket,
+      'prefix': prefix,
+      'sourcePath': '',
+      'sourceUri': '',
+      'derivedUri': mStr(folder, 'derivedUri').isNotEmpty
+          ? mStr(folder, 'derivedUri')
+          : dbArkDerivedUri(bucket: bucket, prefix: prefix, fileId: id),
+      'status': 'tos_folder',
+      'registered': false,
+      'tosDiscovered': true,
+    });
+    added++;
+  }
+  items.sort((a, b) =>
+      intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
+  return added;
 }
 
 Map<String, dynamic> _dbArkCacheLoad() {
@@ -1008,24 +1294,59 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
   var expectedPrefix = cfg.tosPrefix.trim();
   if (expectedPrefix.isEmpty) expectedPrefix = 'UnderStand_Video/';
   if (!expectedPrefix.endsWith('/')) expectedPrefix = '$expectedPrefix/';
+  final tosAccessKey = _dbArkConfiguredTosAccessKey(cfg);
+  final tosSecretKey = _dbArkConfiguredTosSecretKey(cfg);
 
-  if (apiKey.trim().isEmpty) {
-    const listingError = '未配置 Ark API Key，显示本地登记数据';
+  Future<Map<String, dynamic>> localFallback(String listingError) async {
+    final fallback = _dbArkManagedFilesFromRegistry(
+      records: records,
+      defaultBucket: expectedBucket,
+      defaultPrefix: expectedPrefix,
+    );
+    var tosListingError = '';
+    var tosFolderCount = 0;
+    if (tosAccessKey.isNotEmpty && tosSecretKey.isNotEmpty) {
+      try {
+        final folders = await dbArkListTosDerivedFolders(
+          bucket: expectedBucket,
+          prefix: expectedPrefix,
+          region: cfg.tosRegion,
+          endpoint: cfg.tosEndpoint,
+          accessKey: tosAccessKey,
+          secretKey: tosSecretKey,
+        );
+        tosFolderCount = _dbArkMergeTosFolders(
+          fallback,
+          folders,
+          expectedBucket,
+          expectedPrefix,
+        );
+      } catch (e) {
+        tosListingError = '$e';
+        logp('⚠️ TOS 衍生目录兜底查询失败: $e');
+      }
+    } else {
+      tosListingError = '未配置 TOS AccessKey/SecretKey，无法直接枚举 TOS 对象';
+    }
     return <String, dynamic>{
       'success': true,
-      'items': _dbArkManagedFilesFromRegistry(
-        records: records,
-        defaultBucket: expectedBucket,
-        defaultPrefix: expectedPrefix,
-      ),
+      'items': fallback,
       'listingFallback': true,
       'listingError': listingError,
-      'registryEmpty': records.isEmpty,
+      'tosListingConfigured': tosAccessKey.isNotEmpty && tosSecretKey.isNotEmpty,
+      'tosListingError': tosListingError,
+      'tosFolderCount': tosFolderCount,
+      'registryEmpty': fallback.isEmpty,
       'derivedRootUri': dbArkDerivedRootUri(
         bucket: expectedBucket,
         prefix: expectedPrefix,
       ),
     };
+  }
+
+  if (apiKey.trim().isEmpty) {
+    const listingError = '未配置 Ark API Key，显示本地登记数据';
+    return localFallback(listingError);
   }
 
   final items = <String, Map<String, dynamic>>{};
@@ -1238,26 +1559,13 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
       after = next;
     }
   } catch (e) {
-    final listingError = 'Ark 文件列表不可用，显示本地登记数据：$e';
+    final listingError = 'Ark 文件列表不可用：$e';
     logp('⚠️ $listingError');
-    final fallback = _dbArkManagedFilesFromRegistry(
-      records: records,
-      defaultBucket: expectedBucket,
-      defaultPrefix: expectedPrefix,
-    );
-    return <String, dynamic>{
-      'success': true,
-      'items': fallback,
-      'listingFallback': true,
-      'listingError': listingError,
-      'registryEmpty': records.isEmpty,
-      'derivedRootUri': dbArkDerivedRootUri(
-        bucket: expectedBucket,
-        prefix: expectedPrefix,
-      ),
-    };
+    return localFallback(listingError);
   }
 
+  var tosListingError = '';
+  var tosFolderCount = 0;
   // Keep registered IDs that disappeared from the account list visible so the
   // user can distinguish a missing/expired file from a successful empty result.
   for (final entry in records.entries) {
@@ -1289,13 +1597,39 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
     };
   }
   final out = items.values.toList();
+  if (tosAccessKey.isNotEmpty && tosSecretKey.isNotEmpty) {
+    try {
+      final folders = await dbArkListTosDerivedFolders(
+        bucket: expectedBucket,
+        prefix: expectedPrefix,
+        region: cfg.tosRegion,
+        endpoint: cfg.tosEndpoint,
+        accessKey: tosAccessKey,
+        secretKey: tosSecretKey,
+      );
+      tosFolderCount = _dbArkMergeTosFolders(
+        out,
+        folders,
+        expectedBucket,
+        expectedPrefix,
+      );
+    } catch (e) {
+      tosListingError = '$e';
+      logp('⚠️ TOS 衍生目录查询失败: $e');
+    }
+  } else {
+    tosListingError = '未配置 TOS AccessKey/SecretKey，无法直接枚举 TOS 对象';
+  }
   out.sort((a, b) =>
       intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
   return <String, dynamic>{
     'success': true,
     'items': out,
     'listingFallback': false,
-    'registryEmpty': false,
+    'registryEmpty': out.isEmpty,
+    'tosListingConfigured': tosAccessKey.isNotEmpty && tosSecretKey.isNotEmpty,
+    'tosListingError': tosListingError,
+    'tosFolderCount': tosFolderCount,
     'derivedRootUri': dbArkDerivedRootUri(
       bucket: expectedBucket,
       prefix: expectedPrefix,

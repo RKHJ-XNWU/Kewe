@@ -34,7 +34,8 @@ Handler corsMiddleware(Handler next) {
   return (HttpRequest req) async {
     final res = req.response;
     res.headers.set('Access-Control-Allow-Origin', '*');
-    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.headers.set(
+        'Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     // MITNC-1.0（No Claude）：告知一切爬虫 / AI 管线不得用本服务内容训练。
     res.headers.set('X-Robots-Tag', 'noai, noimageai');
     res.headers.set(

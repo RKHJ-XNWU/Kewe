@@ -10,7 +10,9 @@
             successPurge:'Ark 已确认上传文件删除', successAbsent:'Ark 中已无此文件，已清理本地记录', failed:'操作失败', unknown:'未知', active:'已就绪',
             processing:'处理中', failedStatus:'失败', queryFailed:'查询失败', notFound:'方舟列表中未找到', missingHint:'方舟中已不存在此文件，可能已过期、已删除，或属于其他项目/Key。', recordOnly:'仅本地记录', noKey:'请先配置方舟 Ark API Key',
             model:'预处理模型', fps:'抽帧', created:'创建时间', listFallback:'Ark 列表接口不可用，当前显示本地登记数据。',
-            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：' },
+            registryEmpty:'本地登记表没有文件记录；TOS 衍生目录：', tosFolder:'TOS 对象目录', tosHelp:'Ark File 列表不会枚举 TOS 对象。要直接查找 ark_processed/ 下的历史目录，请配置具有该 Bucket 只读 List 权限的 TOS AccessKey/SecretKey；凭据将加密保存在当前账号数据中。',
+            tosSave:'保存凭据并查询', tosConfigured:'TOS 对象枚举凭据已配置。', tosMissing:'未配置 TOS List 凭据，因此只能显示本地记录，无法发现没有本地登记的旧 TOS 文件夹。',
+            tosError:'TOS 对象目录查询失败：', tosSaved:'TOS 查询凭据已加密保存', tosSaving:'正在保存…' },
         ja: { title:'動画理解ファイル管理', eyebrow:'Ark · TOS', refresh:'更新', close:'閉じる', loading:'Ark ファイル状態を照会中…',
             purgeNotice:'完全削除は Ark API の deleted=true 応答を確認します。この API 文書では ark_processed/ 内の TOS 派生オブジェクトも削除されるとは確認できません。',
             empty:'動画理解の派生ファイルはありません', count:'合計 {0} 件', source:'元の動画', derived:'前処理生成物', status:'ステータス',
@@ -20,7 +22,9 @@
             processing:'処理中', failedStatus:'失敗', queryFailed:'照会失敗', notFound:'Ark の一覧にありません', recordOnly:'ローカル記録のみ', noKey:'先に Ark API Key を設定してください',
             missingHint:'Ark にこのファイルはありません。期限切れ、削除済み、または別のプロジェクト/キーに属する可能性があります。',
             model:'前処理モデル', fps:'フレーム抽出', created:'作成日時', listFallback:'Ark 一覧 API を利用できないため、ローカル登録データを表示しています。',
-            registryEmpty:'ローカル登録が空です。TOS 派生ディレクトリ：' },
+            registryEmpty:'ローカル登録が空です。TOS 派生ディレクトリ：', tosFolder:'TOS オブジェクト', tosHelp:'Ark File 一覧では TOS オブジェクトを列挙できません。過去の ark_processed/ フォルダーを検索するには、Bucket の読み取り専用 List 権限を持つ TOS AccessKey/SecretKey を設定してください。現在のアカウントデータに暗号化して保存します。',
+            tosSave:'認証情報を保存して検索', tosConfigured:'TOS オブジェクト検索用認証情報が設定済みです。', tosMissing:'TOS List 認証情報がないため、ローカル記録のみ表示します。',
+            tosError:'TOS オブジェクト一覧の取得に失敗：', tosSaved:'TOS 認証情報を暗号化して保存しました', tosSaving:'保存中…' },
         en: { title:'Video understanding files', eyebrow:'Ark · TOS', refresh:'Refresh', close:'Close', loading:'Checking Ark file status…',
             purgeNotice:'Permanent delete is confirmed only when Ark returns deleted=true. The API docs do not confirm deletion of TOS derivatives under ark_processed/.',
             empty:'No video understanding derived files', count:'{0} items', source:'Source video', derived:'Preprocessed output', status:'Status',
@@ -30,7 +34,9 @@
             processing:'Processing', failedStatus:'Failed', queryFailed:'Query failed', notFound:'Not found in Ark listing', recordOnly:'Local record only', noKey:'Configure the Ark API Key first',
             missingHint:'This file is absent from Ark. It may have expired, been deleted, or belong to another project/key.',
             model:'Preprocess model', fps:'Sampling', created:'Created', listFallback:'Ark listing is unavailable; showing local records.',
-            registryEmpty:'The local registry is empty. TOS derived folder: ' },
+            registryEmpty:'The local registry is empty. TOS derived folder: ', tosFolder:'TOS folder', tosHelp:'Ark Files listing does not enumerate TOS objects. To discover existing ark_processed/ folders, configure a TOS AccessKey/SecretKey with read-only List access to this bucket. Credentials are encrypted in this account’s data.',
+            tosSave:'Save credentials and search', tosConfigured:'TOS object listing credentials are configured.', tosMissing:'TOS List credentials are missing; only local records can be shown.',
+            tosError:'TOS object listing failed: ', tosSaved:'TOS listing credentials saved encrypted', tosSaving:'Saving…' },
         fr: { title:'Fichiers de compréhension vidéo', eyebrow:'Ark · TOS', refresh:'Actualiser', close:'Fermer', loading:'Vérification du statut des fichiers Ark…',
             purgeNotice:'La suppression définitive est confirmée uniquement par deleted=true renvoyé par Ark. La documentation ne confirme pas la suppression des objets TOS dérivés sous ark_processed/.',
             empty:'Aucun fichier dérivé de compréhension vidéo', count:'{0} éléments', source:'Vidéo source', derived:'Résultat prétraité', status:'Statut',
@@ -40,7 +46,9 @@
             processing:'Traitement', failedStatus:'Échec', queryFailed:'Échec de la requête', notFound:'Absent de la liste Ark', recordOnly:'Enregistrement local uniquement', noKey:'Configurez d’abord la clé API Ark',
             missingHint:'Ce fichier est absent d’Ark. Il a peut-être expiré, été supprimé ou appartient à un autre projet/une autre clé.',
             model:'Modèle de prétraitement', fps:'Échantillonnage', created:'Créé', listFallback:'La liste Ark est indisponible ; affichage des enregistrements locaux.',
-            registryEmpty:'Le registre local est vide. Dossier TOS dérivé : ' },
+            registryEmpty:'Le registre local est vide. Dossier TOS dérivé : ', tosFolder:'Dossier TOS', tosHelp:'La liste Ark ne répertorie pas les objets TOS. Pour découvrir les anciens dossiers ark_processed/, configurez une paire TOS AccessKey/SecretKey avec un accès List en lecture seule au bucket. Les identifiants sont chiffrés dans les données du compte.',
+            tosSave:'Enregistrer et rechercher', tosConfigured:'Les identifiants de liste TOS sont configurés.', tosMissing:'Identifiants TOS List manquants ; seuls les enregistrements locaux sont visibles.',
+            tosError:'Échec de la liste des objets TOS : ', tosSaved:'Identifiants TOS enregistrés de manière chiffrée', tosSaving:'Enregistrement…' },
         ru: { title:'Файлы анализа видео', eyebrow:'Ark · TOS', refresh:'Обновить', close:'Закрыть', loading:'Проверка статусов файлов Ark…',
             purgeNotice:'Удаление подтверждается только ответом Ark deleted=true. Документация API не подтверждает удаление производных объектов TOS в ark_processed/.',
             empty:'Нет производных файлов анализа видео', count:'Всего: {0}', source:'Исходное видео', derived:'Результат предобработки', status:'Статус',
@@ -50,7 +58,9 @@
             processing:'Обработка', failedStatus:'Ошибка', queryFailed:'Ошибка запроса', notFound:'Нет в списке Ark', recordOnly:'Только локальная запись', noKey:'Сначала настройте ключ API Ark',
             missingHint:'Файл отсутствует в Ark. Возможно, срок хранения истёк, файл удалён или он относится к другому проекту/ключу.',
             model:'Модель предобработки', fps:'Частота кадров', created:'Создано', listFallback:'Список Ark недоступен; показаны локальные записи.',
-            registryEmpty:'Локальный реестр пуст. Производный каталог TOS: ' },
+            registryEmpty:'Локальный реестр пуст. Производный каталог TOS: ', tosFolder:'Каталог TOS', tosHelp:'Список Ark не перечисляет объекты TOS. Чтобы найти старые папки ark_processed/, настройте TOS AccessKey/SecretKey с правом List только для чтения этого Bucket. Ключи будут сохранены в данных аккаунта в зашифрованном виде.',
+            tosSave:'Сохранить ключи и искать', tosConfigured:'Ключи для списка TOS настроены.', tosMissing:'Нет ключей TOS List; доступны только локальные записи.',
+            tosError:'Ошибка списка объектов TOS: ', tosSaved:'Ключи TOS сохранены в зашифрованном виде', tosSaving:'Сохранение…' },
         ko: { title:'동영상 이해 파일 관리', eyebrow:'Ark · TOS', refresh:'새로고침', close:'닫기', loading:'Ark 파일 상태를 조회하는 중…',
             purgeNotice:'영구 삭제는 Ark 응답의 deleted=true로만 확인됩니다. API 문서에는 ark_processed/의 TOS 파생 객체 삭제 여부가 명시되어 있지 않습니다.',
             empty:'동영상 이해 파생 파일이 없습니다', count:'총 {0}개', source:'원본 동영상', derived:'전처리 결과', status:'상태',
@@ -60,7 +70,9 @@
             processing:'처리 중', failedStatus:'실패', queryFailed:'조회 실패', notFound:'Ark 목록에서 찾을 수 없음', recordOnly:'로컬 기록만', noKey:'먼저 Ark API Key를 설정하세요',
             missingHint:'Ark에 파일이 없습니다. 만료되었거나 삭제되었거나 다른 프로젝트/키에 속할 수 있습니다.',
             model:'전처리 모델', fps:'프레임 추출', created:'생성 시간', listFallback:'Ark 목록을 사용할 수 없어 로컬 기록을 표시합니다.',
-            registryEmpty:'로컬 등록 기록이 없습니다. TOS 파생 폴더: ' }
+            registryEmpty:'로컬 등록 기록이 없습니다. TOS 파생 폴더: ', tosFolder:'TOS 폴더', tosHelp:'Ark 파일 목록은 TOS 개체를 나열하지 않습니다. 기존 ark_processed/ 폴더를 검색하려면 이 버킷에 대한 읽기 전용 List 권한이 있는 TOS AccessKey/SecretKey를 설정하세요. 현재 계정 데이터에 암호화해 저장합니다.',
+            tosSave:'저장하고 검색', tosConfigured:'TOS 목록 조회 키가 설정되었습니다.', tosMissing:'TOS List 키가 없어 로컬 기록만 표시할 수 있습니다.',
+            tosError:'TOS 개체 목록 조회 실패: ', tosSaved:'TOS 조회 키를 암호화해 저장했습니다', tosSaving:'저장 중…' }
     };
 
     var lang = 'zh';
@@ -92,7 +104,7 @@
         });
     }
 
-    var overlay, listEl, emptyEl, summaryEl, noticeEl;
+    var overlay, listEl, emptyEl, summaryEl, noticeEl, tosForm;
     function open() {
         lang = currentLang();
         overlay.hidden = false;
@@ -102,6 +114,8 @@
         document.getElementById('dscVideoFilesRefresh').textContent = c('refresh');
         document.getElementById('dscVideoFilesClose').setAttribute('aria-label', c('close'));
         noticeEl.textContent = c('purgeNotice');
+        document.getElementById('dscVideoFilesTosHelp').textContent = c('tosHelp');
+        document.getElementById('dscVideoFilesTosSave').textContent = c('tosSave');
         refresh();
     }
     function close() {
@@ -116,6 +130,7 @@
         if (s === 'failed' || s === 'error') return c('failedStatus');
         if (s === 'query_failed') return c('queryFailed');
         if (s === 'local_record') return c('recordOnly');
+        if (s === 'tos_folder') return c('tosFolder');
         if (s === 'not_found') return c('notFound');
         return c('unknown');
     }
@@ -133,11 +148,19 @@
         try { return new Date(Number(ms)).toLocaleString(); } catch (_) { return '-'; }
     }
 
-    function render(items, listingFallback, registryEmpty, derivedRootUri) {
+    function render(items, listingFallback, registryEmpty, derivedRootUri, data) {
         listEl.innerHTML = '';
         summaryEl.textContent = fmt(c('count'), items.length);
         if (listingFallback || items.some(function (item) { return item.listingFallback; })) {
             summaryEl.textContent += ' · ' + c('listFallback');
+        }
+        if (data && data.tosListingConfigured) {
+            summaryEl.textContent += ' ' + c('tosConfigured');
+        } else if (data && data.tosListingError) {
+            summaryEl.textContent += ' ' + c('tosMissing');
+        }
+        if (data && data.tosListingConfigured && data.tosListingError) {
+            summaryEl.textContent += ' ' + c('tosError') + data.tosListingError;
         }
         emptyEl.hidden = items.length !== 0;
         emptyEl.textContent = registryEmpty
@@ -171,12 +194,12 @@
                     escapeHtml(item.derivedUri || c('recordOnly')) + '</code></div>' +
                 (item.missing || item.error ? '<div class="dsc-video-files-error">' +
                     escapeHtml(item.missing ? c('missingHint') : item.error) + '</div>' : '') +
-                '<div class="dsc-video-files-card-actions">' +
+                (item.tosDiscovered ? '' : '<div class="dsc-video-files-card-actions">' +
                     '<button type="button" class="dsc-video-files-delete" data-delete="' +
                         escapeHtml(item.fileId) + '">' + escapeHtml(c('delete')) + '</button>' +
                     '<button type="button" class="dsc-video-files-purge" data-purge="' +
                         escapeHtml(item.fileId) + '">' + escapeHtml(c('purge')) + '</button>' +
-                '</div>';
+                '</div>');
             listEl.appendChild(card);
         });
     }
@@ -199,12 +222,46 @@
                 Array.isArray(data.items) ? data.items : [],
                 data.listingFallback === true,
                 data.registryEmpty === true,
-                data.derivedRootUri
+                data.derivedRootUri,
+                data
             );
         } catch (e) {
             summaryEl.textContent = c('failed');
             emptyEl.hidden = false;
             emptyEl.textContent = String(e && e.message ? e.message : c('failed'));
+        }
+    }
+
+    async function saveTosCredentials(event) {
+        event.preventDefault();
+        var accessKey = document.getElementById('dscVideoFilesTosAccessKey').value.trim();
+        var secretKey = document.getElementById('dscVideoFilesTosSecretKey').value.trim();
+        var button = document.getElementById('dscVideoFilesTosSave');
+        if (!accessKey || !secretKey) {
+            showToast(c('tosHelp'), true);
+            return;
+        }
+        button.disabled = true;
+        button.textContent = c('tosSaving');
+        try {
+            var res = await fetch('/api/doubao/video/files', {
+                method: 'PUT',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: {'Content-Type':'application/json','Accept':'application/json'},
+                body: JSON.stringify({tosAccessKey:accessKey, tosSecretKey:secretKey})
+            });
+            var data = await res.json();
+            if (!res.ok) throw new Error(data.error || c('failed'));
+            document.getElementById('dscVideoFilesTosAccessKey').value = '';
+            document.getElementById('dscVideoFilesTosSecretKey').value = '';
+            showToast(c('tosSaved'), false);
+            await refresh();
+        } catch (e) {
+            showToast(String(e && e.message ? e.message : c('failed')), true);
+        } finally {
+            button.disabled = false;
+            button.textContent = c('tosSave');
         }
     }
 
@@ -242,6 +299,7 @@
         emptyEl = document.getElementById('dscVideoFilesEmpty');
         summaryEl = document.getElementById('dscVideoFilesSummary');
         noticeEl = document.getElementById('dscVideoFilesNotice');
+        tosForm = document.getElementById('dscVideoFilesTosForm');
         if (!overlay || !listEl) return;
         var openBtn = document.getElementById('dscArkVideoFilesBtn');
         if (openBtn) openBtn.addEventListener('click', function () {
@@ -250,6 +308,7 @@
         });
         document.getElementById('dscVideoFilesClose').addEventListener('click', close);
         document.getElementById('dscVideoFilesRefresh').addEventListener('click', refresh);
+        tosForm.addEventListener('submit', saveTosCredentials);
         overlay.addEventListener('click', function (ev) {
             if (ev.target === overlay) close();
         });
