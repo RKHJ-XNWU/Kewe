@@ -786,22 +786,46 @@ void _dbArkManagedWrite(String id, Map<String, dynamic> record) {
 void _dbArkManagedRemember(Map<String, dynamic> item) {
   final id = mStr(item, 'arkFileId');
   if (id.isEmpty) return;
-  try {
-    _dbArkManagedWrite(id, item);
-  } catch (e) {
-    logp('⚠️ 方舟视频文件管理注册表保存失败: $e');
-  }
+  _dbArkManagedWrite(id, item);
 }
 
-Future<List<Map<String, dynamic>>> _dbArkManagedFilesFromRegistry({
+String dbArkDerivedUri({
+  required String bucket,
+  required String prefix,
+  required String fileId,
+}) {
+  final normalizedBucket = bucket.trim();
+  final normalizedId = fileId.trim();
+  var normalizedPrefix = prefix.trim();
+  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
+  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+  if (normalizedBucket.isEmpty || normalizedId.isEmpty) return '';
+  return 'tos://$normalizedBucket/${normalizedPrefix}ark_processed/$normalizedId/';
+}
+
+String dbArkDerivedRootUri({required String bucket, required String prefix}) {
+  final normalizedBucket = bucket.trim();
+  var normalizedPrefix = prefix.trim();
+  if (normalizedPrefix.isEmpty) normalizedPrefix = 'UnderStand_Video/';
+  if (!normalizedPrefix.endsWith('/')) normalizedPrefix = '$normalizedPrefix/';
+  if (normalizedBucket.isEmpty) return '';
+  return 'tos://$normalizedBucket/${normalizedPrefix}ark_processed/';
+}
+
+List<Map<String, dynamic>> _dbArkManagedFilesFromRegistry({
   required Map<String, Map<String, dynamic>> records,
-  required String apiKey,
-}) async {
+  required String defaultBucket,
+  required String defaultPrefix,
+}) {
   final items = <Map<String, dynamic>>[];
   for (final entry in records.entries) {
     final old = entry.value;
     final id = entry.key;
+    final bucket = mStr(old, 'bucket').trim().isNotEmpty
+        ? mStr(old, 'bucket').trim()
+        : defaultBucket.trim();
     var prefix = mStr(old, 'prefix').trim();
+    if (prefix.isEmpty) prefix = defaultPrefix.trim();
     if (prefix.isEmpty) prefix = 'UnderStand_Video/';
     if (!prefix.endsWith('/')) prefix = '$prefix/';
     final item = <String, dynamic>{
@@ -810,76 +834,19 @@ Future<List<Map<String, dynamic>>> _dbArkManagedFilesFromRegistry({
       'model': mStr(old, 'model'),
       'fps': old['fps'] is num ? (old['fps'] as num).toDouble() : 0,
       'createdAt': intArgDefault(old, 'at', 0),
-      'bucket': mStr(old, 'bucket'),
+      'bucket': bucket,
       'prefix': prefix,
       'sourcePath': mStr(old, 'sourcePath'),
       'sourceUri': '',
-      'derivedUri': '',
-      'status': 'query_failed',
+      'derivedUri': dbArkDerivedUri(
+        bucket: bucket,
+        prefix: prefix,
+        fileId: id,
+      ),
+      'status': 'local_record',
       'registered': true,
       'listingFallback': true,
     };
-
-    Object? lastError;
-    Map<String, dynamic>? info;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      try {
-        info = await dbArkFileInfo(apiKey: apiKey, fileId: id)
-            .timeout(const Duration(seconds: 30));
-        break;
-      } catch (e) {
-        lastError = e;
-        if (e is DbVideoArkException && e.code == 'file_not_found') {
-          break;
-        }
-        if (attempt < 2) {
-          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
-        }
-      }
-    }
-    if (info == null) {
-      if (lastError is DbVideoArkException &&
-          lastError.code == 'file_not_found') {
-        item['status'] = 'not_found';
-        item['missing'] = true;
-        items.add(item);
-        continue;
-      }
-      item['error'] = '$lastError';
-      items.add(item);
-      continue;
-    }
-    final tos = info['tos'] is Map ? asMap(info['tos']) : <String, dynamic>{};
-    final preprocess = info['preprocess_configs'] is Map
-        ? asMap(info['preprocess_configs'])
-        : <String, dynamic>{};
-    final video = preprocess['video'] is Map
-        ? asMap(preprocess['video'])
-        : <String, dynamic>{};
-    final bucket = mStr(tos, 'bucket').isNotEmpty
-        ? mStr(tos, 'bucket')
-        : mStr(old, 'bucket');
-    final objectKey = mStr(tos, 'object_key');
-    item['fileName'] = mStr(info, 'filename').isNotEmpty
-        ? mStr(info, 'filename')
-        : item['fileName'];
-    item['status'] = mStr(info, 'status').toLowerCase();
-    item['bucket'] = bucket;
-    item['objectKey'] = objectKey;
-    item['sourceUri'] =
-        bucket.isEmpty || objectKey.isEmpty ? '' : 'tos://$bucket/$objectKey';
-    item['derivedUri'] =
-        bucket.isEmpty ? '' : 'tos://$bucket/${prefix}ark_processed/$id/';
-    item['bytes'] = intArgDefault(info, 'bytes', 0);
-    item['createdAt'] = intArgDefault(info, 'created_at', 0) * 1000;
-    item['model'] = mStr(video, 'model').isNotEmpty
-        ? mStr(video, 'model')
-        : item['model'];
-    item['fps'] =
-        video['fps'] is num ? (video['fps'] as num).toDouble() : item['fps'];
-    if (info['error'] is Map) {
-      item['error'] = mStr(asMap(info['error']), 'message');
-    }
     items.add(item);
   }
   items.sort((a, b) => intArgDefault(b, 'createdAt', 0)
@@ -1014,7 +981,7 @@ void _dbArkCacheStore(
 
 /// 管理界面使用的本地注册表 + 方舟实时状态。
 /// 不依赖用户提供 TOS AK/SK：原文件和预处理产物都由方舟 / TOS URI 管理。
-Future<List<Map<String, dynamic>>> dbArkManagedFiles({
+Future<Map<String, dynamic>> dbArkManagedFiles({
   required String apiKey,
 }) async {
   final records = <String, Map<String, dynamic>>{};
@@ -1029,7 +996,11 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
     final id = mStr(e, 'arkFileId');
     if (id.isEmpty || records.containsKey(id)) continue;
     records[id] = e;
-    _dbArkManagedRemember(<String, dynamic>{...e, 'arkFileId': id});
+    try {
+      _dbArkManagedRemember(<String, dynamic>{...e, 'arkFileId': id});
+    } catch (e) {
+      logp('⚠️ 从旧版缓存迁移方舟文件登记失败（$id）: $e');
+    }
   }
 
   final cfg = dbVideoArkConfig();
@@ -1038,223 +1009,253 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   if (expectedPrefix.isEmpty) expectedPrefix = 'UnderStand_Video/';
   if (!expectedPrefix.endsWith('/')) expectedPrefix = '$expectedPrefix/';
 
+  if (apiKey.trim().isEmpty) {
+    const listingError = '未配置 Ark API Key，显示本地登记数据';
+    return <String, dynamic>{
+      'success': true,
+      'items': _dbArkManagedFilesFromRegistry(
+        records: records,
+        defaultBucket: expectedBucket,
+        defaultPrefix: expectedPrefix,
+      ),
+      'listingFallback': true,
+      'listingError': listingError,
+      'registryEmpty': records.isEmpty,
+      'derivedRootUri': dbArkDerivedRootUri(
+        bucket: expectedBucket,
+        prefix: expectedPrefix,
+      ),
+    };
+  }
+
   final items = <String, Map<String, dynamic>>{};
   var after = '';
   final usedCursors = <String>{};
-  while (true) {
-    final query = <String, String>{
-      'purpose': 'user_data',
-      'limit': '100',
-      'order': 'desc',
-      if (after.isNotEmpty) 'after': after,
-    };
-    final uri = Uri.parse('${dbBaseUrl(null)}/files')
-        .replace(queryParameters: query);
-    Map<String, dynamic>? page;
-    Object? lastError;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      try {
-        final req = await globalHTTPClient
-            .openUrl('GET', uri)
-            .timeout(const Duration(seconds: 30));
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-        req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-        final resp = await req.close().timeout(const Duration(seconds: 30));
-        final bytes = <int>[];
-        await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
-          bytes.addAll(chunk);
+  try {
+    while (true) {
+      final query = <String, String>{
+        'purpose': 'user_data',
+        'limit': '100',
+        'order': 'desc',
+        if (after.isNotEmpty) 'after': after,
+      };
+      final uri = Uri.parse('${dbBaseUrl(null)}/files')
+          .replace(queryParameters: query);
+      Map<String, dynamic>? page;
+      Object? lastError;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          final req = await globalHTTPClient
+              .openUrl('GET', uri)
+              .timeout(const Duration(seconds: 30));
+          req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+          req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+          final resp = await req.close().timeout(const Duration(seconds: 30));
+          final bytes = <int>[];
+          await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+            bytes.addAll(chunk);
+          }
+          if (resp.statusCode != 200) {
+            throw DbVideoArkException(
+              '拉取方舟文件列表失败（HTTP ${resp.statusCode}）：${_dbErrText(bytes)}',
+              code: 'file_list_failed',
+            );
+          }
+          dynamic decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+          // Some compatible gateways JSON-encode the Ark JSON body a second
+          // time, making the first decode yield a String containing JSON.
+          for (var depth = 0; depth < 2 && decoded is String; depth++) {
+            decoded = jsonDecode(decoded);
+          }
+          if (decoded is Map) {
+            page = asMap(decoded);
+          } else if (decoded is List) {
+            page = <String, dynamic>{'data': decoded};
+          } else {
+            throw DbVideoArkException(
+              '方舟文件列表响应不是 JSON 对象或数组：${_dbErrText(bytes)}',
+              code: 'invalid_file_list',
+            );
+          }
+          break;
+        } catch (e) {
+          lastError = e;
+          if (attempt < 2) {
+            await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
+          }
         }
-        if (resp.statusCode != 200) {
+      }
+      if (page == null) {
+        throw DbVideoArkException(
+          '拉取方舟文件列表失败，已重试 3 次：$lastError',
+          code: 'file_list_failed',
+        );
+      }
+
+      dynamic rawData = page['data'];
+      var pageMetadata = page;
+      if (rawData is Map) {
+        final nested = asMap(rawData);
+        pageMetadata = <String, dynamic>{
+          ...page,
+          ...nested,
+        };
+        rawData = nested['data'] ?? nested['files'] ?? nested['items'];
+      }
+      if (rawData == null) {
+        rawData = page['files'] ?? page['items'];
+      }
+      if (rawData == null && page['id'] is String) {
+        rawData = <dynamic>[page];
+      }
+      if (rawData == null && pageMetadata['has_more'] == false) {
+        rawData = const <dynamic>[];
+      }
+      if (rawData is! List) {
+        final error = page['error'];
+        final detail = error is Map
+            ? mStr(asMap(error), 'message')
+            : mStr(page, 'message');
+        final fields = page.keys.toList()..sort();
+        throw DbVideoArkException(
+          '方舟文件列表响应缺少文件数组（返回字段：${fields.join(', ')}）'
+          '${detail.isEmpty ? '' : '：$detail'}',
+          code: 'invalid_file_list',
+        );
+      }
+      final data = rawData;
+      for (final raw in data) {
+        if (raw is! Map) {
           throw DbVideoArkException(
-            '拉取方舟文件列表失败（HTTP ${resp.statusCode}）：${_dbErrText(bytes)}',
-            code: 'file_list_failed',
-          );
-        }
-        dynamic decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
-        // Some compatible gateways JSON-encode the Ark JSON body a second
-        // time, making the first decode yield a String containing JSON.
-        for (var depth = 0; depth < 2 && decoded is String; depth++) {
-          decoded = jsonDecode(decoded);
-        }
-        if (decoded is Map) {
-          page = asMap(decoded);
-        } else if (decoded is List) {
-          page = <String, dynamic>{'data': decoded};
-        } else {
-          throw DbVideoArkException(
-            '方舟文件列表响应不是 JSON 对象或数组：${_dbErrText(bytes)}',
+            '方舟文件列表包含无效文件记录',
             code: 'invalid_file_list',
           );
         }
-        break;
-      } catch (e) {
-        lastError = e;
-        if (attempt < 2) {
-          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
+        final info = asMap(raw);
+        final id = mStr(info, 'id').trim();
+        if (id.isEmpty) {
+          throw DbVideoArkException(
+            '方舟文件列表记录缺少文件 ID',
+            code: 'invalid_file_list',
+          );
         }
-      }
-    }
-    if (page == null) {
-      if (((lastError is DbVideoArkException &&
-              lastError.code == 'invalid_file_list') ||
-          lastError is FormatException) &&
-          records.isNotEmpty) {
-        return _dbArkManagedFilesFromRegistry(
-          records: records,
-          apiKey: apiKey,
-        );
-      }
-      throw DbVideoArkException(
-        '拉取方舟文件列表失败，已重试 3 次：$lastError',
-        code: 'file_list_failed',
-      );
-    }
+        final tos =
+            info['tos'] is Map ? asMap(info['tos']) : <String, dynamic>{};
+        final videoConfig = info['preprocess_configs'] is Map
+            ? asMap(asMap(info['preprocess_configs'])['video'])
+            : <String, dynamic>{};
+        final bucket = mStr(tos, 'bucket');
+        final objectKey = mStr(tos, 'object_key');
+        final registered = records.containsKey(id);
+        final inConfiguredPath = expectedBucket.isNotEmpty &&
+            bucket == expectedBucket &&
+            objectKey.startsWith(expectedPrefix);
+        if (!registered && !inConfiguredPath) continue;
 
-    dynamic rawData = page['data'];
-    var pageMetadata = page;
-    if (rawData is Map) {
-      final nested = asMap(rawData);
-      pageMetadata = <String, dynamic>{
-        ...page,
-        ...nested,
-      };
-      rawData = nested['data'] ?? nested['files'] ?? nested['items'];
-    }
-    if (rawData == null) {
-      rawData = page['files'] ?? page['items'];
-    }
-    if (rawData == null && page['id'] is String) {
-      rawData = <dynamic>[page];
-    }
-    if (rawData == null && pageMetadata['has_more'] == false) {
-      rawData = const <dynamic>[];
-    }
-    if (rawData is! List) {
-      final error = page['error'];
-      final detail = error is Map
-          ? mStr(asMap(error), 'message')
-          : mStr(page, 'message');
-      final fields = page.keys.toList()..sort();
-      if (records.isNotEmpty) {
-        return _dbArkManagedFilesFromRegistry(
-          records: records,
-          apiKey: apiKey,
-        );
+        final old = records[id] ?? <String, dynamic>{};
+        final prefix = mStr(old, 'prefix').trim().isNotEmpty
+            ? (mStr(old, 'prefix').endsWith('/')
+                ? mStr(old, 'prefix')
+                : '${mStr(old, 'prefix')}/')
+            : expectedPrefix;
+        final status = mStr(info, 'status').trim();
+        final createdAt = intArgDefault(info, 'created_at', 0) * 1000;
+        final itemBucket = bucket.isNotEmpty ? bucket : mStr(old, 'bucket');
+        final item = <String, dynamic>{
+          'fileId': id,
+          'fileName': mStr(info, 'filename').isNotEmpty
+              ? mStr(info, 'filename')
+              : mStr(old, 'fileName'),
+          'model': mStr(videoConfig, 'model'),
+          'fps': videoConfig['fps'] is num
+              ? (videoConfig['fps'] as num).toDouble()
+              : 0,
+          'maxVideoTokens':
+              intArgDefault(videoConfig, 'max_video_tokens', 0),
+          'minFrames': intArgDefault(videoConfig, 'min_frames', 0),
+          'createdAt': createdAt,
+          'sourcePath': mStr(old, 'sourcePath'),
+          'bucket': itemBucket,
+          'prefix': prefix,
+          'objectKey': objectKey,
+          'sourceUri': bucket.isEmpty || objectKey.isEmpty
+              ? ''
+              : 'tos://$bucket/$objectKey',
+          'derivedUri': dbArkDerivedUri(
+            bucket: itemBucket,
+            prefix: prefix,
+            fileId: id,
+          ),
+          'bytes': intArgDefault(info, 'bytes', 0),
+          'purpose': mStr(info, 'purpose'),
+          'status': status.isEmpty ? 'unknown' : status.toLowerCase(),
+          'registered': registered,
+          'at': createdAt,
+          if (info['error'] is Map)
+            'error': mStr(asMap(info['error']), 'message'),
+        };
+        items[id] = item;
+        records[id] = <String, dynamic>{
+          'arkFileId': id,
+          'model': item['model'],
+          'fps': item['fps'],
+          'at': createdAt,
+          'sourcePath': item['sourcePath'],
+          'fileName': item['fileName'],
+          'bucket': item['bucket'],
+          'prefix': prefix,
+        };
       }
-      throw DbVideoArkException(
-        '方舟文件列表响应缺少文件数组（返回字段：${fields.join(', ')}）'
-        '${detail.isEmpty ? '' : '：$detail'}',
-        code: 'invalid_file_list',
-      );
-    }
-    final data = rawData;
-    for (final raw in data) {
-      if (raw is! Map) {
+
+      final hasMoreValue = pageMetadata['has_more'];
+      final bool hasMore;
+      if (hasMoreValue is bool) {
+        hasMore = hasMoreValue;
+      } else if (data.length < 100) {
+        // Some compatible list responses omit pagination metadata on the final
+        // short page. A full-sized page without has_more is ambiguous and fails.
+        hasMore = false;
+      } else {
         throw DbVideoArkException(
-          '方舟文件列表包含无效文件记录',
+          '方舟文件列表响应缺少 has_more 分页标记',
           code: 'invalid_file_list',
         );
       }
-      final info = asMap(raw);
-      final id = mStr(info, 'id').trim();
-      if (id.isEmpty) {
+      if (!hasMore) break;
+      final next = mStr(pageMetadata, 'last_id').trim();
+      final lastPageId = data.isEmpty ? '' : mStr(asMap(data.last), 'id').trim();
+      if (data.isEmpty ||
+          next.isEmpty ||
+          next != lastPageId ||
+          next == after ||
+          usedCursors.contains(next)) {
         throw DbVideoArkException(
-          '方舟文件列表记录缺少文件 ID',
-          code: 'invalid_file_list',
+          '方舟文件列表分页游标无效，未能确认已读取全部文件',
+          code: 'invalid_file_cursor',
         );
       }
-      final tos =
-          info['tos'] is Map ? asMap(info['tos']) : <String, dynamic>{};
-      final videoConfig = info['preprocess_configs'] is Map
-          ? asMap(asMap(info['preprocess_configs'])['video'])
-          : <String, dynamic>{};
-      final bucket = mStr(tos, 'bucket');
-      final objectKey = mStr(tos, 'object_key');
-      final registered = records.containsKey(id);
-      final inConfiguredPath = expectedBucket.isNotEmpty &&
-          bucket == expectedBucket &&
-          objectKey.startsWith(expectedPrefix);
-      if (!registered && !inConfiguredPath) continue;
-
-      final old = records[id] ?? <String, dynamic>{};
-      final prefix = mStr(old, 'prefix').trim().isNotEmpty
-          ? (mStr(old, 'prefix').endsWith('/')
-              ? mStr(old, 'prefix')
-              : '${mStr(old, 'prefix')}/')
-          : expectedPrefix;
-      final status = mStr(info, 'status').trim();
-      final createdAt = intArgDefault(info, 'created_at', 0) * 1000;
-      final item = <String, dynamic>{
-        'fileId': id,
-        'fileName': mStr(info, 'filename').isNotEmpty
-            ? mStr(info, 'filename')
-            : mStr(old, 'fileName'),
-        'model': mStr(videoConfig, 'model'),
-        'fps': videoConfig['fps'] is num
-            ? (videoConfig['fps'] as num).toDouble()
-            : 0,
-        'maxVideoTokens':
-            intArgDefault(videoConfig, 'max_video_tokens', 0),
-        'minFrames': intArgDefault(videoConfig, 'min_frames', 0),
-        'createdAt': createdAt,
-        'sourcePath': mStr(old, 'sourcePath'),
-        'bucket': bucket.isNotEmpty ? bucket : mStr(old, 'bucket'),
-        'prefix': prefix,
-        'objectKey': objectKey,
-        'sourceUri': bucket.isEmpty || objectKey.isEmpty
-            ? ''
-            : 'tos://$bucket/$objectKey',
-        'derivedUri': bucket.isEmpty ? '' : 'tos://$bucket/${prefix}ark_processed/$id/',
-        'bytes': intArgDefault(info, 'bytes', 0),
-        'purpose': mStr(info, 'purpose'),
-        'status': status.isEmpty ? 'unknown' : status.toLowerCase(),
-        'registered': registered,
-        'at': createdAt,
-        if (info['error'] is Map)
-          'error': mStr(asMap(info['error']), 'message'),
-      };
-      items[id] = item;
-      records[id] = <String, dynamic>{
-        'arkFileId': id,
-        'model': item['model'],
-        'fps': item['fps'],
-        'at': createdAt,
-        'sourcePath': item['sourcePath'],
-        'fileName': item['fileName'],
-        'bucket': item['bucket'],
-        'prefix': prefix,
-      };
+      usedCursors.add(next);
+      after = next;
     }
-
-    final hasMoreValue = pageMetadata['has_more'];
-    final bool hasMore;
-    if (hasMoreValue is bool) {
-      hasMore = hasMoreValue;
-    } else if (data.length < 100) {
-      // Some compatible list responses omit pagination metadata on the final
-      // short page. A full-sized page without has_more is ambiguous and fails.
-      hasMore = false;
-    } else {
-      throw DbVideoArkException(
-        '方舟文件列表响应缺少 has_more 分页标记',
-        code: 'invalid_file_list',
-      );
-    }
-    if (!hasMore) break;
-    final next = mStr(pageMetadata, 'last_id').trim();
-    final lastPageId = data.isEmpty ? '' : mStr(asMap(data.last), 'id').trim();
-    if (data.isEmpty ||
-        next.isEmpty ||
-        next != lastPageId ||
-        next == after ||
-        usedCursors.contains(next)) {
-      throw DbVideoArkException(
-        '方舟文件列表分页游标无效，未能确认已读取全部文件',
-        code: 'invalid_file_cursor',
-      );
-    }
-    usedCursors.add(next);
-    after = next;
+  } catch (e) {
+    final listingError = 'Ark 文件列表不可用，显示本地登记数据：$e';
+    logp('⚠️ $listingError');
+    final fallback = _dbArkManagedFilesFromRegistry(
+      records: records,
+      defaultBucket: expectedBucket,
+      defaultPrefix: expectedPrefix,
+    );
+    return <String, dynamic>{
+      'success': true,
+      'items': fallback,
+      'listingFallback': true,
+      'listingError': listingError,
+      'registryEmpty': records.isEmpty,
+      'derivedRootUri': dbArkDerivedRootUri(
+        bucket: expectedBucket,
+        prefix: expectedPrefix,
+      ),
+    };
   }
 
   // Keep registered IDs that disappeared from the account list visible so the
@@ -1262,6 +1263,9 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   for (final entry in records.entries) {
     if (items.containsKey(entry.key)) continue;
     final e = entry.value;
+    final bucket = mStr(e, 'bucket').trim().isNotEmpty
+        ? mStr(e, 'bucket').trim()
+        : expectedBucket;
     var prefix = mStr(e, 'prefix').trim();
     if (prefix.isEmpty) prefix = expectedPrefix;
     if (!prefix.endsWith('/')) prefix = '$prefix/';
@@ -1271,11 +1275,15 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
       'model': mStr(e, 'model'),
       'fps': e['fps'] is num ? (e['fps'] as num).toDouble() : 0,
       'createdAt': intArgDefault(e, 'at', 0),
-      'bucket': mStr(e, 'bucket'),
+      'bucket': bucket,
       'prefix': prefix,
       'sourcePath': mStr(e, 'sourcePath'),
       'sourceUri': '',
-      'derivedUri': '',
+      'derivedUri': dbArkDerivedUri(
+        bucket: bucket,
+        prefix: prefix,
+        fileId: entry.key,
+      ),
       'status': 'not_found',
       'registered': true,
     };
@@ -1283,7 +1291,16 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   final out = items.values.toList();
   out.sort((a, b) =>
       intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
-  return out;
+  return <String, dynamic>{
+    'success': true,
+    'items': out,
+    'listingFallback': false,
+    'registryEmpty': false,
+    'derivedRootUri': dbArkDerivedRootUri(
+      bucket: expectedBucket,
+      prefix: expectedPrefix,
+    ),
+  };
 }
 
 /// 删除 Ark Files API 中的上传文件；只在校验官方 deleted/id/object 响应后

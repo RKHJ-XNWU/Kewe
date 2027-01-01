@@ -22,4 +22,25 @@ void main() {
   if (!dbArkIsResourceNotFoundResponse(jsonEncode(response), fileId)) {
     throw StateError('A double-encoded Ark error response was not recognized');
   }
+
+  final uri = dbArkDerivedUri(
+    bucket: 'large-video-understand-000',
+    prefix: 'UnderStand_Video',
+    fileId: fileId,
+  );
+  const expected =
+      'tos://large-video-understand-000/UnderStand_Video/ark_processed/'
+      'file-20261217134126-229sd/';
+  if (uri != expected) {
+    throw StateError('Unexpected derived TOS URI: $uri');
+  }
+  final rootUri = dbArkDerivedRootUri(
+    bucket: 'large-video-understand-000',
+    prefix: 'UnderStand_Video/',
+  );
+  const expectedRoot =
+      'tos://large-video-understand-000/UnderStand_Video/ark_processed/';
+  if (rootUri != expectedRoot) {
+    throw StateError('Unexpected derived TOS root URI: $rootUri');
+  }
 }

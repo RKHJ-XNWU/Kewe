@@ -2868,17 +2868,14 @@ Future<void> handleDbArkVideoFiles(HttpRequest req) async {
   final res = req.response;
   final cfg = getDbConfig();
   final apiKey = cfg.apiKey.trim();
-  if (apiKey.isEmpty) {
+  if (apiKey.isEmpty && req.method != 'GET') {
     await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
     return;
   }
   if (req.method == 'GET') {
     try {
-      final items = await dbArkManagedFiles(apiKey: apiKey);
-      await dsJSONOk(res, 200, <String, dynamic>{
-        'success': true,
-        'items': items,
-      });
+      final result = await dbArkManagedFiles(apiKey: apiKey);
+      await dsJSONOk(res, 200, result);
     } catch (e) {
       await dsJSONErr(res, 502, '查询视频理解衍生文件失败：$e');
     }
