@@ -144,6 +144,7 @@ void registerRoutes() {
   _register('/api/doubao/video', handleDbVideoCreate);
   _register('/api/doubao/video/status', handleDbVideoStatus);
   _register('/api/doubao/video/tasks', handleDbVideoTasks);
+  _register('/api/doubao/video/files', handleDbArkVideoFiles);
   _register('/api/doubao/tts', handleDbTts);
   _register('/api/doubao/tts/raw', handleDbTtsRaw);
   _register('/api/doubao/tts/speak', handleDbTtsSpeak);

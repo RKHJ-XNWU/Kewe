@@ -677,18 +677,217 @@ String? _dbArkCacheLookup(String key, double fps, String model) {
   return null;
 }
 
-void _dbArkCacheStore(String key, String arkFileId, String model, double fps) {
+void _dbArkCacheStore(
+  String key,
+  String arkFileId,
+  String model,
+  double fps, {
+  String sourcePath = '',
+  String fileName = '',
+  String bucket = '',
+  String prefix = '',
+}) {
   final all = _dbArkCacheLoad();
   all[key] = <String, dynamic>{
     'arkFileId': arkFileId,
     'model': model,
     'fps': fps,
     'at': DateTime.now().millisecondsSinceEpoch,
+    'sourcePath': sourcePath,
+    'fileName': fileName,
+    'bucket': bucket,
+    'prefix': prefix,
   };
   final now = DateTime.now().millisecondsSinceEpoch;
   all.removeWhere((_, v) {
     final e = asMap(v);
     return now - intArgDefault(e, 'at', 0) >= _dbArkFileTtlMs;
+  });
+  _dbArkCacheSave(all);
+}
+
+/// 管理界面使用的本地注册表 + 方舟实时状态。
+/// 不依赖用户提供 TOS AK/SK：原文件和预处理产物都由方舟 / TOS URI 管理。
+Future<List<Map<String, dynamic>>> dbArkManagedFiles({
+  required String apiKey,
+}) async {
+  final items = <String, Map<String, dynamic>>{};
+  final all = _dbArkCacheLoad();
+  for (final entry in all.entries) {
+    final raw = entry.value;
+    if (raw is! Map) continue;
+    final e = asMap(raw);
+    final id = mStr(e, 'arkFileId');
+    if (id.isEmpty) continue;
+    final bucket = mStr(e, 'bucket');
+    var prefix = mStr(e, 'prefix').trim();
+    if (prefix.isEmpty) prefix = 'UnderStand_Video/';
+    if (!prefix.endsWith('/')) prefix = '$prefix/';
+    final fileName = mStr(e, 'fileName');
+    final sourceUri = bucket.isEmpty
+        ? ''
+        : 'tos://$bucket/${prefix}${fileName.isEmpty ? '' : fileName}';
+    items[id] = <String, dynamic>{
+      'fileId': id,
+      'fileName': fileName,
+      'model': mStr(e, 'model'),
+      'fps': e['fps'] is num ? (e['fps'] as num).toDouble() : 0,
+      'createdAt': intArgDefault(e, 'at', 0),
+      'sourcePath': mStr(e, 'sourcePath'),
+      'bucket': bucket,
+      'prefix': prefix,
+      'sourceUri': sourceUri,
+      'derivedUri': bucket.isEmpty
+          ? ''
+          : 'tos://$bucket/${prefix}ark_processed/$id/',
+      'status': 'unknown',
+      'registered': true,
+    };
+  }
+
+  // 逐条查询真实状态；单条失败不能让整个管理页不可用。
+  for (final id in List<String>.from(items.keys)) {
+    try {
+      final info = await dbArkFileInfo(apiKey: apiKey, fileId: id)
+          .timeout(const Duration(seconds: 20));
+      items[id]!['status'] =
+          mStr(info, 'status').trim().isEmpty ? 'unknown' : mStr(info, 'status');
+      items[id]!['bytes'] = intArgDefault(info, 'bytes', 0);
+      items[id]!['purpose'] = mStr(info, 'purpose');
+      items[id]!['remote'] = info;
+    } catch (e) {
+      items[id]!['status'] = 'query_failed';
+      items[id]!['error'] = '$e';
+    }
+  }
+
+  // 与本地缓存合并：远端列表可找回缓存过期、缓存丢失或来自其它入口的文件。
+  try {
+    final req = await globalHTTPClient.openUrl(
+      'GET',
+      Uri.parse('${dbBaseUrl(null)}/files?purpose=user_data&limit=100'),
+    );
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+    final resp = await req.close().timeout(const Duration(seconds: 120));
+    final bytes = <int>[];
+    await for (final chunk in resp) {
+      bytes.addAll(chunk);
+    }
+    if (resp.statusCode == 200) {
+      final j = asMap(jsonDecode(utf8.decode(bytes, allowMalformed: true)));
+      final rawList = j['data'];
+      final list = rawList is List
+          ? rawList
+          : (j['items'] is List ? j['items'] as List : const <dynamic>[]);
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        final info = asMap(raw);
+        final id = mStr(info, 'id').trim().isEmpty
+            ? mStr(info, 'file_id')
+            : mStr(info, 'id');
+        if (id.isEmpty) continue;
+        final cfg = dbVideoArkConfig();
+        var prefix = cfg.tosPrefix.trim();
+        if (prefix.isEmpty) prefix = 'UnderStand_Video/';
+        if (!prefix.endsWith('/')) prefix = '$prefix/';
+        final bucket = cfg.tosBucket.trim();
+        final status = mStr(info, 'status').trim();
+        final remoteCreated = intArgDefault(info, 'created_at', 0);
+        if (!items.containsKey(id)) {
+          items[id] = <String, dynamic>{
+            'fileId': id,
+            'fileName': mStr(info, 'filename'),
+            'model': '',
+            'fps': 0,
+            'createdAt': remoteCreated > 1000000000000
+                ? remoteCreated
+                : remoteCreated * 1000,
+            'sourcePath': '',
+            'bucket': bucket,
+            'prefix': prefix,
+            'sourceUri': bucket.isEmpty ? '' : 'tos://$bucket/$prefix',
+            'derivedUri': bucket.isEmpty
+                ? ''
+                : 'tos://$bucket/${prefix}ark_processed/$id/',
+            'status': status.isEmpty ? 'unknown' : status,
+            'registered': false,
+            'remote': info,
+          };
+        } else {
+          items[id]!['remote'] = info;
+          if (status.isNotEmpty) items[id]!['status'] = status;
+          if (mStr(info, 'filename').isNotEmpty) {
+            items[id]!['fileName'] = mStr(info, 'filename');
+          }
+        }
+      }
+    }
+  } catch (e) {
+    logp('⚠️ 拉取方舟文件列表失败（保留本地缓存结果）: $e');
+  }
+
+  final out = items.values.toList();
+  out.sort((a, b) =>
+      intArgDefault(b, 'createdAt', 0).compareTo(intArgDefault(a, 'createdAt', 0)));
+  return out;
+}
+
+/// 删除一个 Ark 文件。成功后同时删除本地注册表。
+/// 该操作应由方舟删除其托管文件及已关联的预处理产物；不要求 AK/SK。
+Future<Map<String, dynamic>> dbArkDeleteManagedFile({
+  required String apiKey,
+  required String fileId,
+}) async {
+  final id = fileId.trim();
+  if (id.isEmpty) throw DbVideoArkException('缺少 file_id');
+
+  HttpClientRequest req;
+  try {
+    req = await globalHTTPClient.openUrl(
+      'DELETE',
+      Uri.parse('${dbBaseUrl(null)}/files/${Uri.encodeComponent(id)}'),
+    );
+  } catch (e) {
+    throw DbVideoArkException('连接方舟 Files API 失败：$e');
+  }
+  req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+  final resp = await req.close().timeout(const Duration(seconds: 120));
+  final bytes = <int>[];
+  await for (final chunk in resp) {
+    bytes.addAll(chunk);
+  }
+  if (resp.statusCode != 200 &&
+      resp.statusCode != 202 &&
+      resp.statusCode != 204 &&
+      resp.statusCode != 404) {
+    throw DbVideoArkException(
+      '彻底删除方舟文件失败（HTTP ${resp.statusCode}）：'
+      '${_dbErrText(bytes)}',
+      code: 'delete_failed',
+    );
+  }
+
+  final all = _dbArkCacheLoad();
+  all.removeWhere((_, raw) {
+    if (raw is! Map) return false;
+    return mStr(asMap(raw), 'arkFileId') == id;
+  });
+  _dbArkCacheSave(all);
+  return <String, dynamic>{
+    'success': true,
+    'fileId': id,
+    'status': 'deleted',
+  };
+}
+
+/// 仅删除本地管理记录，不触碰方舟或 TOS。
+void dbArkRemoveManagedRecord(String fileId) {
+  final id = fileId.trim();
+  if (id.isEmpty) return;
+  final all = _dbArkCacheLoad();
+  all.removeWhere((_, raw) {
+    if (raw is! Map) return false;
+    return mStr(asMap(raw), 'arkFileId') == id;
   });
   _dbArkCacheSave(all);
 }
@@ -1059,7 +1258,16 @@ Future<Map<String, dynamic>> dbArkVideoPartForLocalFile({
         '体积都无关（30 秒 HEVC 与 5 分钟 HEVC 都正常 active）。',
         code: 'preprocess_failed');
   }
-  _dbArkCacheStore(key, arkId, up.model, fps);
+  _dbArkCacheStore(
+    key,
+    arkId,
+    up.model,
+    fps,
+    sourcePath: absPath,
+    fileName: fileName,
+    bucket: cfg.tosBucket,
+    prefix: cfg.tosPrefix,
+  );
   return dbArkVideoPartByFileId(arkId, fps: fps);
 }
 

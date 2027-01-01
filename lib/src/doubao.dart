@@ -24,6 +24,7 @@ import 'backend_tts.dart';
 import 'call_languages.dart';
 import 'doubao_wiki.dart';
 import 'doubao_thinking.dart';
+import 'doubao_video_ark.dart';
 import 'ds_crypto.dart';
 import 'files.dart';
 import 'globals.dart';
@@ -2861,6 +2862,57 @@ Map<String, dynamic> _configJson() {
     'wikiEnabled': cfg.wikiEnabled,
     'catalog': _modelListJson(),
   };
+}
+
+Future<void> handleDbArkVideoFiles(HttpRequest req) async {
+  final res = req.response;
+  final cfg = getDbConfig();
+  final apiKey = cfg.apiKey.trim();
+  if (apiKey.isEmpty) {
+    await dsJSONErr(res, 400, '未配置方舟 Ark API Key');
+    return;
+  }
+  if (req.method == 'GET') {
+    try {
+      final items = await dbArkManagedFiles(apiKey: apiKey);
+      await dsJSONOk(res, 200, <String, dynamic>{
+        'success': true,
+        'items': items,
+      });
+    } catch (e) {
+      await dsJSONErr(res, 502, '查询视频理解衍生文件失败：$e');
+    }
+    return;
+  }
+  if (req.method != 'DELETE' && req.method != 'POST') {
+    await dsJSONErr(res, 405, 'Method not allowed');
+    return;
+  }
+  try {
+    final body = await readJsonBody(req);
+    final fileId = mStr(body, 'fileId').trim();
+    if (fileId.isEmpty) {
+      await dsJSONErr(res, 400, '缺少 fileId');
+      return;
+    }
+    final purge = mBool(body, 'purge', false);
+    if (purge) {
+      final out = await dbArkDeleteManagedFile(
+        apiKey: apiKey,
+        fileId: fileId,
+      );
+      await dsJSONOk(res, 200, out);
+    } else {
+      dbArkRemoveManagedRecord(fileId);
+      await dsJSONOk(res, 200, <String, dynamic>{
+        'success': true,
+        'fileId': fileId,
+        'status': 'record_removed',
+      });
+    }
+  } catch (e) {
+    await dsJSONErr(res, 502, '删除视频理解衍生文件失败：$e');
+  }
 }
 
 Future<void> handleDbConfig(HttpRequest req) async {

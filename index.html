@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="dsc-forum.css?v=1">
     <link rel="stylesheet" href="dsc-vocab.css?v=20261216-vocabspeak2">
     <link rel="stylesheet" href="dsc-doubao.css?v=20261227-imgph1">
+    <link rel="stylesheet" href="dsc-video-files.css?v=20270101-video-files1">
     <link rel="stylesheet" href="kewe-auth.css?v=20261206-account1">
     <link rel="stylesheet" href="kewe-toplang.css?v=20261123-auth1">
     <link rel="stylesheet" href="dsc-pip.css?v=20261206-fix7">
@@ -107,6 +108,7 @@
                     <button class="dsc-more-item" id="dscForumBtn" title="フォーラム · 投稿広場へ"><span class="ic">💬</span><span class="tx">フォーラム · 投稿広場</span></button>
                     <button class="dsc-more-item" id="dscVocabBtn" title="日本語単語帳"><span class="ic">📚</span><span class="tx">日本語単語帳</span></button>
                     <button class="dsc-more-item" id="dscFilesToggle" title="ファイル管理"><span class="ic">📁</span><span class="tx">ファイル管理</span></button>
+                    <button class="dsc-more-item" id="dscArkVideoFilesBtn" title="動画理解ファイル管理"><span class="ic">🎬</span><span class="tx">動画理解ファイル管理</span></button>
                     <button class="dsc-more-item" id="dscBackupBtn" title="データバックアップ（Kewe 全体データ）"><span class="ic">📦</span><span class="tx">データバックアップ</span></button>
                     <button class="dsc-more-item" id="dscRestoreBtn" title="バックアップから復元"><span class="ic">♻️</span><span class="tx">データ復元</span></button>
                     <button class="dsc-more-item" id="dscSettingsBtn" title="設定"><span class="ic">⚙️</span><span class="tx">設定</span></button>
@@ -259,6 +261,24 @@
 
         <div class="dsc-toast-wrap" id="dscToastWrap"></div>
 
+        <!-- 全屏：豆包视频理解衍生文件管理 -->
+        <div class="dsc-video-files-overlay" id="dscVideoFilesOverlay" role="dialog" aria-modal="true" aria-labelledby="dscVideoFilesTitle" hidden>
+            <header class="dsc-video-files-header">
+                <div>
+                    <div class="dsc-video-files-eyebrow">Ark · TOS</div>
+                    <h2 id="dscVideoFilesTitle">视频理解文件管理</h2>
+                </div>
+                <div class="dsc-video-files-actions">
+                    <button type="button" class="dsc-video-files-refresh" id="dscVideoFilesRefresh">刷新</button>
+                    <button type="button" class="dsc-video-files-close" id="dscVideoFilesClose" aria-label="关闭">✕</button>
+                </div>
+            </header>
+            <main class="dsc-video-files-main">
+                <div class="dsc-video-files-summary" id="dscVideoFilesSummary"></div>
+                <div class="dsc-video-files-empty" id="dscVideoFilesEmpty" hidden></div>
+                <div class="dsc-video-files-list" id="dscVideoFilesList"></div>
+            </main>
+        </div>
 
         <!-- 設定ダイアログ -->
         <div class="dsc-modal-overlay" id="dscSettingsOverlay">
@@ -1055,6 +1075,7 @@
 <script src="dsc-announcements.js?v=20261203-i18nfull3"></script>
 <script src="dsc-forum.js?v=20261225-forumconfirm1"></script>
 <script src="dsc-vocab.js?v=20261216-vocabspeak2"></script>
+<script src="dsc-video-files.js?v=20270101-video-files1"></script>
 <script src="dsc-model-route.js?v=20261203-i18nfull3"></script>
 <script src="dsc-pip.js?v=20261206-videopip1"></script>
 <script src="dsc-doubao.js?v=20270101-seedance26limits1"></script>

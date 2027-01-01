@@ -1204,6 +1204,8 @@ i18n/
 - 预处理等待上限按体积自适应：20 分钟基础 + 每 GB 25 分钟，上限 3 小时；
 - `segmentMaxBytes` 只决定切片后每段多大，必须小于 50MB（base64 请求体上限），与单文件 2GB 上限无关；写大了会被钳制回 45MB 并打日志。
 - `deepseek-v4-1-flash-261017` 与 `deepseek-v4-1-flash-1214-261214`（DeepSeek-V4.1-Flash 系列）的视频理解走 Responses API，并在路由层叠加 48MB 单分片体积上限。
+- **视频理解衍生文件管理**：主界面「更多」中可进入全屏管理页，支持中文、日语、英语、法语、俄语、韩语；可实时查询方舟文件预处理状态、查看原文件与预处理产物的 TOS URI、删除本地管理记录或使用 Ark Key 彻底删除远端文件及关联产物，不要求用户输入 TOS AK/SK。
+- 管理页优先展示本账号已创建的文件，并合并方舟 Files API 返回的远端文件状态。原始对象及其衍生产物的完整路径分别为 `tos://large-video-understand-000/UnderStand_Video/` 和 `tos://large-video-understand-000/UnderStand_Video/ark_processed/{file_id}/`；未配置自定义前缀时使用 `UnderStand_Video/`。
 
 ## 配置与数据
 
