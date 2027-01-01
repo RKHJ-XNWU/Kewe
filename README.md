@@ -20,8 +20,8 @@ Kewe 是一个以 Android Termux 为主要运行环境的本地大模型工作�
 
 - **火山引擎 / 方舟 API Key** 用于调用火山引擎提供的方舟服务（例如豆包视频理解、视频生成等）；它不是 DeepSeek API Key，也不能代替 TOS 对象存储凭据。
 - **DeepSeek API Key** 保存在 `$DSH_BASE/data/deepseek_chat/ds_chat_config.sts`（加密配置），只用于 DeepSeek 服务请求。DeepSeek 配置加密主密钥优先读取 `DS_MASTER_KEY`，未设置时使用 `$DSH_BASE/data/deepseek_chat/ds_master.key`；请备份并妥善保护该文件。
-- **TOS AccessKey、SecretKey 与可选 STS Security Token** 是独立的对象存储凭据，不是上面两种服务 API Key。TOS 管理页保存的凭据存放在 `$DSH_BASE/data/deepseek_chat/doubao_video_ark.json`，字段使用 DeepSeek 配置加密主密钥加密；也可用 Termux `.env` 中的 TOS 环境变量提供运行期凭据。
-- 工具模式中的 `fetch` 网页全文抓取目前使用 **DeepSeek 官方抓取工具**，豆包维度也支持调用；要取得网页全文，必须配置 DeepSeek API Key。豆包原生搜索不是全文抓取：缺少 DeepSeek Key 时，豆包维度最多回退为搜索摘要（需另配豆包搜索 Key），当前没有豆包网页全文抓取接入能力。
+- **TOS AccessKey、SecretKey 与可选 STS Security Token** 是独立的对象存储凭据，不是上面两种服务 API Key。TOS 管理页保存的凭据存放在 `$DSH_BASE/data/deepseek_chat/doubao_video_ark.json`，字段使用 DeepSeek 配置加密主密钥加密，也就是说使用的是ds_master.key。
+- 工具模式中的 `fetch` 网页全文抓取目前使用 **DeepSeek 官方抓取工具**，豆包维度也支持调用；要取得网页全文，必须配置 DeepSeek API Key。豆包原生搜索不是全文抓取：缺少 DeepSeek Key 时，豆包维度最多回退为搜索摘要（需另配豆包搜索 Key），当前没有豆包网页全文抓取接入能力，因为技术上就不支持我接入豆包抓取的能力。
 
 ## Seedance 2.6 视频生成
 

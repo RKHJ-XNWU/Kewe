@@ -608,4 +608,6 @@ I18N.add('en',`
     動画理解ファイル管理|Video Understanding File Manager
     TOS 検索認証情報を設定|Configure TOS listing credentials
     TOS Security Token（STS の場合は入力）|TOS Security Token (required for STS credentials)
+    現在のArk派生ディレクトリ|Current Ark derived directory
+    ビデオオブジェクトプレフィックス（親ディレクトリ）|Video object prefix (parent directory)
 `);

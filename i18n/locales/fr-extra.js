@@ -608,4 +608,6 @@ I18N.add('fr',`
     動画理解ファイル管理|Gestion des fichiers de compréhension vidéo
     TOS 検索認証情報を設定|Configurer les identifiants TOS
     TOS Security Token（STS の場合は入力）|TOS Security Token (requis avec des identifiants STS)
+    現在のArk派生ディレクトリ|Répertoire dérivé actuel d'Ark
+    ビデオオブジェクトプレフィックス（親ディレクトリ）|Préfixe d'objet vidéo (répertoire parent)
 `);
