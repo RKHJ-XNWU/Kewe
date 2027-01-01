@@ -433,6 +433,26 @@ String _dbErrText(List<int> bytes) {
   return '${t.substring(0, 600)}…';
 }
 
+bool dbArkIsResourceNotFoundResponse(String body, String fileId) {
+  if (fileId.isEmpty) return false;
+  dynamic decoded;
+  try {
+    decoded = jsonDecode(body);
+    for (var depth = 0; depth < 2 && decoded is String; depth++) {
+      decoded = jsonDecode(decoded);
+    }
+  } on FormatException {
+    return false;
+  }
+  if (decoded is! Map) return false;
+  final response = asMap(decoded);
+  final error = response['error'] is Map
+      ? asMap(response['error'])
+      : response;
+  return mStr(error, 'code') == 'ResourceNotFound' &&
+      mStr(error, 'message').contains(fileId);
+}
+
 // ============================================================
 // 主入口：为聊天准备视频内容
 //   返回 parts（要随主请求发送的视频片段，小视频才有）
@@ -697,12 +717,22 @@ Future<List<Map<String, dynamic>>> _dbArkManagedFilesFromRegistry({
         break;
       } catch (e) {
         lastError = e;
+        if (e is DbVideoArkException && e.code == 'file_not_found') {
+          break;
+        }
         if (attempt < 2) {
           await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
         }
       }
     }
     if (info == null) {
+      if (lastError is DbVideoArkException &&
+          lastError.code == 'file_not_found') {
+        item['status'] = 'not_found';
+        item['missing'] = true;
+        items.add(item);
+        continue;
+      }
       item['error'] = '$lastError';
       items.add(item);
       continue;
@@ -905,7 +935,7 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
           page = <String, dynamic>{'data': decoded};
         } else {
           throw DbVideoArkException(
-            '方舟文件列表响应不是 JSON 对象或数组',
+            '方舟文件列表响应不是 JSON 对象或数组：${_dbErrText(bytes)}',
             code: 'invalid_file_list',
           );
         }
@@ -1115,8 +1145,8 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   return out;
 }
 
-/// 删除 Ark Files API 中的上传文件；严格校验官方 deleted/id/object 响应后，
-/// 才清理本地注册表。不把此接口未承诺的 TOS 衍生产物删除当作成功。
+/// 删除 Ark Files API 中的上传文件；只在校验官方 deleted/id/object 响应后
+/// 报告已删除。ResourceNotFound 仅视为文件已不存在并清理本地索引。
 Future<Map<String, dynamic>> dbArkDeleteManagedFile({
   required String apiKey,
   required String fileId,
@@ -1141,6 +1171,18 @@ Future<Map<String, dynamic>> dbArkDeleteManagedFile({
   final bytes = <int>[];
   await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
     bytes.addAll(chunk);
+  }
+  if (resp.statusCode == 404 &&
+      dbArkIsResourceNotFoundResponse(
+        utf8.decode(bytes, allowMalformed: true),
+        id,
+      )) {
+    _dbArkForgetManagedFile(id);
+    return <String, dynamic>{
+      'success': true,
+      'fileId': id,
+      'status': 'already_absent',
+    };
   }
   if (resp.statusCode != 200) {
     throw DbVideoArkException(
@@ -1170,24 +1212,32 @@ Future<Map<String, dynamic>> dbArkDeleteManagedFile({
     );
   }
 
-  final all = _dbArkCacheLoad();
-  all.removeWhere((_, raw) {
-    if (raw is! Map) return false;
-    return mStr(asMap(raw), 'arkFileId') == id;
-  });
-  _dbArkCacheSave(all);
-  final managed = _dbArkManagedLoad();
-  managed.remove(id);
-  try {
-    _dbArkManagedSave(managed);
-  } catch (e) {
-    logp('⚠️ 方舟文件已删除，但本地管理记录清理失败: $e');
-  }
+  _dbArkForgetManagedFile(id);
   return <String, dynamic>{
     'success': true,
     'fileId': id,
     'status': 'deleted',
   };
+}
+
+void _dbArkForgetManagedFile(String id) {
+  final all = _dbArkCacheLoad();
+  all.removeWhere((_, raw) {
+    if (raw is! Map) return false;
+    return mStr(asMap(raw), 'arkFileId') == id;
+  });
+  try {
+    _dbArkCacheSave(all);
+  } catch (e) {
+    logp('⚠️ 方舟文件管理缓存清理失败: $e');
+  }
+  final managed = _dbArkManagedLoad();
+  managed.remove(id);
+  try {
+    _dbArkManagedSave(managed);
+  } catch (e) {
+    logp('⚠️ Ark 文件对应的本地管理记录清理失败: $e');
+  }
 }
 
 /// 仅删除本地管理记录，不触碰方舟或 TOS。
@@ -1386,6 +1436,14 @@ Future<Map<String, dynamic>> dbArkFileInfo(
     out.addAll(c);
   }
   if (resp.statusCode != 200) {
+    final body = utf8.decode(out, allowMalformed: true);
+    if (resp.statusCode == 404 &&
+        dbArkIsResourceNotFoundResponse(body, id)) {
+      throw DbVideoArkException(
+        '方舟中不存在文件 $id。',
+        code: 'file_not_found',
+      );
+    }
     throw DbVideoArkException(
       '查询方舟文件失败（HTTP ${resp.statusCode}）：${_dbErrText(out)}',
       code: 'file_query_failed',
