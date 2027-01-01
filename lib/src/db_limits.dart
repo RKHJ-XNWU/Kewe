@@ -120,6 +120,8 @@ const Map<String, String> dbModelValueAliases = <String, String>{
   'doubao-seed-2-1-pro-260628': 'doubao-seed-2-1-pro-260915',
   'doubao-seed-2-1-pro': 'doubao-seed-2-1-pro-260915',
   'doubao-seed-2-1-lite': 'doubao-seed-2-1-lite-260915',
+  'deepseek-v4-1-flash-1017': 'deepseek-v4-1-flash-261017',
+  'deepseek-v4.1-flash-1017': 'deepseek-v4-1-flash-261017',
 };
 
 String get _dbOutputLimitPath => '$DATA_DIR/output_limit.txt';

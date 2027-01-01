@@ -54,6 +54,9 @@ import 'ds_usage.dart';
 /// 对外承诺的最大视频体积：2GB
 const int dbVideoMaxBytes = 2 * 1024 * 1024 * 1024;
 
+/// 视频预处理默认抽帧 token 上限。
+const int dbArkVideoDefaultMaxTokens = 81920;
+
 /// 单片默认上限：留 5MB 余量给 JSON / 文本（仅兼容旧配置，内核不读取）
 const int dbVideoDefaultSegmentBytes = 45 * 1024 * 1024;
 
@@ -69,7 +72,7 @@ const int dbDeepSeek1017SegmentMaxBytes = 48 * 1024 * 1024;
 /// 火山方舟上的 DeepSeek-V4.1-Flash（短视频理解，含 1017 / 1214）单次请求有 50MB 上限，
 /// 因此路由层在规划分片数时叠加体积维度；豆包音视频模型没有这条限制。
 int dbRouteSegmentMaxBytes(String model) {
-  final m = model.trim().toLowerCase();
+  final m = dbCanonicalModelValue(model).trim().toLowerCase();
   if (m == 'deepseek-v4-1-flash-261017' ||
       m == 'deepseek-v4-1-flash-1214-261214') {
     return dbDeepSeek1017SegmentMaxBytes;
@@ -165,9 +168,8 @@ class DbVideoArkConfig {
   bool autoCompact;
 
   /// Files API 通道：preprocess_configs[video][model]
-  /// 兜底用：视频预处理模型默认跟随本次所选推理模型（见
-  /// dbArkVideoPreprocessModel），仅在所选模型不可用时才用这里的值。
-  /// 默认留空（实测未绑定 project 的 Key 传了会 400）
+  /// 用户所选推理模型优先，配置值仅用于未提供推理模型的兼容调用。
+  /// 不再在上传失败后切换为 doubao-seed-2.1-lite。
   String preprocessModel;
 
   /// 视频抽帧上限(透传 preprocess_configs[video][max_video_tokens];0=不传)
@@ -210,7 +212,7 @@ class DbVideoArkConfig {
     this.tosPrefix = '',
     this.autoCompact = true,
     this.preprocessModel = '',
-    this.maxVideoTokens = 0,
+    this.maxVideoTokens = dbArkVideoDefaultMaxTokens,
     this.minFrames = 0,
     this.frameBudget = dbArkFrameBudgetDefault,
     this.promptEnabled = true,
@@ -271,7 +273,7 @@ class DbVideoArkConfig {
       tosPrefix: mStr(j, 'tosPrefix').trim(),
       autoCompact: mBool(j, 'autoCompact', true),
       preprocessModel: mStr(j, 'preprocessModel').trim(),
-      maxVideoTokens: intArgDefault(j, 'maxVideoTokens', 0),
+      maxVideoTokens: intArgDefault(j, 'maxVideoTokens', dbArkVideoDefaultMaxTokens),
       minFrames: intArgDefault(j, 'minFrames', 0),
       frameBudget: _dbArkNormalizeFrameBudget(
           intArgDefault(j, 'frameBudget', dbArkFrameBudgetDefault)),
@@ -691,24 +693,8 @@ void _dbArkCacheStore(String key, String arkFileId, String model, double fps) {
   _dbArkCacheSave(all);
 }
 
-/// 判断异常是不是「带 preprocess_configs[video][model] 上传被服务端拒绝」。
-///
-/// 本账号历史上出现过：上传带 model → 400 "Project is invalid / param:
-/// project_name"。音频能力模型必须带 model 才能生效，但账号没绑 project 时
-/// 会整条上传失败，所以这种情况要退回不带 model 的老通道，而不是让视频挂掉。
-bool dbArkIsPreprocessModelRejected(Object err) {
-  final s = '$err'.toLowerCase();
-  if (s.contains('project is invalid') || s.contains('project_name')) return true;
-  if (s.contains('preprocess_configs') && s.contains('model')) return true;
-  if (s.contains('invalid') && s.contains('project')) return true;
-  return false;
-}
-
-/// 带音频预处理模型上传；模型被拒时自动退回「不指定模型」的老通道重试一次。
-///
-/// 返回值带回「这次真正落地的预处理模型」，供 file_id 缓存按真实模型记账 ——
-/// 否则退回默认策略的产物会被记成「音频模型」产物，后续又被错误复用。
-Future<({String fileId, String model})> _dbArkUploadWithModelFallback({
+/// 按指定的预处理模型上传，不做模型兜底或自动降级。
+Future<({String fileId, String model})> _dbArkUploadWithPreprocessModel({
   required File file,
   required String fileName,
   required String bucket,
@@ -721,42 +707,19 @@ Future<({String fileId, String model})> _dbArkUploadWithModelFallback({
   void Function(int sent, int total)? onProgress,
   String? label,
 }) async {
-  try {
-    final id = await _dbArkUploadToTosBucket(
-      file: file,
-      fileName: fileName,
-      bucket: bucket,
-      prefix: prefix,
-      model: model,
-      apiKey: apiKey,
-      fps: fps,
-      maxVideoTokens: maxVideoTokens,
-      minFrames: minFrames,
-      onProgress: onProgress,
-    );
-    return (fileId: id, model: model);
-  } catch (e) {
-    if (model.trim().isEmpty || !dbArkIsPreprocessModelRejected(e)) rethrow;
-    logp('⚠️ ${label ?? fileName} 预处理模型 $model 被服务端拒绝（$e）');
-
-    // 只允许「去掉服务端不认的 model 参数」这一种退化，不做换模型重试：
-    // 换预处理模型属于已被证伪的偷懒兜底，会让音频链路再次回到不可控状态。
-    logp('⚠️ ${label ?? fileName} 退回未指定模型的默认预处理'
-        '（该片音频可能不被抽取，后续逐段校验会拦截）');
-    final id = await _dbArkUploadToTosBucket(
-      file: file,
-      fileName: fileName,
-      bucket: bucket,
-      prefix: prefix,
-      model: '',
-      apiKey: apiKey,
-      fps: fps,
-      maxVideoTokens: maxVideoTokens,
-      minFrames: minFrames,
-      onProgress: onProgress,
-    );
-    return (fileId: id, model: '');
-  }
+  final id = await _dbArkUploadToTosBucket(
+    file: file,
+    fileName: fileName,
+    bucket: bucket,
+    prefix: prefix,
+    model: model,
+    apiKey: apiKey,
+    fps: fps,
+    maxVideoTokens: maxVideoTokens,
+    minFrames: minFrames,
+    onProgress: onProgress,
+  );
+  return (fileId: id, model: model);
 }
 
 /// 直接以二进制方式上传到方舟 Files API，同时传 tos[bucket]/tos[prefix]：
@@ -1027,7 +990,7 @@ Future<Map<String, dynamic>> dbArkVideoPartForLocalFile({
     'attempt': 1,
     'fps': fps,
   });
-  final up = await _dbArkUploadWithModelFallback(
+  final up = await _dbArkUploadWithPreprocessModel(
     file: f,
     fileName: fileName,
     bucket: cfg.tosBucket,
@@ -1873,10 +1836,9 @@ const int dbArkAudioHardMinMs = 10;
 /// 兼容旧调用：10ms 的秒值。
 const double dbArkAudioHardMinSec = dbArkAudioHardMinMs / 1000.0;
 
-/// 兜底用的音频预处理模型：官方音频理解推荐模型（能真正抽出视频音频）。
+/// 兼容旧纯音频调用的预处理模型。
 ///
-/// 只在「推理模型不是方舟原生 id」或「用户配置的预处理模型被服务端拒绝」
-/// 时兜底使用；正常路径优先复用用户的推理模型，不改变其模型选择。
+/// 正常视频路径优先复用用户选择的推理模型，不再在上传失败时切换模型。
 const String dbArkAudioPreprocessModel = 'doubao-seed-2-1-lite-260915';
 
 /// 是否是方舟原生的模型 / 接入点 id（可以安全地写进预处理字段）。
@@ -1892,8 +1854,9 @@ bool dbArkLooksLikeArkModel(String model) {
   if (RegExp(r'^doubao-[a-z0-9.-]+-\d{6}$').hasMatch(m)) return true;
   if (m.contains('seed-evolving') || m.contains('evolving')) return true;
 
-  // DeepSeek‑V4.1‑Flash系列：deepseek开头，同时具备 v4.1 和 flash，1214/1017为可选后缀
-  if (m.startsWith('deepseek') && m.contains('v4.1') && m.contains('flash')) {
+  // DeepSeek-V4.1-Flash 系列（方舟 1017/1214 模型 ID）。
+  if (RegExp(r'^deepseek-v4[-.]?1-flash(?:-|$)').hasMatch(m) ||
+      m.startsWith('deepseek-v4.1-flash')) {
     return true;
   }
 
@@ -1909,11 +1872,9 @@ bool dbArkLooksLikeArkModel(String model) {
 ///
 /// 用户要求：视频理解模型跟随用户所选模型变化 —— 预处理抽帧也用所选模型。
 /// 优先级：
-///   1) 本次推理模型（用户所选模型）：方舟原生模型 id / 接入点 ep-xxx，
-///      带音轨需支持音频理解，无音轨需支持视频理解；
-///   2) 用户显式配置的 preprocessModel（先做别名归一）—— 仅作兜底；
-///   3) 官方音频理解推荐模型 [dbArkAudioPreprocessModel]（仅带音轨）。
-/// 无音轨且无可用模型时返回空串（走服务端默认策略）。
+///   1) 本次推理模型（用户所选模型），原样作为预处理模型；
+///   2) 兼容旧调用：用户显式配置的 preprocessModel；
+///   3) 仅兼容旧的纯音频调用：官方音频理解推荐模型。
 /// ★ 该字段只影响抽帧 / 音频预处理策略，**推理模型不会被改动**。
 String dbArkVideoPreprocessModel({
   required String configured,
@@ -1921,11 +1882,10 @@ String dbArkVideoPreprocessModel({
   String inference = '',
 }) {
   final i = dbCanonicalModelValue(inference.trim());
-  if (i.toLowerCase().startsWith('ep-')) return i;
-  if (dbArkLooksLikeArkModel(i) &&
-      (hasAudio ? dbSupportsAudioInput(i) : dbSupportsVideoInput(i))) {
-    return i;
-  }
+  final lower = i.toLowerCase();
+  // 用户所选推理模型就是本次预处理模型。这里只做方舟模型识别，不根据
+  // 是否带音轨再次路由到 Lite 或其他兜底模型。
+  if (lower.startsWith('ep-') || dbArkLooksLikeArkModel(i)) return i;
   final c = dbCanonicalModelValue(configured.trim());
   if (c.isNotEmpty) return c;
   if (!hasAudio) return '';
@@ -3074,7 +3034,7 @@ Future<String> dbDescribeVideoInSegments({
       required int maxTokens,
     }) async {
       final segSize = p.file.lengthSync();
-      final up = await _dbArkUploadWithModelFallback(
+      final up = await _dbArkUploadWithPreprocessModel(
         file: p.file,
         fileName: uploadName,
         bucket: cfg.tosBucket,
