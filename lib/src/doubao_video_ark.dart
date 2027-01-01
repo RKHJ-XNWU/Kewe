@@ -888,11 +888,19 @@ String _dbArkXmlDecode(String value) => value
     .replaceAll('&amp;', '&');
 
 String _dbArkXmlTag(String xml, String tag) {
-  final match = RegExp('<$tag>([\\s\\S]*?)</$tag>').firstMatch(xml) ??
-      RegExp(
-        '<[A-Za-z0-9_.-]+:$tag>([\\s\\S]*?)</[A-Za-z0-9_.-]+:$tag>',
-      ).firstMatch(xml);
+  final match = RegExp(
+    '<(?:[A-Za-z0-9_.-]+:)?$tag(?:\\s[^>]*)?>([\\s\\S]*?)'
+    '</(?:[A-Za-z0-9_.-]+:)?$tag>',
+  ).firstMatch(xml);
   return match == null ? '' : _dbArkXmlDecode(match.group(1)!.trim());
+}
+
+String _dbArkTosResponsePreview(String body) {
+  final compact = body.replaceAll(RegExp(r'[\r\n\t ]+'), ' ').trim();
+  if (compact.isEmpty) return '(空响应)';
+  return compact.length <= 240
+      ? compact
+      : '${compact.substring(0, 240)}…';
 }
 
 List<Map<String, String>> dbArkParseTosDerivedFolders(
@@ -900,9 +908,11 @@ List<Map<String, String>> dbArkParseTosDerivedFolders(
   required String bucket,
   required String prefix,
 }) {
-  if (!body.contains('<ListBucketResult')) {
+  if (!RegExp(
+    r'<(?:[A-Za-z0-9_.-]+:)?ListBucketResult(?:\s[^>]*)?>',
+  ).hasMatch(body)) {
     throw DbVideoArkException(
-      'TOS 列表响应格式无效',
+      'TOS 列表响应格式无效（响应内容：${_dbArkTosResponsePreview(body)}）',
       code: 'tos_list_invalid',
     );
   }
@@ -912,7 +922,8 @@ List<Map<String, String>> dbArkParseTosDerivedFolders(
   final root = '${normalizedPrefix}ark_processed/';
   final folders = <String, Map<String, String>>{};
   for (final match in RegExp(
-    r'<CommonPrefixes>([\s\S]*?)</CommonPrefixes>',
+    r'<(?:[A-Za-z0-9_.-]+:)?CommonPrefixes(?:\s[^>]*)?>'
+    r'([\s\S]*?)</(?:[A-Za-z0-9_.-]+:)?CommonPrefixes>',
   ).allMatches(body)) {
     final objectPrefix = _dbArkXmlTag(match.group(1)!, 'Prefix');
     if (!objectPrefix.startsWith(root) ||
@@ -1483,13 +1494,23 @@ Future<Map<String, dynamic>> dbArkManagedFiles({
           } else if (decoded is List) {
             page = <String, dynamic>{'data': decoded};
           } else {
+            final responseKind = decoded == null
+                ? 'JSON null'
+                : '非对象/数组 JSON';
+            final contentType =
+                resp.headers.contentType?.mimeType ?? '未知';
             throw DbVideoArkException(
-              '方舟文件列表响应不是 JSON 对象或数组：${_dbErrText(bytes)}',
+              '方舟文件列表响应是$responseKind（HTTP ${resp.statusCode}, '
+              'Content-Type: $contentType, Host: ${uri.host}）；'
+              '期望 JSON 对象或数组：${_dbErrText(bytes)}',
               code: 'invalid_file_list',
             );
           }
           break;
         } catch (e) {
+          if (e is DbVideoArkException && e.code == 'invalid_file_list') {
+            rethrow;
+          }
           lastError = e;
           if (attempt < 2) {
             await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));

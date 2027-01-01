@@ -63,6 +63,38 @@ void main() {
     throw StateError('TOS file ID folders were not parsed correctly: $folders');
   }
 
+  const namespacedTosXml = '''
+<tos:ListBucketResult xmlns:tos="https://tos.example">
+  <tos:CommonPrefixes>
+    <tos:Prefix>UnderStand_Video/ark_processed/file-ns123/</tos:Prefix>
+  </tos:CommonPrefixes>
+</tos:ListBucketResult>
+''';
+  final namespacedFolders = dbArkParseTosDerivedFolders(
+    namespacedTosXml,
+    bucket: 'large-video-understand-000',
+    prefix: 'UnderStand_Video/',
+  );
+  if (namespacedFolders.length != 1 ||
+      namespacedFolders.single['fileId'] != 'file-ns123') {
+    throw StateError(
+      'Namespaced TOS listing was not parsed correctly: $namespacedFolders',
+    );
+  }
+
+  try {
+    dbArkParseTosDerivedFolders(
+      'null',
+      bucket: 'large-video-understand-000',
+      prefix: 'UnderStand_Video/',
+    );
+    throw StateError('Invalid TOS listing response was accepted');
+  } on DbVideoArkException catch (e) {
+    if (!e.message.contains('null')) {
+      throw StateError('TOS format error omitted the response: ${e.message}');
+    }
+  }
+
   final signedHeaders = dbArkTosSignHeaders(
     accessKey: 'AKIAIOSFODNN7EXAMPLE',
     secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
