@@ -1574,11 +1574,15 @@ class _DbVideoRefLimits {
 
 _DbVideoRefLimits _dbVideoRefLimitsFor(String lowerModel) {
   final isSeedance26 = lowerModel.contains('seedance-2-6');
+  final isSeedance26Flash = isSeedance26 && lowerModel.contains('flash');
   final isSeedance25 = lowerModel.contains('seedance-2-5');
   final isSeedance25Flash = isSeedance25 && lowerModel.contains('flash');
   final isSeedance20 = lowerModel.contains('seedance-2-0');
   // 「Seedance-2.0 系列及以上」额外支持 heic、heif。
   final allowHeif = isSeedance26 || isSeedance25 || isSeedance20;
+  if (isSeedance26Flash) {
+    return _DbVideoRefLimits(10, 5, 5, 30, allowHeif);
+  }
   if (isSeedance26 || (isSeedance25 && !isSeedance25Flash)) {
     return _DbVideoRefLimits(30, 10, 10, 30, allowHeif);
   }

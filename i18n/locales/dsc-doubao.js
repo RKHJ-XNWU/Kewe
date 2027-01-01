@@ -188,6 +188,7 @@ I18N.add('ja', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|画像と音声を合わせたリクエストボディは64MB以下（Base64で約1/3増加）。素材が多い・大きい場合は公開HTTPS URLを使用してください。
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|ローカルファイルは上記の仕様を確認します。HTTPS URLの仕様は方舟サービスが確認します。
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|参考上限：画像{0}枚、動画{1}本、音声{2}件；生成時間は最大{3}秒、リクエストボディ合計は64MB以下です。
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flashは参考画像10枚・動画5本・音声5件まで対応します。
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 形式は Seedance 2.0 以上のモデルのみ対応しています
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 参考画像の幅・高さは300～6000pxでなければなりません（{0}：{1}×{2}）
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 参考画像のアスペクト比は0.4～2.5でなければなりません（{0}：{1}×{2}）
@@ -229,6 +230,7 @@ I18N.add('zh', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flash 的参考素材上限为图片 10 张、视频 5 个、音频 5 段。
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）
@@ -270,6 +272,7 @@ I18N.add('en', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|The request body for all images and audio combined must not exceed 64 MB (Base64 inflates size by about one third); use public HTTPS URLs when you have many or large files.
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Local files are checked against the specifications above; Ark validates the specifications of HTTPS URLs.
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Reference limits: {0} images, {1} videos, {2} audio clips; generated video up to {3} seconds; total request body up to 64 MB.
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flash supports up to 10 reference images, 5 videos, and 5 audio clips.
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} format is supported only by Seedance 2.0 and later models
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ Reference image width and height must be 300–6000 px ({0}: {1}×{2})
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Reference image aspect ratio must be 0.4–2.5 ({0}: {1}×{2})
@@ -311,6 +314,7 @@ I18N.add('ko', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|이미지와 오디오를 합친 요청 본문은 64MB를 넘을 수 없습니다(Base64로 약 1/3 증가). 자료가 많거나 크면 공개 HTTPS URL을 사용하세요.
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|로컬 파일은 위 규격을 검사하고, HTTPS URL의 규격은 Ark 서비스에서 검사합니다.
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|참조 한도: 이미지 {0}개, 동영상 {1}개, 오디오 {2}개; 생성 길이 최대 {3}초; 요청 본문 합계 64MB 이하.
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flash는 참조 이미지 최대 10개, 동영상 5개, 오디오 5개를 지원합니다.
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ {0} 형식은 Seedance 2.0 이상 모델에서만 지원됩니다
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ 참조 이미지 가로·세로는 300–6000px여야 합니다({0}: {1}×{2})
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ 참조 이미지 가로세로비는 0.4–2.5여야 합니다({0}: {1}×{2})
@@ -352,6 +356,7 @@ I18N.add('ru', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|Тело запроса со всеми изображениями и аудио вместе не должно превышать 64 МБ (Base64 увеличивает объём примерно на треть); при большом количестве или размере файлов используйте общедоступные HTTPS URL.
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Локальные файлы проверяются на соответствие указанным спецификациям; спецификации HTTPS URL проверяет сервис Ark.
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Лимиты: {0} изображений, {1} видео, {2} аудио; длительность генерации — до {3} с; суммарное тело запроса — до 64 МБ.
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flash поддерживает до 10 эталонных изображений, 5 видео и 5 аудиофрагментов.
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ Формат {0} поддерживается только моделями Seedance 2.0 и новее
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ Ширина и высота эталонного изображения должны быть в пределах 300–6000 px ({0}: {1}×{2})
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Соотношение сторон эталонного изображения должно быть в пределах 0.4–2.5 ({0}: {1}×{2})
@@ -393,6 +398,7 @@ I18N.add('fr', `
     图片与音频合计的请求体不能超过 64MB（Base64 会使体积膨胀约 1/3）；素材较多或较大时请改用公开 HTTPS URL。|Le corps de la requête, images et audio confondus, ne doit pas dépasser 64 Mo (l’encodage Base64 gonfle le volume d’environ un tiers) ; utilisez des URL HTTPS publiques pour les fichiers nombreux ou volumineux.
     本地文件会校验上述规格；HTTPS URL 的规格由方舟服务校验。|Les fichiers locaux sont vérifiés par rapport aux spécifications ci-dessus ; le service Ark vérifie celles des URL HTTPS.
     参考上限：图片 {0} 张、视频 {1} 个、音频 {2} 个；生成时长最多 {3} 秒；请求体合计不超过 64MB。|Limites : {0} images, {1} vidéos, {2} fichiers audio ; génération jusqu’à {3} secondes ; corps de requête total jusqu’à 64 Mo.
+    Seedance 2.6 Flash は参考画像10枚・動画5本・音声5件まで対応します。|Seedance 2.6 Flash accepte jusqu’à 10 images de référence, 5 vidéos et 5 fichiers audio.
     ⚠️ {0} 格式仅 Seedance 2.0 及以上模型支持|⚠️ Le format {0} n’est pris en charge que par les modèles Seedance 2.0 et ultérieurs
     ⚠️ 参考图片宽高需在 300–6000px 之间（{0}：{1}×{2}）|⚠️ La largeur et la hauteur de l’image de référence doivent être comprises entre 300 et 6000 px ({0} : {1}×{2})
     ⚠️ 参考图片宽高比需在 0.4–2.5 之间（{0}：{1}×{2}）|⚠️ Le rapport largeur/hauteur de l’image de référence doit être compris entre 0,4 et 2,5 ({0} : {1}×{2})

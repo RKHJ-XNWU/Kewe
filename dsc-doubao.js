@@ -2451,10 +2451,12 @@ var EDGE_VOICE_POOL = {
     function videoReferenceLimits(model) {
         var modelId = (model || '').toLowerCase().replace(/\./g, '-');
         var is26 = modelId.indexOf('seedance-2-6') !== -1;
+        var is26Flash = is26 && modelId.indexOf('flash') !== -1;
         var is25 = modelId.indexOf('seedance-2-5') !== -1;
         var is25Flash = is25 && modelId.indexOf('flash') !== -1;
         var is20 = modelId.indexOf('seedance-2-0') !== -1;
         var heif = is26 || is25 || is20;
+        if (is26Flash) return { image: 10, video: 5, audio: 5, maxDuration: 30, heif: heif };
         if (is26 || (is25 && !is25Flash)) {
             return { image: 30, video: 10, audio: 10, maxDuration: 30, heif: heif };
         }
