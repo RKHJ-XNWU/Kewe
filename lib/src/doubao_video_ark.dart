@@ -631,6 +631,35 @@ Map<String, dynamic> dbArkVideoPartByFileId(String fileId, {double? fps}) {
 }
 
 String get _dbArkCachePath => '$dsChatDir/doubao_ark_files.sts';
+String get _dbArkManagedPath => '$dsChatDir/doubao_ark_managed_files.sts';
+
+Map<String, dynamic> _dbArkManagedLoad() {
+  final f = File(_dbArkManagedPath);
+  if (!f.existsSync()) return <String, dynamic>{};
+  try {
+    return asMap(jsonDecode(f.readAsStringSync()));
+  } catch (e) {
+    logp('⚠️ 方舟视频文件管理注册表读取失败: $e');
+    return <String, dynamic>{};
+  }
+}
+
+void _dbArkManagedSave(Map<String, dynamic> m) {
+  ensureDir(dsChatDir);
+  File(_dbArkManagedPath).writeAsStringSync(jsonEncode(m));
+}
+
+void _dbArkManagedRemember(Map<String, dynamic> item) {
+  final id = mStr(item, 'arkFileId');
+  if (id.isEmpty) return;
+  final all = _dbArkManagedLoad();
+  all[id] = item;
+  try {
+    _dbArkManagedSave(all);
+  } catch (e) {
+    logp('⚠️ 方舟视频文件管理注册表保存失败: $e');
+  }
+}
 
 Map<String, dynamic> _dbArkCacheLoad() {
   final f = File(_dbArkCachePath);
@@ -698,6 +727,16 @@ void _dbArkCacheStore(
     'bucket': bucket,
     'prefix': prefix,
   };
+  _dbArkManagedRemember(<String, dynamic>{
+    'arkFileId': arkFileId,
+    'model': model,
+    'fps': fps,
+    'at': DateTime.now().millisecondsSinceEpoch,
+    'sourcePath': sourcePath,
+    'fileName': fileName,
+    'bucket': bucket,
+    'prefix': prefix,
+  });
   final now = DateTime.now().millisecondsSinceEpoch;
   all.removeWhere((_, v) {
     final e = asMap(v);
@@ -711,119 +750,217 @@ void _dbArkCacheStore(
 Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   required String apiKey,
 }) async {
-  final items = <String, Map<String, dynamic>>{};
-  final all = _dbArkCacheLoad();
-  for (final entry in all.entries) {
-    final raw = entry.value;
+  final records = <String, Map<String, dynamic>>{};
+  final managed = _dbArkManagedLoad();
+  for (final entry in managed.entries) {
+    if (entry.value is Map) records[entry.key] = asMap(entry.value);
+  }
+  // Migrate previously cached records so upgrades retain their file IDs.
+  for (final raw in _dbArkCacheLoad().values) {
     if (raw is! Map) continue;
     final e = asMap(raw);
     final id = mStr(e, 'arkFileId');
-    if (id.isEmpty) continue;
-    final bucket = mStr(e, 'bucket');
-    var prefix = mStr(e, 'prefix').trim();
-    if (prefix.isEmpty) prefix = 'UnderStand_Video/';
-    if (!prefix.endsWith('/')) prefix = '$prefix/';
-    final fileName = mStr(e, 'fileName');
-    final sourceUri = bucket.isEmpty
-        ? ''
-        : 'tos://$bucket/${prefix}${fileName.isEmpty ? '' : fileName}';
-    items[id] = <String, dynamic>{
-      'fileId': id,
-      'fileName': fileName,
-      'model': mStr(e, 'model'),
-      'fps': e['fps'] is num ? (e['fps'] as num).toDouble() : 0,
-      'createdAt': intArgDefault(e, 'at', 0),
-      'sourcePath': mStr(e, 'sourcePath'),
-      'bucket': bucket,
-      'prefix': prefix,
-      'sourceUri': sourceUri,
-      'derivedUri': bucket.isEmpty
-          ? ''
-          : 'tos://$bucket/${prefix}ark_processed/$id/',
-      'status': 'unknown',
-      'registered': true,
-    };
+    if (id.isEmpty || records.containsKey(id)) continue;
+    records[id] = e;
   }
-
-  // 逐条查询真实状态；单条失败不能让整个管理页不可用。
-  for (final id in List<String>.from(items.keys)) {
-    try {
-      final info = await dbArkFileInfo(apiKey: apiKey, fileId: id)
-          .timeout(const Duration(seconds: 20));
-      items[id]!['status'] =
-          mStr(info, 'status').trim().isEmpty ? 'unknown' : mStr(info, 'status');
-      items[id]!['bytes'] = intArgDefault(info, 'bytes', 0);
-      items[id]!['purpose'] = mStr(info, 'purpose');
-      items[id]!['remote'] = info;
-    } catch (e) {
-      items[id]!['status'] = 'query_failed';
-      items[id]!['error'] = '$e';
-    }
-  }
-
-  // 与本地缓存合并：远端列表可找回缓存过期、缓存丢失或来自其它入口的文件。
   try {
-    final req = await globalHTTPClient.openUrl(
-      'GET',
-      Uri.parse('${dbBaseUrl(null)}/files?purpose=user_data&limit=100'),
-    );
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-    final resp = await req.close().timeout(const Duration(seconds: 120));
-    final bytes = <int>[];
-    await for (final chunk in resp) {
-      bytes.addAll(chunk);
-    }
-    if (resp.statusCode == 200) {
-      final j = asMap(jsonDecode(utf8.decode(bytes, allowMalformed: true)));
-      final rawList = j['data'];
-      final list = rawList is List
-          ? rawList
-          : (j['items'] is List ? j['items'] as List : const <dynamic>[]);
-      for (final raw in list) {
-        if (raw is! Map) continue;
-        final info = asMap(raw);
-        final id = mStr(info, 'id').trim().isEmpty
-            ? mStr(info, 'file_id')
-            : mStr(info, 'id');
-        if (id.isEmpty) continue;
-        final cfg = dbVideoArkConfig();
-        var prefix = cfg.tosPrefix.trim();
-        if (prefix.isEmpty) prefix = 'UnderStand_Video/';
-        if (!prefix.endsWith('/')) prefix = '$prefix/';
-        final bucket = cfg.tosBucket.trim();
-        final status = mStr(info, 'status').trim();
-        final remoteCreated = intArgDefault(info, 'created_at', 0);
-        if (!items.containsKey(id)) {
-          items[id] = <String, dynamic>{
-            'fileId': id,
-            'fileName': mStr(info, 'filename'),
-            'model': '',
-            'fps': 0,
-            'createdAt': remoteCreated > 1000000000000
-                ? remoteCreated
-                : remoteCreated * 1000,
-            'sourcePath': '',
-            'bucket': bucket,
-            'prefix': prefix,
-            'sourceUri': bucket.isEmpty ? '' : 'tos://$bucket/$prefix',
-            'derivedUri': bucket.isEmpty
-                ? ''
-                : 'tos://$bucket/${prefix}ark_processed/$id/',
-            'status': status.isEmpty ? 'unknown' : status,
-            'registered': false,
-            'remote': info,
-          };
-        } else {
-          items[id]!['remote'] = info;
-          if (status.isNotEmpty) items[id]!['status'] = status;
-          if (mStr(info, 'filename').isNotEmpty) {
-            items[id]!['fileName'] = mStr(info, 'filename');
-          }
+    _dbArkManagedSave(<String, dynamic>{
+      for (final entry in records.entries) entry.key: entry.value,
+    });
+  } catch (e) {
+    logp('⚠️ 迁移方舟视频文件管理注册表失败: $e');
+  }
+
+  final cfg = dbVideoArkConfig();
+  final expectedBucket = cfg.tosBucket.trim();
+  var expectedPrefix = cfg.tosPrefix.trim();
+  if (expectedPrefix.isEmpty) expectedPrefix = 'UnderStand_Video/';
+  if (!expectedPrefix.endsWith('/')) expectedPrefix = '$expectedPrefix/';
+
+  final items = <String, Map<String, dynamic>>{};
+  var after = '';
+  final usedCursors = <String>{};
+  while (true) {
+    final query = <String, String>{
+      'purpose': 'user_data',
+      'limit': '100',
+      'order': 'desc',
+      if (after.isNotEmpty) 'after': after,
+    };
+    final uri = Uri.parse('${dbBaseUrl(null)}/files')
+        .replace(queryParameters: query);
+    Map<String, dynamic>? page;
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final req = await globalHTTPClient
+            .openUrl('GET', uri)
+            .timeout(const Duration(seconds: 30));
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+        req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        final bytes = <int>[];
+        await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
+          bytes.addAll(chunk);
+        }
+        if (resp.statusCode != 200) {
+          throw DbVideoArkException(
+            '拉取方舟文件列表失败（HTTP ${resp.statusCode}）：${_dbErrText(bytes)}',
+            code: 'file_list_failed',
+          );
+        }
+        page = asMap(jsonDecode(utf8.decode(bytes, allowMalformed: true)));
+        break;
+      } catch (e) {
+        lastError = e;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
         }
       }
     }
+    if (page == null) {
+      throw DbVideoArkException(
+        '拉取方舟文件列表失败，已重试 3 次：$lastError',
+        code: 'file_list_failed',
+      );
+    }
+
+    final data = page['data'];
+    if (data is! List) {
+      throw DbVideoArkException(
+        '方舟文件列表响应缺少 data 数组',
+        code: 'invalid_file_list',
+      );
+    }
+    for (final raw in data) {
+      if (raw is! Map) {
+        throw DbVideoArkException(
+          '方舟文件列表包含无效文件记录',
+          code: 'invalid_file_list',
+        );
+      }
+      final info = asMap(raw);
+      final id = mStr(info, 'id').trim();
+      if (id.isEmpty) {
+        throw DbVideoArkException(
+          '方舟文件列表记录缺少文件 ID',
+          code: 'invalid_file_list',
+        );
+      }
+      final tos =
+          info['tos'] is Map ? asMap(info['tos']) : <String, dynamic>{};
+      final videoConfig = info['preprocess_configs'] is Map
+          ? asMap(asMap(info['preprocess_configs'])['video'])
+          : <String, dynamic>{};
+      final bucket = mStr(tos, 'bucket');
+      final objectKey = mStr(tos, 'object_key');
+      final registered = records.containsKey(id);
+      final inConfiguredPath = expectedBucket.isNotEmpty &&
+          bucket == expectedBucket &&
+          objectKey.startsWith(expectedPrefix);
+      if (!registered && !inConfiguredPath) continue;
+
+      final old = records[id] ?? <String, dynamic>{};
+      final prefix = mStr(old, 'prefix').trim().isNotEmpty
+          ? (mStr(old, 'prefix').endsWith('/')
+              ? mStr(old, 'prefix')
+              : '${mStr(old, 'prefix')}/')
+          : expectedPrefix;
+      final status = mStr(info, 'status').trim();
+      final createdAt = intArgDefault(info, 'created_at', 0) * 1000;
+      final item = <String, dynamic>{
+        'fileId': id,
+        'fileName': mStr(info, 'filename').isNotEmpty
+            ? mStr(info, 'filename')
+            : mStr(old, 'fileName'),
+        'model': mStr(videoConfig, 'model'),
+        'fps': videoConfig['fps'] is num
+            ? (videoConfig['fps'] as num).toDouble()
+            : 0,
+        'maxVideoTokens':
+            intArgDefault(videoConfig, 'max_video_tokens', 0),
+        'minFrames': intArgDefault(videoConfig, 'min_frames', 0),
+        'createdAt': createdAt,
+        'sourcePath': mStr(old, 'sourcePath'),
+        'bucket': bucket.isNotEmpty ? bucket : mStr(old, 'bucket'),
+        'prefix': prefix,
+        'objectKey': objectKey,
+        'sourceUri': bucket.isEmpty || objectKey.isEmpty
+            ? ''
+            : 'tos://$bucket/$objectKey',
+        'derivedUri': bucket.isEmpty ? '' : 'tos://$bucket/${prefix}ark_processed/$id/',
+        'bytes': intArgDefault(info, 'bytes', 0),
+        'purpose': mStr(info, 'purpose'),
+        'status': status.isEmpty ? 'unknown' : status.toLowerCase(),
+        'registered': registered,
+        'at': createdAt,
+        if (info['error'] is Map)
+          'error': mStr(asMap(info['error']), 'message'),
+      };
+      items[id] = item;
+      records[id] = <String, dynamic>{
+        'arkFileId': id,
+        'model': item['model'],
+        'fps': item['fps'],
+        'at': createdAt,
+        'sourcePath': item['sourcePath'],
+        'fileName': item['fileName'],
+        'bucket': item['bucket'],
+        'prefix': prefix,
+      };
+    }
+
+    final hasMore = page['has_more'];
+    if (hasMore is! bool) {
+      throw DbVideoArkException(
+        '方舟文件列表响应缺少 has_more 分页标记',
+        code: 'invalid_file_list',
+      );
+    }
+    if (!hasMore) break;
+    final next = mStr(page, 'last_id').trim();
+    final lastPageId = data.isEmpty ? '' : mStr(asMap(data.last), 'id').trim();
+    if (data.isEmpty ||
+        next.isEmpty ||
+        next != lastPageId ||
+        next == after ||
+        usedCursors.contains(next)) {
+      throw DbVideoArkException(
+        '方舟文件列表分页游标无效，未能确认已读取全部文件',
+        code: 'invalid_file_cursor',
+      );
+    }
+    usedCursors.add(next);
+    after = next;
+  }
+
+  // Keep registered IDs that disappeared from the account list visible so the
+  // user can distinguish a missing/expired file from a successful empty result.
+  for (final entry in records.entries) {
+    if (items.containsKey(entry.key)) continue;
+    final e = entry.value;
+    var prefix = mStr(e, 'prefix').trim();
+    if (prefix.isEmpty) prefix = expectedPrefix;
+    if (!prefix.endsWith('/')) prefix = '$prefix/';
+    items[entry.key] = <String, dynamic>{
+      'fileId': entry.key,
+      'fileName': mStr(e, 'fileName'),
+      'model': mStr(e, 'model'),
+      'fps': e['fps'] is num ? (e['fps'] as num).toDouble() : 0,
+      'createdAt': intArgDefault(e, 'at', 0),
+      'bucket': mStr(e, 'bucket'),
+      'prefix': prefix,
+      'sourcePath': mStr(e, 'sourcePath'),
+      'sourceUri': '',
+      'derivedUri': '',
+      'status': 'not_found',
+      'registered': true,
+    };
+  }
+  try {
+    _dbArkManagedSave(records);
   } catch (e) {
-    logp('⚠️ 拉取方舟文件列表失败（保留本地缓存结果）: $e');
+    logp('⚠️ 方舟视频文件管理注册表保存失败: $e');
   }
 
   final out = items.values.toList();
@@ -832,8 +969,8 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
   return out;
 }
 
-/// 删除一个 Ark 文件。成功后同时删除本地注册表。
-/// 该操作应由方舟删除其托管文件及已关联的预处理产物；不要求 AK/SK。
+/// 删除 Ark Files API 中的上传文件；严格校验官方 deleted/id/object 响应后，
+/// 才清理本地注册表。不把此接口未承诺的 TOS 衍生产物删除当作成功。
 Future<Map<String, dynamic>> dbArkDeleteManagedFile({
   required String apiKey,
   required String fileId,
@@ -843,27 +980,47 @@ Future<Map<String, dynamic>> dbArkDeleteManagedFile({
 
   HttpClientRequest req;
   try {
-    req = await globalHTTPClient.openUrl(
-      'DELETE',
-      Uri.parse('${dbBaseUrl(null)}/files/${Uri.encodeComponent(id)}'),
-    );
+    req = await globalHTTPClient
+        .openUrl(
+          'DELETE',
+          Uri.parse('${dbBaseUrl(null)}/files/${Uri.encodeComponent(id)}'),
+        )
+        .timeout(const Duration(seconds: 30));
   } catch (e) {
     throw DbVideoArkException('连接方舟 Files API 失败：$e');
   }
   req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-  final resp = await req.close().timeout(const Duration(seconds: 120));
+  req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+  final resp = await req.close().timeout(const Duration(seconds: 30));
   final bytes = <int>[];
-  await for (final chunk in resp) {
+  await for (final chunk in resp.timeout(const Duration(seconds: 30))) {
     bytes.addAll(chunk);
   }
-  if (resp.statusCode != 200 &&
-      resp.statusCode != 202 &&
-      resp.statusCode != 204 &&
-      resp.statusCode != 404) {
+  if (resp.statusCode != 200) {
     throw DbVideoArkException(
-      '彻底删除方舟文件失败（HTTP ${resp.statusCode}）：'
+      '删除方舟文件失败（HTTP ${resp.statusCode}）：'
       '${_dbErrText(bytes)}',
       code: 'delete_failed',
+    );
+  }
+  final result = asMap(jsonDecode(utf8.decode(bytes, allowMalformed: true)));
+  if (result['deleted'] != true) {
+    throw DbVideoArkException(
+      '方舟未确认文件已删除（deleted != true）：${_dbErrText(bytes)}',
+      code: 'delete_not_confirmed',
+    );
+  }
+  final returnedId = mStr(result, 'id');
+  if (returnedId != id) {
+    throw DbVideoArkException(
+      '方舟删除响应的文件 ID 不匹配（请求 $id，响应 $returnedId）',
+      code: 'delete_id_mismatch',
+    );
+  }
+  if (mStr(result, 'object') != 'file') {
+    throw DbVideoArkException(
+      '方舟删除响应 object 类型无效：${mStr(result, 'object')}',
+      code: 'delete_invalid_response',
     );
   }
 
@@ -873,6 +1030,13 @@ Future<Map<String, dynamic>> dbArkDeleteManagedFile({
     return mStr(asMap(raw), 'arkFileId') == id;
   });
   _dbArkCacheSave(all);
+  final managed = _dbArkManagedLoad();
+  managed.remove(id);
+  try {
+    _dbArkManagedSave(managed);
+  } catch (e) {
+    logp('⚠️ 方舟文件已删除，但本地管理记录清理失败: $e');
+  }
   return <String, dynamic>{
     'success': true,
     'fileId': id,
@@ -890,6 +1054,9 @@ void dbArkRemoveManagedRecord(String fileId) {
     return mStr(asMap(raw), 'arkFileId') == id;
   });
   _dbArkCacheSave(all);
+  final managed = _dbArkManagedLoad();
+  managed.remove(id);
+  _dbArkManagedSave(managed);
 }
 
 /// 按指定的预处理模型上传，不做模型兜底或自动降级。
@@ -1057,19 +1224,42 @@ Future<String> _dbArkUploadToTosBucket({
 
 Future<Map<String, dynamic>> dbArkFileInfo(
     {required String apiKey, required String fileId}) async {
-  final req = await globalHTTPClient.openUrl('GET',
-      Uri.parse('${dbBaseUrl(null)}/files/${Uri.encodeComponent(fileId)}'));
+  final id = fileId.trim();
+  if (id.isEmpty) throw DbVideoArkException('查询方舟文件失败：file_id 为空');
+  final req = await globalHTTPClient
+      .openUrl(
+        'GET',
+        Uri.parse('${dbBaseUrl(null)}/files/${Uri.encodeComponent(id)}'),
+      )
+      .timeout(const Duration(seconds: 30));
   req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
-  final resp = await req.close().timeout(const Duration(seconds: 120));
+  req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+  final resp = await req.close().timeout(const Duration(seconds: 30));
   final out = <int>[];
-  await for (final c in resp) {
+  await for (final c in resp.timeout(const Duration(seconds: 30))) {
     out.addAll(c);
   }
   if (resp.statusCode != 200) {
     throw DbVideoArkException(
-        '查询方舟文件失败（HTTP ${resp.statusCode}）：${_dbErrText(out)}');
+      '查询方舟文件失败（HTTP ${resp.statusCode}）：${_dbErrText(out)}',
+      code: 'file_query_failed',
+    );
   }
-  return asMap(jsonDecode(utf8.decode(out, allowMalformed: true)));
+  final info = asMap(jsonDecode(utf8.decode(out, allowMalformed: true)));
+  final returnedId = mStr(info, 'id');
+  if (returnedId.isEmpty) {
+    throw DbVideoArkException(
+      '查询方舟文件失败：响应中没有 file_id（${_dbErrText(out)}）',
+      code: 'invalid_file_response',
+    );
+  }
+  if (returnedId != id) {
+    throw DbVideoArkException(
+      '查询方舟文件失败：响应 file_id 与请求不匹配（请求 $id，响应 $returnedId）',
+      code: 'file_id_mismatch',
+    );
+  }
+  return info;
 }
 
 Future<void> dbArkWaitFileActive({
@@ -1210,6 +1400,16 @@ Future<Map<String, dynamic>> dbArkVideoPartForLocalFile({
     },
   );
   final arkId = up.fileId;
+  _dbArkManagedRemember(<String, dynamic>{
+    'arkFileId': arkId,
+    'model': up.model,
+    'fps': fps,
+    'at': DateTime.now().millisecondsSinceEpoch,
+    'sourcePath': absPath,
+    'fileName': fileName,
+    'bucket': cfg.tosBucket,
+    'prefix': cfg.tosPrefix,
+  });
   if (up.model != ppModel) {
     logp('⚠️ 预处理模型实际回退为「未指定」（原计划 $ppModel）');
   }
