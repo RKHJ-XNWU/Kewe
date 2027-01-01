@@ -809,7 +809,17 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
             code: 'file_list_failed',
           );
         }
-        page = asMap(jsonDecode(utf8.decode(bytes, allowMalformed: true)));
+        final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+        if (decoded is Map) {
+          page = asMap(decoded);
+        } else if (decoded is List) {
+          page = <String, dynamic>{'data': decoded};
+        } else {
+          throw DbVideoArkException(
+            '方舟文件列表响应不是 JSON 对象或数组',
+            code: 'invalid_file_list',
+          );
+        }
         break;
       } catch (e) {
         lastError = e;
@@ -825,13 +835,38 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
       );
     }
 
-    final data = page['data'];
-    if (data is! List) {
+    dynamic rawData = page['data'];
+    var pageMetadata = page;
+    if (rawData is Map) {
+      final nested = asMap(rawData);
+      pageMetadata = <String, dynamic>{
+        ...page,
+        ...nested,
+      };
+      rawData = nested['data'] ?? nested['files'] ?? nested['items'];
+    }
+    if (rawData == null) {
+      rawData = page['files'] ?? page['items'];
+    }
+    if (rawData == null && page['id'] is String) {
+      rawData = <dynamic>[page];
+    }
+    if (rawData == null && pageMetadata['has_more'] == false) {
+      rawData = const <dynamic>[];
+    }
+    if (rawData is! List) {
+      final error = page['error'];
+      final detail = error is Map
+          ? mStr(asMap(error), 'message')
+          : mStr(page, 'message');
+      final fields = page.keys.toList()..sort();
       throw DbVideoArkException(
-        '方舟文件列表响应缺少 data 数组',
+        '方舟文件列表响应缺少文件数组（返回字段：${fields.join(', ')}）'
+        '${detail.isEmpty ? '' : '：$detail'}',
         code: 'invalid_file_list',
       );
     }
+    final data = rawData;
     for (final raw in data) {
       if (raw is! Map) {
         throw DbVideoArkException(
@@ -910,15 +945,22 @@ Future<List<Map<String, dynamic>>> dbArkManagedFiles({
       };
     }
 
-    final hasMore = page['has_more'];
-    if (hasMore is! bool) {
+    final hasMoreValue = pageMetadata['has_more'];
+    final bool hasMore;
+    if (hasMoreValue is bool) {
+      hasMore = hasMoreValue;
+    } else if (data.length < 100) {
+      // Some compatible list responses omit pagination metadata on the final
+      // short page. A full-sized page without has_more is ambiguous and fails.
+      hasMore = false;
+    } else {
       throw DbVideoArkException(
         '方舟文件列表响应缺少 has_more 分页标记',
         code: 'invalid_file_list',
       );
     }
     if (!hasMore) break;
-    final next = mStr(page, 'last_id').trim();
+    final next = mStr(pageMetadata, 'last_id').trim();
     final lastPageId = data.isEmpty ? '' : mStr(asMap(data.last), 'id').trim();
     if (data.isEmpty ||
         next.isEmpty ||
